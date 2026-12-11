@@ -59,7 +59,7 @@ vi.mock('node:fs', async () => {
       ...actual.default,
       readdirSync: vi.fn(() => ['pushlist.yaml']),
       readFileSync: vi.fn((filePath: string) => {
-        const content = state.files.get(String(filePath).replace(/\/$/, ''))
+        const content = state.files.get(String(filePath).replace(/\\/g, '/').replace(/\/$/, ''))
         if (content !== undefined) return content
 
         const error = new Error(`ENOENT: ${String(filePath)}`) as NodeJS.ErrnoException
@@ -67,7 +67,7 @@ vi.mock('node:fs', async () => {
         throw error
       }),
       writeFileSync: vi.fn((filePath: string, content: string) => {
-        const path = String(filePath).replace(/\/$/, '')
+        const path = String(filePath).replace(/\\/g, '/').replace(/\/$/, '')
         const text = String(content)
         state.files.set(path, text)
         state.writes.push({ path, content: text })

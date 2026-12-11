@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const component = (kind: string) => (key: string, props: Record<string, any> = {}) => ({
@@ -29,8 +31,6 @@ const state = vi.hoisted(() => ({
       renderImageQuality: 95,
       livePhotoSystem: 'oppo',
       livePhotoMode: 'video_and_livephoto',
-      qrLoginAddrType: 'lan',
-      qrLoginExternalAddr: '',
       summaryParse: {
         switch: true,
         keywords: ['总结'],
@@ -438,8 +438,8 @@ describe('update settings', () => {
     const view = await webConfig.components?.()
     const summaryReasoningField = findComponentByKey(view, 'summaryParse:llm:reasoningEffort')
     const detailedReasoningField = findComponentByKey(view, 'detailedSummaryParse:llm:reasoningEffort')
-    const summaryChildrenKeys = findChildrenKeys(view, 'cfg:summaryParse')
-    const detailedChildrenKeys = findChildrenKeys(view, 'cfg:detailedSummaryParse')
+    const summaryChildrenKeys = ['llm', 'asr', 'videoFrames'].flatMap(panel => findChildrenKeys(view, `cfg:summaryParse:${panel}`))
+    const detailedChildrenKeys = ['llm', 'asr', 'videoFrames'].flatMap(panel => findChildrenKeys(view, `cfg:detailedSummaryParse:${panel}`))
 
     expect(findComponentByKey(view, 'autoUpdate')).toMatchObject({
       kind: 'switch',
@@ -458,6 +458,10 @@ describe('update settings', () => {
     expect(summaryChildrenKeys).toContain('summaryParse:llm:reasoningEffort')
     expect(summaryChildrenKeys).toContain('divider-summary-parse-video-frames')
     expect(summaryChildrenKeys).toContain('summaryParse:asr:videoFrames:enabled')
+    expect(summaryChildrenKeys).toContain('summaryParse:asr:cloud:baseUrl')
+    expect(detailedChildrenKeys).toContain('detailedSummaryParse:asr:cloud:baseUrl')
+    expect(detailedChildrenKeys).toContain('detailedSummaryParse:asr:videoFrames:enabled')
+    expect(detailedChildrenKeys).toContain('divider-detailed-summary-parse-video-frames')
     expect(summaryChildrenKeys.indexOf('summaryParse:asr:cloud:baseUrl')).toBeLessThan(summaryChildrenKeys.indexOf('divider-summary-parse-video-frames'))
     expect(detailedChildrenKeys.indexOf('detailedSummaryParse:asr:cloud:baseUrl')).toBeLessThan(detailedChildrenKeys.indexOf('divider-detailed-summary-parse-video-frames'))
     expect(summaryReasoningField?.radio).toEqual(expect.arrayContaining([
@@ -477,15 +481,17 @@ describe('update settings', () => {
   })
 
   it('restarts on startup when installed version is newer and auto restart is enabled from the top-level package path', async () => {
+    const topLevelPkgPath = path.resolve('/mock/node_modules/karin-plugin-kkk/package.json')
+    const pnpmPkgPath = path.resolve('/mock/node_modules/.pnpm/karin-plugin-kkk@2.31.95/node_modules/karin-plugin-kkk/package.json')
     state.config.app.autoRestartOnInstalledUpdate = true
     state.fsReadFileSync.mockImplementation((target: unknown) => {
-      if (String(target) === '/mock/node_modules/karin-plugin-kkk/package.json') {
+      if (String(target) === topLevelPkgPath) {
         return JSON.stringify({
           name: 'karin-plugin-kkk',
           version: '2.31.96'
         })
       }
-      if (String(target) === '/mock/node_modules/.pnpm/karin-plugin-kkk@2.31.95/node_modules/karin-plugin-kkk/package.json') {
+      if (String(target) === pnpmPkgPath) {
         return JSON.stringify({
           name: 'karin-plugin-kkk',
           version: '2.31.95'
@@ -498,8 +504,8 @@ describe('update settings', () => {
     await flushAsyncEffects()
 
     expect(state.restartDirect).toHaveBeenCalledTimes(1)
-    expect(state.fsReadFileSync).toHaveBeenCalledWith('/mock/node_modules/karin-plugin-kkk/package.json', 'utf-8')
-    expect(state.loggerInfo).toHaveBeenCalledWith(expect.stringContaining('/mock/node_modules/karin-plugin-kkk/package.json'))
+    expect(state.fsReadFileSync).toHaveBeenCalledWith(topLevelPkgPath, 'utf-8')
+    expect(state.loggerInfo).toHaveBeenCalledWith(expect.stringContaining(topLevelPkgPath))
     expect(state.loggerInfo).toHaveBeenCalledWith(expect.stringContaining('2.31.95 -> 2.31.96'))
   })
 

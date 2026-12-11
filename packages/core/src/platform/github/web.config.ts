@@ -9,14 +9,16 @@ export const GithubWeb = (all: ConfigType) => {
 
   return [
     components.accordion.create('github', {
-      label: 'GitHub 相关',
+      label: 'GitHub',
+      selectionMode: 'multiple',
+      showDivider: true,
       children: [
-        components.accordion.createItem('cfg:github', {
-          title: 'GitHub 相关',
+        components.accordion.createItem('cfg:github:basic', {
+          title: '基础解析与渲染卡片',
           className: 'ml-4 mr-4',
-          subtitle: '此处为 GitHub 仓库解析设置',
+          subtitle: '常用 · 解析开关、返回内容、渲染图模式与纯链接补发标题',
           children: [
-            components.switch.create('switch', {
+            components.switch.create('github:switch', {
               label: '解析开关',
               description: 'GitHub 仓库解析开关，此开关为单独开关',
               defaultSelected: all.github.switch
@@ -38,19 +40,27 @@ export const GithubWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.switch.create('renderCard:enable', {
+            components.divider.create('divider-github-render-card', {
+              description: '渲染图卡片',
+              descPosition: 20
+            }),
+            components.switch.create('github:renderCard:enable', {
               label: '启用渲染图发送',
               description: '开启后 info 走渲染图；关闭后改为文字摘要 + 单独图片',
               defaultSelected: all.github.renderCard.enable,
               isDisabled: !all.github.switch || !all.github.sendContent.includes('info')
             }),
-            components.switch.create('renderCard:includeImages', {
+            components.switch.create('github:renderCard:includeImages', {
               label: '原图并入渲染图合集',
               description: '仅在渲染图发送模式下生效，开启后会把解析出的原图并入同一个图片合集',
               defaultSelected: all.github.renderCard.includeImages,
               isDisabled: !all.github.switch || !all.github.sendContent.includes('info') || !all.github.renderCard.enable
             }),
-            components.switch.create('plainTitleReply:switch', {
+            components.divider.create('divider-github-plain-title', {
+              description: '纯链接补发标题',
+              descPosition: 20
+            }),
+            components.switch.create('github:plainTitleReply:switch', {
               label: '纯链接补发标题',
               description: '消息内容只有 GitHub 仓库链接时，解析成功后额外发送「【GitHub】owner/repo」',
               defaultSelected: plainTitleReply.switch,
@@ -72,7 +82,14 @@ export const GithubWeb = (all: ConfigType) => {
                   value: 'image'
                 })
               ]
-            }),
+            })
+          ]
+        }),
+        components.accordion.createItem('cfg:github:network', {
+          title: '凭证与专用代理（可选）',
+          className: 'ml-4 mr-4',
+          subtitle: '按需 · GitHub API Token 与专用代理（不影响全局代理）',
+          children: [
             components.input.string('token', {
               label: 'GitHub Token',
               type: 'password',
@@ -83,10 +100,10 @@ export const GithubWeb = (all: ConfigType) => {
               isDisabled: !all.github.switch
             }),
             components.divider.create('divider-github-proxy', {
-              description: 'GitHub 专用代理配置（可选）',
+              description: 'GitHub 专用代理',
               descPosition: 20
             }),
-            components.switch.create('proxy:switch', {
+            components.switch.create('github:proxy:switch', {
               label: '代理开关',
               description: '只影响 GitHub 解析请求、重定向展开和渲染图资源抓取，不影响全局请求代理',
               defaultSelected: proxy?.switch ?? false

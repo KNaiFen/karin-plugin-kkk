@@ -11,7 +11,7 @@ import { DefaultLayout } from '../../layouts/DefaultLayout'
  */
 const DouyinHeader: React.FC<{ useDarkTheme?: boolean }> = ({ useDarkTheme }) => {
   return (
-    <div className='flex items-center px-12 py-15'>
+    <div className='flex items-center px-12 py-15' data-page-avoid-split>
       <div className='w-[39%] h-50 bg-cover bg-center bg-fixed'>
         <img
           src={useDarkTheme ? '/image/douyin/dylogo-light.svg' : '/image/douyin/dylogo-dark.svg'}
@@ -31,7 +31,7 @@ const DouyinHeader: React.FC<{ useDarkTheme?: boolean }> = ({ useDarkTheme }) =>
  */
 const TitleSection: React.FC<{ title: string; createTime: string; readTime: number }> = ({ title, createTime, readTime }) => {
   return (
-    <div className='flex flex-col px-16 py-5'>
+    <div className='flex flex-col px-16 py-5' data-page-avoid-split>
       <h1 className='text-8xl font-bold leading-relaxed mb-6 text-foreground select-text tracking-wide wrap-break-word'>
         {title}
       </h1>
@@ -87,7 +87,7 @@ const ContentSection: React.FC<{ markdown: string; images: DouyinArticleWorkProp
               <h4 className='text-5xl font-bold mb-4 mt-6 text-foreground'>{children}</h4>
             ),
             p: ({ children }) => (
-              <p className='text-6xl leading-relaxed mb-6 text-foreground/90 tracking-wide'>
+              <p className='text-6xl leading-relaxed mb-6 text-foreground/90 tracking-wide' data-page-block>
                 {children}
               </p>
             ),
@@ -103,7 +103,7 @@ const ContentSection: React.FC<{ markdown: string; images: DouyinArticleWorkProp
             img: ({ src, alt }) => {
               const highQualityUrl = src ? imageMap.get(src) || src : ''
               return (
-                <div className='flex flex-col items-center my-8 w-full'>
+                <span className='flex flex-col items-center my-8 w-full' data-page-avoid-split>
                   <img
                     src={highQualityUrl}
                     alt={alt || '文章图片'}
@@ -112,7 +112,7 @@ const ContentSection: React.FC<{ markdown: string; images: DouyinArticleWorkProp
                   {alt && alt !== '图片描述' && (
                     <span className='text-5xl text-muted mt-4'>{alt}</span>
                   )}
-                </div>
+                </span>
               )
             },
             strong: ({ children }) => (
@@ -143,7 +143,7 @@ const ContentSection: React.FC<{ markdown: string; images: DouyinArticleWorkProp
  */
 const InfoSection: React.FC<DouyinArticleWorkProps> = (props) => {
   return (
-    <div className='flex flex-col px-16 py-5'>
+    <div className='flex flex-col px-16 py-5' data-page-avoid-split>
       <div className='flex items-center gap-6 text-5xl text-muted font-light mb-2.5 select-text'>
         <div className='flex gap-2 items-center'>
           <Heart className='w-11 h-11 text-like' />
@@ -261,7 +261,7 @@ export const DouyinArticleWork: React.FC<Omit<DouyinArticleWorkProps, 'templateT
 
         <div className='flex flex-col gap-10 px-0 pt-25'>
           {/* 底部信息区域 */}
-          <div className='flex justify-between items-start px-20 pb-20'>
+          <div className='flex justify-between items-start px-20 pb-20' data-page-avoid-split>
             {/* 左侧：用户信息 */}
             <UserInfoSection {...props} />
 

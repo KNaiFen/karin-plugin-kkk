@@ -1,3 +1,5 @@
+import { logger } from 'node-karin'
+
 import { BilibiliDBBase } from './bilibili'
 import { DouyinDBBase } from './douyin'
 import { StatisticsDBBase } from './statistics'
@@ -6,105 +8,36 @@ export * from './bilibili'
 export * from './douyin'
 export * from './statistics'
 
-/** 抖音数据库实例 */
-let douyinDB: DouyinDBBase | null = null
-let douyinInitializing = false
-
-/** B站数据库实例 */
-let bilibiliDB: BilibiliDBBase | null = null
-let bilibiliInitializing = false
-
-/** 统计数据库实例 */
-let statisticsDB: StatisticsDBBase | null = null
-let statisticsInitializing = false
-
-/**
- * 获取或初始化 DouyinDB 实例（单例模式）
- * @returns DouyinDB实例
- */
-export const getDouyinDB = async (): Promise<DouyinDBBase> => {
-  if (douyinDB) {
-    return douyinDB
-  }
-
-  if (douyinInitializing) {
-    await new Promise(resolve => setTimeout(resolve, 100))
-    return douyinDB!
-  }
-
-  douyinInitializing = true
-  try {
-    douyinDB = await new DouyinDBBase().init()
-    return douyinDB
-  } finally {
-    douyinInitializing = false
-  }
+const initOnce = <T>(init: () => Promise<T>): (() => Promise<T>) => {
+  let pending: Promise<T> | undefined
+  return () => pending ??= Promise.resolve().then(init).catch(error => {
+    pending = undefined
+    throw error
+  })
 }
 
-/**
- * 获取或初始化 BilibiliDB 实例（单例模式）
- * @returns BilibiliDB实例
- */
-export const getBilibiliDB = async (): Promise<BilibiliDBBase> => {
-  if (bilibiliDB) {
-    return bilibiliDB
-  }
+export const douyinDBInstance = new DouyinDBBase()
+export const bilibiliDBInstance = new BilibiliDBBase()
+export const statisticsDBInstance = new StatisticsDBBase()
 
-  if (bilibiliInitializing) {
-    await new Promise(resolve => setTimeout(resolve, 100))
-    return bilibiliDB!
-  }
+export const getDouyinDB = initOnce(() => douyinDBInstance.init())
+export const getBilibiliDB = initOnce(() => bilibiliDBInstance.init())
+export const getStatisticsDB = initOnce(() => statisticsDBInstance.init())
 
-  bilibiliInitializing = true
-  try {
-    bilibiliDB = await new BilibiliDBBase().init()
-    return bilibiliDB
-  } finally {
-    bilibiliInitializing = false
-  }
-}
-
-/**
- * 获取或初始化 StatisticsDB 实例（单例模式）
- * @returns StatisticsDB实例
- */
-export const getStatisticsDB = async (): Promise<StatisticsDBBase> => {
-  if (statisticsDB) {
-    return statisticsDB
-  }
-
-  if (statisticsInitializing) {
-    await new Promise(resolve => setTimeout(resolve, 100))
-    return statisticsDB!
-  }
-
-  statisticsInitializing = true
-  try {
-    statisticsDB = await new StatisticsDBBase().init()
-    return statisticsDB
-  } finally {
-    statisticsInitializing = false
-  }
-}
+const initializeDatabases = () => [getDouyinDB(), getBilibiliDB(), getStatisticsDB()] as const
 
 /**
  * 初始化所有数据库
  * @returns 初始化后的数据库实例
  */
 export const initAllDatabases = async () => {
-  const [douyin, bilibili, statistics] = await Promise.all([
-    getDouyinDB(),
-    getBilibiliDB(),
-    getStatisticsDB()
-  ])
+  const [douyin, bilibili, statistics] = await Promise.all(initializeDatabases())
 
   return { douyinDB: douyin, bilibiliDB: bilibili, statisticsDB: statistics }
 }
 
-// 导出数据库实例（延迟初始化）
-export const douyinDBInstance = await getDouyinDB()
-export const bilibiliDBInstance = await getBilibiliDB()
-export const statisticsDBInstance = await getStatisticsDB()
+// 保留模块可用，启动后可以通过 get*DB 或 initAllDatabases 重试失败的连接。
+await Promise.all(initializeDatabases().map(init => init.catch(error => logger.error('[DB] 启动初始化失败:', error))))
 
 // 为了保持向后兼容性，保留原有的导出名称
 export { bilibiliDBInstance as bilibiliDB, douyinDBInstance as douyinDB, statisticsDBInstance as statisticsDB }

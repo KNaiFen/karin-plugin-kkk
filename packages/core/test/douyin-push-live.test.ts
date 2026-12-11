@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   getLiveStatus: vi.fn(),
+  isAwemePushed: vi.fn(),
   updateLiveStatus: vi.fn(),
   info: vi.fn(),
   warn: vi.fn()
@@ -17,6 +18,7 @@ vi.mock('node-karin', () => ({
 vi.mock('@/module', () => ({
   douyinDB: {
     getLiveStatus: state.getLiveStatus,
+    isAwemePushed: state.isAwemePushed,
     updateLiveStatus: state.updateLiveStatus
   }
 }))
@@ -42,6 +44,7 @@ describe('Douyin push live processing', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     state.getLiveStatus.mockResolvedValue({ living: false })
+    state.isAwemePushed.mockResolvedValue(false)
   })
 
   it('uses room_data from the confirmed live profile when the first profile omits it', async () => {

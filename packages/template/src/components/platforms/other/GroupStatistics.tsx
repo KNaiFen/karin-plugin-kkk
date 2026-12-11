@@ -170,7 +170,7 @@ export const GroupStatistics: React.FC<GroupStatisticsProps> = (props) => {
 
         {/* 核心数据卡片 */}
         <div className="mb-40">
-          <div className="flex items-center gap-8 mb-16">
+          <div className="flex items-center gap-8 mb-16" data-page-keep-with-next>
             <div className="w-5 h-24 rounded-full bg-pink-500" />
             <div className="flex flex-col">
               <h2 className="text-[5rem] font-black tracking-tight leading-none text-foreground/90">
@@ -183,7 +183,7 @@ export const GroupStatistics: React.FC<GroupStatisticsProps> = (props) => {
           </div>
 
           <div className="grid grid-cols-2 gap-16">
-            <div className="relative p-16 rounded-3xl bg-surface/40 backdrop-blur-md border-2 border-border/40">
+            <div className="relative p-16 rounded-3xl bg-surface/40 backdrop-blur-md border-2 border-border/40" data-page-avoid-split>
               <div className="text-4xl font-black text-foreground/90 mb-3">
                 本群解析
               </div>
@@ -200,7 +200,7 @@ export const GroupStatistics: React.FC<GroupStatisticsProps> = (props) => {
               </div>
             </div>
 
-            <div className="relative p-16 rounded-3xl bg-surface/40 backdrop-blur-md border-2 border-border/40">
+            <div className="relative p-16 rounded-3xl bg-surface/40 backdrop-blur-md border-2 border-border/40" data-page-avoid-split>
               <div className="text-4xl font-black text-foreground/90 mb-3">
                 使用用户
               </div>
@@ -221,8 +221,8 @@ export const GroupStatistics: React.FC<GroupStatisticsProps> = (props) => {
 
         {/* 饼图统计 */}
         {totalCount > 0 && (
-          <div className="mb-40">
-            <div className="flex items-center gap-8 mb-16">
+          <div className="mb-40" data-page-avoid-split>
+            <div className="flex items-center gap-8 mb-16" data-page-keep-with-next>
               <div className="w-5 h-24 rounded-full bg-blue-500" />
               <div className="flex flex-col">
                 <h2 className="text-[5rem] font-black tracking-tight leading-none text-foreground/90">
@@ -250,7 +250,7 @@ export const GroupStatistics: React.FC<GroupStatisticsProps> = (props) => {
                     style={{
                       labels: {
                         fontSize: 40,
-                        fontFamily: 'HarmonyOSHans-Regular',
+                        fontFamily: 'var(--kkk-sans-font)',
                         fontWeight: 'bold',
                         fill: useDarkTheme ? '#fff' : '#000'
                       }
@@ -298,7 +298,7 @@ export const GroupStatistics: React.FC<GroupStatisticsProps> = (props) => {
 
         {/* 柱状图统计 */}
         <div className="mb-40">
-          <div className="flex items-center gap-8 mb-16">
+          <div className="flex items-center gap-8 mb-16" data-page-keep-with-next>
             <div className="w-5 h-24 rounded-full bg-violet-500" />
             <div className="flex flex-col">
               <h2 className="text-[5rem] font-black tracking-tight leading-none text-foreground/90">
@@ -316,7 +316,7 @@ export const GroupStatistics: React.FC<GroupStatisticsProps> = (props) => {
               const config = platformConfig[platform as keyof typeof platformConfig]
 
               return (
-                <div key={platform} className="relative">
+                <div key={platform} className="relative" data-page-avoid-split>
                   <div className="flex items-center gap-8 mb-6">
                     <img 
                       src={config.logo} 

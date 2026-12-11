@@ -12,7 +12,7 @@ import { CommentText, DecorationCard, EnhancedImage, UsernameDisplay } from '../
  */
 const BilibiliArticleUserInfo: React.FC<BilibiliArticleDynamicProps> = React.memo((props) => {
   return (
-    <div className='flex gap-10 items-center justify-between px-0 pb-0 pl-24 pr-10'>
+    <div className='flex gap-10 items-center justify-between px-0 pb-0 pl-24 pr-10' data-page-avoid-split>
       <div className='flex gap-10 items-center'>
         <div className='relative'>
           <EnhancedImage
@@ -63,7 +63,7 @@ const BilibiliArticleContent: React.FC<BilibiliArticleDynamicProps> = React.memo
 
       {/* 专栏封面 */}
       {props.data.banner_url && (
-        <div className='mb-8'>
+        <div className='mb-8' data-page-avoid-split>
           <EnhancedImage
             src={props.data.banner_url}
             alt='专栏封面'
@@ -74,7 +74,7 @@ const BilibiliArticleContent: React.FC<BilibiliArticleDynamicProps> = React.memo
 
       {/* 专栏摘要 */}
       {props.data.summary && (
-        <div className='mb-8'>
+        <div className='mb-8' data-page-block>
           <CommentText
             content={props.data.summary}
             className='text-[48px] leading-[1.6] text-foreground/70 select-text'
@@ -84,7 +84,7 @@ const BilibiliArticleContent: React.FC<BilibiliArticleDynamicProps> = React.memo
 
       {/* 专栏正文内容 */}
       {props.data.body && (
-        <div className='text-5xl leading-relaxed flex-col items-center mb-8 select-text'>
+        <div className='text-5xl leading-relaxed flex-col items-center mb-8 select-text' data-page-block>
           {renderRichTextToReact(props.data.body, {
             at: { className: 'text-[#006A9E] dark:text-[#58B0D5]' },
             topic: { className: 'text-[#006A9E] dark:text-[#58B0D5]' },
@@ -115,7 +115,7 @@ const BilibiliArticleContent: React.FC<BilibiliArticleDynamicProps> = React.memo
  */
 const BilibiliArticleStatus: React.FC<BilibiliArticleDynamicProps> = React.memo((props) => {
   return (
-    <div className='flex flex-col gap-12 px-20 py-16'>
+    <div className='flex flex-col gap-12 px-20 py-16' data-page-avoid-split>
       {/* 互动数据 */}
       <div className='flex gap-24 items-center'>
         <div className='flex gap-3 items-center text-[42px]'>
@@ -162,7 +162,7 @@ const BilibiliArticleStatus: React.FC<BilibiliArticleDynamicProps> = React.memo(
  */
 const BilibiliArticleFooter: React.FC<BilibiliArticleDynamicProps> = React.memo((props) => {
   return (
-    <div className='flex justify-between items-start px-20 pb-20'>
+    <div className='flex justify-between items-start px-20 pb-20' data-page-avoid-split>
       {/* 左侧：用户信息 */}
       <div className='flex flex-col gap-12'>
         {/* 头像和用户名/UID */}

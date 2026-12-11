@@ -20,10 +20,9 @@ import {
   shouldPrefetchWeiboMedia
 } from './weibo/api'
 
-const normalizeImageContentType = (value: unknown): string => {
-  const contentType = String(value ?? '').trim().toLowerCase()
-  if (contentType.startsWith('image/')) return contentType.split(';')[0]
-  return 'image/jpeg'
+const normalizeImageContentType = (value: unknown): string | undefined => {
+  const contentType = String(value ?? '').split(';', 1)[0].trim().toLowerCase()
+  if (/^image\/(?:png|jpeg|jpg|gif|webp|avif)$/.test(contentType)) return contentType
 }
 
 const isEmbeddedRenderableImage = (value: string): boolean => {
@@ -35,18 +34,31 @@ const hasEnabledProxy = (proxy?: requestConfig['proxy']): boolean => {
 }
 
 const MAX_RENDER_ASSET_CACHE_ENTRIES = 256
+export const MAX_RENDER_ASSET_CACHE_BYTES = 64 * 1024 * 1024
+const MAX_CONCURRENT_RENDER_ASSET_LOADS = 4
 
 type RenderAssetCacheEntry = {
   value: string
   cachePath: string
+  bytes: number
 }
 
 const renderAssetCache = new Map<string, RenderAssetCacheEntry>()
 const pendingRenderAssetLoads = new Map<string, Promise<string>>()
+const waitingRenderAssetLoads: Array<() => void> = []
+let renderAssetCacheBytes = 0
+let activeRenderAssetLoads = 0
+
+const forgetRenderAsset = (key: string): void => {
+  const entry = renderAssetCache.get(key)
+  if (!entry) return
+  renderAssetCache.delete(key)
+  renderAssetCacheBytes -= entry.bytes
+}
 
 onSharedCacheFileRemoved((filePath) => {
   for (const [url, entry] of renderAssetCache) {
-    if (entry.cachePath === filePath) renderAssetCache.delete(url)
+    if (entry.cachePath === filePath) forgetRenderAsset(url)
   }
 })
 
@@ -54,13 +66,14 @@ const normalizeRenderAssetKey = (url: string): string => url.trim()
 
 const rememberRenderAsset = (url: string, value: string, cachePath: string): void => {
   const key = normalizeRenderAssetKey(url)
-  renderAssetCache.delete(key)
-  renderAssetCache.set(key, { value, cachePath })
+  forgetRenderAsset(key)
+  const bytes = Buffer.byteLength(value)
+  if (bytes > MAX_RENDER_ASSET_CACHE_BYTES) return
+  renderAssetCache.set(key, { value, cachePath, bytes })
+  renderAssetCacheBytes += bytes
 
-  while (renderAssetCache.size > MAX_RENDER_ASSET_CACHE_ENTRIES) {
-    const oldestKey = renderAssetCache.keys().next().value
-    if (typeof oldestKey !== 'string') return
-    renderAssetCache.delete(oldestKey)
+  while (renderAssetCache.size > MAX_RENDER_ASSET_CACHE_ENTRIES || renderAssetCacheBytes > MAX_RENDER_ASSET_CACHE_BYTES) {
+    forgetRenderAsset(renderAssetCache.keys().next().value!)
   }
 }
 
@@ -76,10 +89,11 @@ const readCachedRenderAsset = (url: string): string | null => {
   const cached = renderAssetCache.get(key)
   if (cached) {
     if (isSharedCacheFileFresh(cached.cachePath)) {
-      rememberRenderAsset(key, cached.value, cached.cachePath)
+      renderAssetCache.delete(key)
+      renderAssetCache.set(key, cached)
       return cached.value
     }
-    renderAssetCache.delete(key)
+    forgetRenderAsset(key)
   }
 
   try {
@@ -102,10 +116,10 @@ const writeCachedRenderAsset = (url: string, value: string): void => {
     if (writeSharedCacheFileAtomically(cachePath, value)) {
       rememberRenderAsset(key, value, cachePath)
     } else {
-      renderAssetCache.delete(key)
+      forgetRenderAsset(key)
     }
   } catch (error) {
-    renderAssetCache.delete(key)
+    forgetRenderAsset(key)
     logger.debug(`[ParsedPost] 渲染资源缓存写入失败，已忽略：${error instanceof Error ? error.message : String(error)}`)
   }
 }
@@ -122,9 +136,21 @@ const resolveRenderAsset = async (
   if (pending) return await pending
 
   const task = (async () => {
-    const value = await loader()
-    writeCachedRenderAsset(key, value)
-    return value
+    if (activeRenderAssetLoads >= MAX_CONCURRENT_RENDER_ASSET_LOADS) {
+      await new Promise<void>(resolve => waitingRenderAssetLoads.push(resolve))
+    } else {
+      activeRenderAssetLoads++
+    }
+
+    try {
+      const value = await loader()
+      writeCachedRenderAsset(key, value)
+      return value
+    } finally {
+      const next = waitingRenderAssetLoads.shift()
+      if (next) next()
+      else activeRenderAssetLoads--
+    }
   })()
   pendingRenderAssetLoads.set(key, task)
 
@@ -152,13 +178,13 @@ const toRenderDataUrl = async (url: string, referer: string): Promise<string> =>
       profile: 'weibo-media'
     })
     const mime = normalizeImageContentType(response.headers?.['content-type'])
+    if (!mime) return url
     const buffer = Buffer.isBuffer(response.data) ? response.data : Buffer.from(response.data)
     return `data:${mime};base64,${buffer.toString('base64')}`
   })
 }
 
-const toReplyImageUrl = async (url: string, referer: string): Promise<string> => {
-  const dataUrl = await toRenderDataUrl(url, referer)
+const toReplyImageUrl = (dataUrl: string): string => {
   const base64Prefix = ';base64,'
   if (!dataUrl.startsWith('data:image/') || !dataUrl.includes(base64Prefix)) return dataUrl
   return `base64://${dataUrl.slice(dataUrl.indexOf(base64Prefix) + base64Prefix.length)}`
@@ -196,6 +222,7 @@ const toRenderDataUrlByProxy = async (
     })
 
     const mime = normalizeImageContentType(response.headers?.['content-type'])
+    if (!mime) return url
     const buffer = Buffer.isBuffer(response.data) ? response.data : Buffer.from(response.data)
     return `data:${mime};base64,${buffer.toString('base64')}`
   })
@@ -369,32 +396,20 @@ const prepareProxyBackedParsedPost = async (
   }
 ): Promise<ParsedPost> => {
   if (!hasEnabledProxy(options.proxy)) return post
+  const assetOptions = { ...options, referer: post.url }
+  const images = await localizeRenderImagesByProxy(post.images, assetOptions)
 
   return {
     ...post,
     author: post.author
       ? {
         ...post.author,
-        avatar: await localizeAuthorAvatarByProxy(post.author.avatar, {
-          referer: post.url,
-          proxy: options.proxy,
-          userAgentFallback: options.userAgentFallback,
-          platformLabel: options.platformLabel
-        })
+        avatar: await localizeAuthorAvatarByProxy(post.author.avatar, assetOptions)
       }
       : post.author,
-    images: await localizeRenderImagesByProxy(post.images, {
-      referer: post.url,
-      proxy: options.proxy,
-      userAgentFallback: options.userAgentFallback,
-      platformLabel: options.platformLabel
-    }),
-    contentBlocks: await localizeRenderBlocksByProxy(post.contentBlocks, {
-      referer: post.url,
-      proxy: options.proxy,
-      userAgentFallback: options.userAgentFallback,
-      platformLabel: options.platformLabel
-    })
+    images,
+    contentBlocks: await localizeRenderBlocksByProxy(post.contentBlocks, assetOptions),
+    raw: post.platform === 'x' ? { ...post.raw, replyImages: images.map(image => toReplyImageUrl(image.url)) } : post.raw
   }
 }
 
@@ -402,7 +417,7 @@ const prepareWeiboParsedPost = async (post: ParsedPost): Promise<ParsedPost> => 
   const referer = post.url
   const replyImages = await Promise.all(post.images.map(async image => {
     try {
-      return await toReplyImageUrl(image.url, referer)
+      return toReplyImageUrl(await toRenderDataUrl(image.url, referer))
     } catch (error) {
       logger.warn(`[ParsedPost] 微博回复图片预取失败，保留原始地址: ${image.url}`, error)
       return image.url

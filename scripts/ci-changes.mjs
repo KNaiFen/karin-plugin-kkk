@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 
 export const requiresSourceValidation = (paths) => paths.length === 0 || paths.some(path => /(^|\/)package\.json$/.test(path) || !(
   path === 'README.md' || path === 'AGENTS.md' ||
-  path.startsWith('packages/docs/') || path.startsWith('.agents/') || path.startsWith('.gkd/')
+  path.startsWith('docs/') || path.startsWith('.agents/') || path.startsWith('.gkd/')
 ))
 
 export const parseGitPaths = (buffer) => {

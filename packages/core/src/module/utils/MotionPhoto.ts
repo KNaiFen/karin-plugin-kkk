@@ -3,6 +3,7 @@
 // 参考项目 https://github.com/flashlab/motion-live-photo
 import fs from 'node:fs'
 import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
 
 import { ffmpeg, logger } from 'node-karin'
 
@@ -194,21 +195,18 @@ const injectXmpToJpeg = (jpegBuffer: Buffer, xmpPacket: string, system: MotionPh
 }
 
 const readOrConvertToJpeg = async (imagePath: string): Promise<Buffer> => {
-  const sourceBuffer = fs.readFileSync(imagePath)
+  const sourceBuffer = await fs.promises.readFile(imagePath)
   if (isJpegBuffer(sourceBuffer)) {
     return sourceBuffer
   }
 
   const tempJpegPath = path.join(Common.tempDri.images, `MotionPhoto_${Date.now()}_${Math.random().toString(36).slice(2)}.jpg`)
-  const result = await ffmpeg(`-y -i "${imagePath}" -frames:v 1 -q:v 2 "${tempJpegPath}"`)
-  if (!result.status) {
-    throw new Error(`图片转换 JPEG 失败: ${imagePath}`)
-  }
-
   try {
-    return fs.readFileSync(tempJpegPath)
+    const result = await ffmpeg(`-y -i "${imagePath}" -frames:v 1 -q:v 2 "${tempJpegPath}"`)
+    if (!result.status) throw new Error(`图片转换 JPEG 失败: ${imagePath}`)
+    return await fs.promises.readFile(tempJpegPath)
   } finally {
-    fs.rmSync(tempJpegPath, { force: true })
+    await fs.promises.rm(tempJpegPath, { force: true })
   }
 }
 
@@ -260,11 +258,12 @@ export interface GoogleMotionPhotoOptions {
 
 export const buildGoogleMotionPhoto = async (options: GoogleMotionPhotoOptions): Promise<boolean> => {
   const { imagePath, videoPath, outputPath, presentationTimestampUs, hdrGainMapLength } = options
+  const system = resolveMotionPhotoSystem()
   const derivedCacheIdentity = options.cacheIdentity ?? buildDerivedCacheIdentity(
     'google-motion-photo',
     [
       resolveFileCacheIdentity(imagePath),
-      resolveFileCacheIdentity(videoPath)
+      ...(system === 'huawei_honor' ? [] : [resolveFileCacheIdentity(videoPath)])
     ],
     {
       presentationTimestampUs: presentationTimestampUs ?? 0,
@@ -275,9 +274,7 @@ export const buildGoogleMotionPhoto = async (options: GoogleMotionPhotoOptions):
 
   const result = await resolveDerivedArtifact(derivedCacheIdentity, outputPath, async (cacheOutputPath) => {
     try {
-      const system = resolveMotionPhotoSystem()
       const imageBuffer = await readOrConvertToJpeg(imagePath)
-      const videoBuffer = fs.readFileSync(videoPath)
       const resolvedPresentationTimestampUs = presentationTimestampUs === undefined || presentationTimestampUs < 0
         ? 0
         : presentationTimestampUs
@@ -287,16 +284,18 @@ export const buildGoogleMotionPhoto = async (options: GoogleMotionPhotoOptions):
         ? (hdrGainMapLength ?? detectHdrGainMap(imageBuffer))
         : 0
 
-      const huaweiHonorFooter = Buffer.from(`v2_f35              409:1000            LIVE_${resolvedPresentationTimestampUs > 0 ? Math.floor(resolvedPresentationTimestampUs) : huaweiHonorLiveIdFallback}`, 'utf8')
-      const outputBuffer = system === 'huawei_honor'
-        ? Buffer.concat([imageBuffer, huaweiHonorFooter])
-        : (() => {
-          const xmpPacket = buildMotionPhotoXmp(videoBuffer.length, resolvedPresentationTimestampUs, system, detectedHdrGainMapLength)
-          const jpegWithXmp = injectXmpToJpeg(imageBuffer, xmpPacket, system)
-          return Buffer.concat([jpegWithXmp, videoBuffer])
-        })()
-      fs.mkdirSync(path.dirname(cacheOutputPath), { recursive: true })
-      fs.writeFileSync(cacheOutputPath, outputBuffer)
+      await fs.promises.mkdir(path.dirname(cacheOutputPath), { recursive: true })
+      if (system === 'huawei_honor') {
+        const footer = Buffer.from(`v2_f35              409:1000            LIVE_${resolvedPresentationTimestampUs > 0 ? Math.floor(resolvedPresentationTimestampUs) : huaweiHonorLiveIdFallback}`, 'utf8')
+        await fs.promises.writeFile(cacheOutputPath, Buffer.concat([imageBuffer, footer]))
+      } else {
+        const { size } = await fs.promises.stat(videoPath)
+        const xmpPacket = buildMotionPhotoXmp(size, resolvedPresentationTimestampUs, system, detectedHdrGainMapLength)
+        await fs.promises.writeFile(cacheOutputPath, injectXmpToJpeg(imageBuffer, xmpPacket, system))
+        const output = fs.createWriteStream(cacheOutputPath, { flags: 'a' })
+        await pipeline(fs.createReadStream(videoPath), output)
+        if (output.bytesWritten !== size) throw new Error('封装过程中视频大小发生变化')
+      }
 
       if (system === 'oppo' && detectedHdrGainMapLength > 0) {
         logger.debug(`Motion Photo 封面生成成功(${system} with HDR): ${cacheOutputPath}`)
@@ -308,6 +307,10 @@ export const buildGoogleMotionPhoto = async (options: GoogleMotionPhotoOptions):
       }
     } catch (error) {
       logger.error('Motion Photo 封面生成失败', error)
+      if (!derivedCacheIdentity) {
+        await fs.promises.rm(cacheOutputPath, { force: true }).catch(cleanupError =>
+          logger.warn('清理未完成的 Motion Photo 失败', cleanupError))
+      }
       return {
         success: false
       }

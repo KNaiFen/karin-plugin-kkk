@@ -1,7 +1,6 @@
-import { Button, Chip } from '@heroui/react'
 import { renderRichTextToReact } from '@kkk/richtext'
 import type { XiaohongshuNoteInfoProps } from '@kkk/template-contracts'
-import { Calendar, ExternalLink, Heart, MapPin, MessageCircle, Share2, Star } from 'lucide-react'
+import { Calendar, Heart, MapPin, MessageCircle, Share2, Star } from 'lucide-react'
 import React, { useMemo } from 'react'
 
 import { DefaultLayout } from '../../../components/layouts/DefaultLayout'
@@ -85,7 +84,7 @@ export const XiaohongshuNoteInfo: React.FC<Omit<XiaohongshuNoteInfoProps, 'templ
           {/* 主卡片 */}
           <div className="overflow-hidden transition-all">
             {/* 笔记封面 */}
-            <div className="overflow-hidden relative">
+            <div className="overflow-hidden relative" data-page-avoid-split>
               <img
                 src={props.data.image_url}
                 alt={props.data.title || '小红书笔记封面'}
@@ -98,7 +97,7 @@ export const XiaohongshuNoteInfo: React.FC<Omit<XiaohongshuNoteInfoProps, 'templ
             <div className="p-20 pb-36">
               {/* 笔记标题 */}
               {props.data.title && (
-                <h1 className="mb-6 text-7xl font-bold leading-tight text-foreground">{props.data.title}</h1>
+                <h1 className="mb-6 text-7xl font-bold leading-tight text-foreground" data-page-keep-with-next>{props.data.title}</h1>
               )}
               {/* 笔记描述 */}
               <div
@@ -125,7 +124,7 @@ export const XiaohongshuNoteInfo: React.FC<Omit<XiaohongshuNoteInfoProps, 'templ
             </div>
 
             {/* 卡片内容 */}
-            <div className="px-16">
+            <div className="px-16" data-page-avoid-split>
               <div className="grid grid-cols-2 text-5xl gap-18">
                 {statsData.map((stat, index) => (
                   <StatItem
@@ -138,18 +137,10 @@ export const XiaohongshuNoteInfo: React.FC<Omit<XiaohongshuNoteInfoProps, 'templ
                 ))}
               </div>
 
-              <div className="h-18"></div>
-
-              {/* 附加统计信息 */}
-              <div className="flex justify-between items-center mb-8 text-5xl text-muted">
-                <div className="flex gap-16 items-center">
-                  {/* 可以在这里添加其他小红书特有的统计信息 */}
-                </div>
-                <div className="transform-gpu scale-[2.5] origin-right mb-8">
-                  <Chip color="danger" variant="soft" size="lg">
-                    笔记ID：{props.data.note_id}
-                  </Chip>
-                </div>
+              <div className="mt-12 flex justify-end">
+                <span className="rounded-2xl bg-danger/10 px-6 py-3 text-3xl font-medium text-danger break-all">
+                  笔记ID：{props.data.note_id}
+                </span>
               </div>
             </div>
 
@@ -157,7 +148,7 @@ export const XiaohongshuNoteInfo: React.FC<Omit<XiaohongshuNoteInfoProps, 'templ
             <div className="h-0.5 bg-border" />
 
             {/* 卡片底部 */}
-            <div className="flex justify-between items-center px-16 py-12 pb-0">
+            <div className="flex items-center px-16 py-12" data-page-avoid-split>
               {/* 作者信息 */}
               <div className="flex gap-8 items-center">
                 <img
@@ -169,17 +160,6 @@ export const XiaohongshuNoteInfo: React.FC<Omit<XiaohongshuNoteInfoProps, 'templ
                   <p className="text-6xl font-semibold text-foreground">{props.data.author.nickname}</p>
                   <p className="text-5xl text-muted">用户ID: {props.data.author.user_id.slice(0, 8)}...</p>
                 </div>
-              </div>
-              <div className="transform-gpu scale-[3.5] origin-right">
-                <Button 
-                  size="sm" 
-                  className='text-white bg-[#FF2442]'
-                >
-                  <div className='flex items-center'>
-                    <ExternalLink className="mr-1 w-4 h-4" />
-                    <span>查看原文</span>
-                  </div>
-                </Button>
               </div>
             </div>
           </div>

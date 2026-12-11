@@ -9,23 +9,23 @@ import { type ConfigType } from '@/types'
 export const KuaishouWeb = (all: ConfigType) => {
   return [
     components.accordion.create('kuaishou', {
-      label: '快手相关',
+      label: '快手',
       children: [
         components.accordion.createItem('cfg:kuaishou', {
-          title: '快手相关',
+          title: '快手解析设置',
           className: 'ml-4 mr-4',
-          subtitle: '此处为快手相关的用户偏好设置',
+          subtitle: '常用 · 解析开关、评论解析与返回条数',
           children: [
-            components.switch.create('switch', {
+            components.switch.create('kuaishou:switch', {
               label: '解析开关',
               description: '快手解析开关，此开关为单独开关',
               defaultSelected: all.kuaishou.switch
             }),
             components.divider.create('divider-kuaishou-comment', {
-              description: '评论详情设置',
+              description: '评论设置',
               descPosition: 20
             }),
-            components.switch.create('comment', {
+            components.switch.create('kuaishou:comment', {
               label: '评论解析',
               description: '快手评论解析，开启后可发送快手作品评论图',
               defaultSelected: all.kuaishou.comment,

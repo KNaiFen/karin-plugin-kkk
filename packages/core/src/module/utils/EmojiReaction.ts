@@ -92,12 +92,6 @@ export function getEmojiId (e: Message, type: EmojiType): string | number {
 }
 
 /**
- * 表情 ID 常量（向后兼容，使用 QQ 平台的 ID）
- * @deprecated 建议使用 getEmojiId 函数获取平台特定的表情 ID
- */
-export const EMOJI_IDS = PLATFORM_EMOJI_IDS.qq
-
-/**
  * 设置消息表情回复
  * @param e 消息事件对象
  * @param emojiId 表情ID
@@ -203,53 +197,6 @@ export class EmojiReactionManager {
     // 再移除旧表情
     await this.remove(oldEmojiId)
     return addSuccess
-  }
-
-  /**
-   * 清除所有表情
-   * @returns 成功清除的数量
-   */
-  async clearAll (): Promise<number> {
-    let count = 0
-    for (const emojiId of this.emojiIds) {
-      const success = await setEmojiReaction(this.e, emojiId, false)
-      if (success) count++
-    }
-    this.emojiIds.clear()
-    return count
-  }
-
-  /**
-   * 只保留指定的表情，移除其他所有表情
-   * @param keepEmojiIds 要保留的表情ID列表
-   * @returns 移除的表情数量
-   */
-  async keepOnly (keepEmojiIds: (string | number)[]): Promise<number> {
-    const keepSet = new Set(keepEmojiIds)
-    let removedCount = 0
-
-    for (const emojiId of this.emojiIds) {
-      if (!keepSet.has(emojiId)) {
-        const success = await this.remove(emojiId)
-        if (success) removedCount++
-      }
-    }
-
-    // 添加需要保留但当前不存在的表情
-    for (const emojiId of keepEmojiIds) {
-      if (!this.emojiIds.has(emojiId)) {
-        await this.add(emojiId)
-      }
-    }
-
-    return removedCount
-  }
-
-  /**
-   * 获取当前所有表情ID
-   */
-  getCurrentEmojiIds (): (string | number)[] {
-    return Array.from(this.emojiIds)
   }
 
   /**

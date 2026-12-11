@@ -6,7 +6,7 @@ import { $includes, $not, $or } from './schema'
 
 export const wechatConfigSchema: SectionSchema = {
   key: 'wechat',
-  title: '微信公众号相关',
+  title: '微信公众号解析设置',
   subtitle: '此处为微信公众号文章解析设置',
   fields: [
     {
@@ -27,6 +27,7 @@ export const wechatConfigSchema: SectionSchema = {
         { label: '文章图片', value: 'image' }
       ]
     },
+    { type: 'divider', title: '渲染图卡片' },
     {
       key: 'renderCard.enable',
       type: 'switch',
@@ -41,6 +42,7 @@ export const wechatConfigSchema: SectionSchema = {
       description: '仅在渲染图发送模式下生效，开启后会把解析出的原图并入同一个图片合集',
       disabled: $or($not('switch'), $not($includes('sendContent', 'info')), $not('renderCard.enable'))
     },
+    { type: 'divider', title: '纯链接补发标题' },
     {
       key: 'plainTitleReply.switch',
       type: 'switch',

@@ -1,6 +1,7 @@
 import { baseHeaders, buildConfiguredRequestOptions } from '@/module'
 import { Config } from '@/module/utils/Config'
 import { retryWithGuestCookieRecovery } from '@/module/utils/GuestCookieRecovery'
+import { decodeHtmlEntities, stripHtmlTags, trimHtmlTextLines } from '@/module/utils/html'
 import {
   executeSafeAxiosRequest,
   isTrustedWeiboMediaUrl,
@@ -71,45 +72,10 @@ const safeDecode = (value: string): string => {
   }
 }
 
-const decodeHtmlEntities = (value: string): string => {
-  const named: Record<string, string> = {
-    amp: '&',
-    lt: '<',
-    gt: '>',
-    quot: '"',
-    apos: '\'',
-    nbsp: ' '
-  }
-
-  return value.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (_, entity: string) => {
-    const lower = entity.toLowerCase()
-    if (lower.startsWith('#x')) {
-      const codePoint = Number.parseInt(lower.slice(2), 16)
-      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : _
-    }
-    if (lower.startsWith('#')) {
-      const codePoint = Number.parseInt(lower.slice(1), 10)
-      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : _
-    }
-    return named[lower] ?? _
-  })
-}
-
 const htmlToText = (value: unknown): string => {
-  const source = String(value ?? '')
-  const normalized = decodeHtmlEntities(
-    source
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/p\s*>/gi, '\n')
-      .replace(/<\/div\s*>/gi, '\n')
-      .replace(/<[^>]+>/g, '')
+  return trimHtmlTextLines(
+    decodeHtmlEntities(stripHtmlTags(String(value ?? ''), /<\/(?:p|div)\s*>/gi))
   )
-
-  return normalized
-    .split('\n')
-    .map(line => line.trim())
-    .filter(Boolean)
-    .join('\n')
 }
 
 const toTimestamp = (value: unknown): number | undefined => {

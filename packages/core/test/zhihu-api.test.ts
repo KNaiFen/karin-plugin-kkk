@@ -45,9 +45,20 @@ vi.mock('@/module/utils/Config', () => ({
   Config: state.config
 }))
 
-const { fetchZhihuAnswerDetail, fetchZhihuArticleDetail } = await import('../src/platform/zhihu/api')
+const { fetchZhihuAnswerDetail, fetchZhihuArticleDetail, parseZhihuRichContent } = await import('../src/platform/zhihu/api')
 
 describe('Zhihu API parsing', () => {
+  it('keeps a noscript-only image and selects the signed original for a repeated image', async () => {
+    const content = await parseZhihuRichContent([
+      '<noscript><img src="https://pic.zhimg.com/v2-shared_b.jpg"></noscript>',
+      '<img src="https://pic.zhimg.com/v2-shared_b.jpg" data-original="https://pic.zhimg.com/v2-shared_r.jpg?expires=42&amp;signature=123">',
+      '<noscript><img data-default-watermark-src="https://pic.zhimg.com/v2-only_hd.jpg" src="https://pic.zhimg.com/v2-only_b.jpg"></noscript>'
+    ].join(''), 'https://zhuanlan.zhihu.com/p/1')
+    expect(content.images).toEqual([
+      'https://pic.zhimg.com/v2-shared_r.jpg?expires=42&signature=123',
+      'https://pic.zhimg.com/v2-only_hd.jpg'
+    ])
+  })
   it('prefers answer api payload before html fallback', async () => {
     state.axiosGet.mockResolvedValue({
       data: {

@@ -4,32 +4,15 @@ import {
   Base,
   createPlainVideoTitleContext,
   downloadVideo,
-  type PlainVideoTitleContext,
-  replyPlainVideoTitle } from '@/module'
+  type PlainVideoTitleContext } from '@/module'
 import { resolveParsedPostWithCache } from '@/module/summaryParse/parsedPostCache'
 import { Config } from '@/module/utils/Config'
-import { replyAndRecordLongTaskCompletionAnchor } from '@/module/utils/LongTaskCompletionNotify'
 
-import { renderExternalPostCard } from '../externalPostCard'
-import {
-  buildExternalPostCardFromParsedPost,
-  buildParsedPostImageReplyElements,
-  buildParsedPostInfoText,
-  buildParsedPostVideoDownloadEntries
-} from '../parsedPostAdapters'
+import { dispatchExternalPostImages, dispatchExternalPostInfo } from '../externalPostDispatch'
+import { buildParsedPostVideoDownloadEntries } from '../parsedPostAdapters'
 import { prepareParsedPostForCardRender } from '../parsedPostAssets'
 import { buildWeiboCredentialHeaders } from './api'
 import type { WeiboIdData } from './types'
-
-type WeiboRuntimeConfig = typeof Config & {
-  weibo?: {
-    sendContent?: Array<'info' | 'image' | 'video'>
-    renderCard?: {
-      enable?: boolean
-      includeImages?: boolean
-    }
-  }
-}
 
 const defaultPlainTitleContext = (): PlainVideoTitleContext => createPlainVideoTitleContext(
   Config.weibo.plainTitleReply !== false && (typeof Config.weibo.plainTitleReply === 'boolean' ? Config.weibo.plainTitleReply : Config.weibo.plainTitleReply?.switch !== false),
@@ -38,18 +21,6 @@ const defaultPlainTitleContext = (): PlainVideoTitleContext => createPlainVideoT
     ? Config.weibo.plainTitleReply.types
     : ['text', 'image', 'video']
 )
-
-const getSendContent = (): Array<'info' | 'image' | 'video'> => {
-  return ((Config as WeiboRuntimeConfig).weibo?.sendContent ?? ['info', 'image', 'video'])
-}
-
-const getRenderCardConfig = (): { enable: boolean, includeImages: boolean } => {
-  const renderCard = (Config as WeiboRuntimeConfig).weibo?.renderCard
-  return {
-    enable: renderCard?.enable !== false,
-    includeImages: renderCard?.includeImages === true
-  }
-}
 
 export class Weibo extends Base {
   e: Message
@@ -71,41 +42,9 @@ export class Weibo extends Base {
       url: this.data.url
     })
     const post = await prepareParsedPostForCardRender(parsedPost)
-    const sendContent = getSendContent()
-    const renderCard = getRenderCardConfig()
-    await replyPlainVideoTitle(
-      this.e,
-      this.plainVideoTitle,
-      post.title,
-      post.author?.name,
-      post.primaryVideo ? 'video' : post.images.length > 0 ? 'image' : 'text'
-    )
-    const replyImages = sendContent.includes('image') && renderCard.includeImages
-      ? await buildParsedPostImageReplyElements(post)
-      : []
-
-    let infoCardSent = false
-    if (sendContent.includes('info')) {
-      if (renderCard.enable) {
-        infoCardSent = await renderExternalPostCard(this.e, buildExternalPostCardFromParsedPost(post), {
-          extraImages: replyImages
-        })
-        if (!infoCardSent) {
-          await replyAndRecordLongTaskCompletionAnchor(this.e, buildParsedPostInfoText(post))
-        }
-      } else {
-        await replyAndRecordLongTaskCompletionAnchor(this.e, buildParsedPostInfoText(post))
-      }
-    }
-
-    if (sendContent.includes('image') && (!infoCardSent || renderCard.includeImages) && post.images.length > 0) {
-      if (!infoCardSent) {
-        const images = replyImages.length > 0 ? replyImages : await buildParsedPostImageReplyElements(post)
-        if (images.length > 0) {
-          await replyAndRecordLongTaskCompletionAnchor(this.e, images)
-        }
-      }
-    }
+    const sendContent = Config.weibo?.sendContent ?? ['info', 'image', 'video']
+    const infoCardSent = await dispatchExternalPostInfo(this.e, post, this.plainVideoTitle, sendContent, Config.weibo?.renderCard)
+    await dispatchExternalPostImages(this.e, post, sendContent, infoCardSent)
 
     if (sendContent.includes('video') && post.primaryVideo?.url) {
       const entry = buildParsedPostVideoDownloadEntries(post)[0]

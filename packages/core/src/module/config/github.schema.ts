@@ -3,9 +3,10 @@ import { $includes, $not, $or } from './schema'
 
 export const githubConfigSchema: SectionSchema = {
   key: 'github',
-  title: 'GitHub 相关',
+  title: 'GitHub',
   subtitle: '此处为 GitHub 仓库解析相关的用户偏好设置',
   fields: [
+    { type: 'divider', title: '基础解析与渲染卡片' },
     {
       key: 'switch',
       type: 'switch',
@@ -24,6 +25,7 @@ export const githubConfigSchema: SectionSchema = {
         { label: '预览图片', value: 'image' }
       ]
     },
+    { type: 'divider', title: '渲染图卡片' },
     {
       key: 'renderCard.enable',
       type: 'switch',
@@ -38,6 +40,7 @@ export const githubConfigSchema: SectionSchema = {
       description: '仅在渲染图发送模式下生效，开启后会把解析出的原图并入同一个图片合集',
       disabled: $or($not('switch'), $not($includes('sendContent', 'info')), $not('renderCard.enable'))
     },
+    { type: 'divider', title: '纯链接补发标题' },
     {
       key: 'plainTitleReply.switch',
       type: 'switch',
@@ -57,6 +60,7 @@ export const githubConfigSchema: SectionSchema = {
         { label: '带图仓库', value: 'image' }
       ]
     },
+    { type: 'divider', title: '凭证与专用代理（可选）' },
     {
       key: 'token',
       type: 'input',
@@ -65,7 +69,7 @@ export const githubConfigSchema: SectionSchema = {
       description: '可选。填写后优先调用 GitHub 官方 API，提高成功率与限流余量；留空时回退匿名模式',
       disabled: $not('switch')
     },
-    { type: 'divider', title: 'GitHub 专用代理配置（可选）' },
+    { type: 'divider', title: 'GitHub 专用代理' },
     {
       key: 'proxy.switch',
       type: 'switch',

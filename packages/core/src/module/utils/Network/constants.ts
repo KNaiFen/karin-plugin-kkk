@@ -114,20 +114,18 @@ const DEFAULT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36 Edg/137.0.0.0'
 
 /**
- * 动态解析得到的 UA
- * @remarks
- * 优先使用「最新稳定版」Chrome 版本；失败时回退到内置 UA
- */
-const RESOLVED_UA: string = await (async () => {
-  const latest = await fetchLatestChromeVersion(CHROME_VERSIONS_URL, PROXY_PREFIX)
-  return latest ? buildUserAgent(latest) : DEFAULT_UA
-})()
-
-/**
  * 默认请求头
  */
 export const BASE_HEADERS: AxiosRequestConfig['headers'] = {
   Accept: '*/*',
   'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6',
-  'User-Agent': RESOLVED_UA
+  'User-Agent': DEFAULT_UA
+}
+
+if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
+  void fetchLatestChromeVersion(CHROME_VERSIONS_URL, PROXY_PREFIX)
+    .then(latest => {
+      if (latest) BASE_HEADERS['User-Agent'] = buildUserAgent(latest)
+    })
+    .catch(() => {})
 }

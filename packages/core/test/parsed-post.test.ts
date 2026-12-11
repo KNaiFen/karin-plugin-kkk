@@ -1,12 +1,20 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { ParsedPost } from '../src/platform/parsedPost'
 import {
   buildExternalPostCardFromParsedPost,
   buildParsedPostImageReplyElements,
+  buildParsedPostInfoText,
   buildParsedPostVideoDownloadEntries,
   buildSummaryInputFromParsedPost
 } from '../src/platform/parsedPostAdapters'
+import { buildXExternalPostCard } from '../src/platform/x/summaryBlocks'
+import type { XStatus } from '../src/platform/x/types'
+
+vi.mock('@/module', () => ({
+  Render: vi.fn(),
+  replyRenderedImages: vi.fn()
+}))
 
 const createParsedPost = (overrides: Partial<ParsedPost> = {}): ParsedPost => ({
   platform: 'weibo',
@@ -124,6 +132,45 @@ describe('parsed post adapters', () => {
         html: '<div><img src="https://img.shields.io/github/stars/example/repo" alt="Stars"></div><table><tbody><tr><td>Codex</td><td>Agent</td></tr></tbody></table>'
       }
     ])
+  })
+
+  it('normalizes URL attributes in both summary and card HTML without double escaping', () => {
+    const post = createParsedPost({
+      platform: 'github',
+      contentBlocks: [{
+        type: 'html',
+        html: '<p><a href="//example.com/page?a=1&amp;b=2\\">详情</a><img src="//example.com/badge.svg\\"></p>'
+      }],
+      raw: { trustedRichTextPlatform: 'github' }
+    })
+    const html = '<p><a href="https://example.com/page?a=1&amp;b=2">详情</a><img src="https://example.com/badge.svg"></p>'
+
+    expect(buildSummaryInputFromParsedPost(post).blocks).toEqual([{ type: 'html', html, text: '详情' }])
+    expect(buildExternalPostCardFromParsedPost(post).content).toEqual([{ type: 'html', html, trusted: true }])
+  })
+
+  it.each(['引用', '转推'] as const)('keeps one complete plain text body for an X %s', relation => {
+    const quotedText = '关联开始 ' + '长内容 '.repeat(130) + '\n最终段落 <b>纯文本</b>'
+    const status: XStatus = {
+      id: '1',
+      text: '原帖正文',
+      author: { name: '原帖作者', screenName: 'original' },
+      images: [],
+      sensitive: false,
+      stats: {}
+    }
+    const nested = { ...status, id: '2', text: quotedText, author: { name: '关联作者', screenName: 'quoted' } }
+    status[relation === '引用' ? 'quotedStatus' : 'retweetedStatus'] = nested
+    const card = buildXExternalPostCard({ type: 'status', url: 'https://x.com/original/status/1', status })
+    const [body, header, quote] = card.content!
+    expect(body).toMatchObject({ type: 'text', text: status.text })
+    expect(header).toMatchObject({ type: 'html', html: expect.stringContaining(relation + ' @quoted') })
+    expect(quote).toEqual({ type: 'text', text: quotedText })
+    const contentBlocks = card.content!.filter(block => block.type !== 'image')
+    const post = createParsedPost({ platform: 'x', platformLabel: 'X', contentBlocks })
+    const info = buildParsedPostInfoText(post)
+    expect(info).toContain(quotedText)
+    expect(info.match(/关联开始/g)).toHaveLength(1)
   })
 
   it('prefers replyImages in raw payload when building image reply elements', async () => {

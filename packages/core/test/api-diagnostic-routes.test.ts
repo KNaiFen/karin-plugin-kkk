@@ -133,27 +133,11 @@ describe('diagnostic api routes', () => {
     expect(state.createParseByUrlHandler).toHaveBeenCalledTimes(12)
   })
 
-  it('registers simulate-handler-by-url endpoints for every supported platform', async () => {
+  it('registers simulate-handler-by-url only for douyin', async () => {
     await import('../src/module/server/api/index')
 
-    const postRoutes = state.routes
-      .filter(route => route.method === 'post')
-      .map(route => route.path)
-
-    expect(postRoutes).toEqual(expect.arrayContaining([
-      '/platforms/douyin/simulate-handler-by-url',
-      '/platforms/bilibili/simulate-handler-by-url',
-      '/platforms/tiktok/simulate-handler-by-url',
-      '/platforms/kuaishou/simulate-handler-by-url',
-      '/platforms/xiaohongshu/simulate-handler-by-url',
-      '/platforms/heybox/simulate-handler-by-url',
-      '/platforms/x/simulate-handler-by-url',
-      '/platforms/github/simulate-handler-by-url',
-      '/platforms/zhihu/simulate-handler-by-url',
-      '/platforms/tieba/simulate-handler-by-url',
-      '/platforms/wechat/simulate-handler-by-url',
-      '/platforms/weibo/simulate-handler-by-url'
-    ]))
-    expect(state.createSimulateHandlerByUrlHandler).toHaveBeenCalledTimes(12)
+    const simulationRoutes = state.routes.filter(({ method, path }) => method === 'post' && path.endsWith('/simulate-handler-by-url'))
+    expect(simulationRoutes.map(({ path }) => path)).toEqual(['/platforms/douyin/simulate-handler-by-url'])
+    expect(state.createSimulateHandlerByUrlHandler).toHaveBeenCalledExactlyOnceWith('douyin')
   })
 })

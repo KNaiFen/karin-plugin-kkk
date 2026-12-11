@@ -4,13 +4,14 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { detectChanges, parseGitPaths, requiresSourceValidation } from './ci-changes.mjs'
 import { checkGate } from './ci-gate.mjs'
-import { parsePackResult, verifyTarball } from './ci-pack.mjs'
+import { execNpm, parsePackResult, verifyTarball } from './ci-pack.mjs'
 
 for (const [label, paths, expected] of [
-  ['docs', ['packages/docs/src/page.md'], false],
+  ['docs', ['docs/development.md'], false],
   ['records', ['.agents/context.md', '.gkd/progress.md', 'AGENTS.md', 'README.md'], false],
   ['core', ['packages/core/src/index.ts'], true],
   ['core package docs', ['packages/core/README.md', 'packages/core/CHANGELOG.md'], true],
@@ -20,12 +21,12 @@ for (const [label, paths, expected] of [
   ['lockfile', ['pnpm-lock.yaml'], true],
   ['workspace', ['pnpm-workspace.yaml'], true],
   ['manifest', ['package.json'], true],
-  ['docs manifest', ['packages/docs/package.json'], true],
+  ['docs manifest', ['docs/package.json'], true],
   ['release', ['.release-please-manifest.json'], true],
   ['workflow', ['.github/workflows/ci.yml'], true],
   ['submodules', ['packages/amagi', 'Karin', '.gitmodules'], true],
   ['unknown', ['README.en.md'], true],
-  ['mixed', ['packages/docs/page.md', 'packages/core/src/index.ts'], true],
+  ['mixed', ['docs/development.md', 'packages/core/src/index.ts'], true],
   ['no diff', [], true]
 ]) {
   test(`change classification: ${label}`, () => {
@@ -61,7 +62,7 @@ const gitFixture = (t) => {
   }
   write('README.md')
   write('packages/core/source.ts')
-  write('packages/docs/page.md')
+  write('docs/page.md')
   const initial = commit('initial')
   return { cwd, git, write, commit, initial }
 }
@@ -71,19 +72,19 @@ test('PR uses base/head merge-base while recording the checkout merge commit', (
   write('packages/core/source.ts', 'main changed')
   const base = commit('main source change')
   git('checkout', '-b', 'pr', initial)
-  write('packages/docs/page.md', 'PR docs change')
+  write('docs/page.md', 'PR docs change')
   const head = commit('PR docs')
   git('checkout', 'main')
   git('merge', '--no-ff', 'pr', '-m', 'platform merge')
   const checkout = git('rev-parse', 'HEAD')
   const event = { pull_request: { base: { sha: base }, head: { sha: head } } }
   const result = detectChanges({ cwd, eventName: 'pull_request', event })
-  assert.deepEqual(result, { source: false, base, head, checkout, mergeBase: initial, paths: ['packages/docs/page.md'] })
+  assert.deepEqual(result, { source: false, base, head, checkout, mergeBase: initial, paths: ['docs/page.md'] })
 
   const eventFile = path.join(cwd, 'event.json')
   const outputFile = path.join(cwd, 'output')
   writeFileSync(eventFile, JSON.stringify(event))
-  const output = execFileSync(process.execPath, [new URL('./ci-changes.mjs', import.meta.url).pathname], {
+  const output = execFileSync(process.execPath, [fileURLToPath(new URL('./ci-changes.mjs', import.meta.url))], {
     cwd, encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: eventFile, GITHUB_OUTPUT: outputFile }
   })
   assert.deepEqual(JSON.parse(output), result)
@@ -92,10 +93,10 @@ test('PR uses base/head merge-base while recording the checkout merge commit', (
 
 test('push includes both rename ends and deleted source paths', (t) => {
   const { cwd, write, commit, initial } = gitFixture(t)
-  renameSync(path.join(cwd, 'packages/core/source.ts'), path.join(cwd, 'packages/docs/moved.md'))
+  renameSync(path.join(cwd, 'packages/core/source.ts'), path.join(cwd, 'docs/moved.md'))
   const moved = commit('move source to docs')
   const rename = detectChanges({ cwd, eventName: 'push', event: { before: initial, after: moved } })
-  assert.deepEqual(rename.paths, ['packages/core/source.ts', 'packages/docs/moved.md'])
+  assert.deepEqual(rename.paths, ['docs/moved.md', 'packages/core/source.ts'])
   assert.equal(rename.source, true)
   write('packages/core/new.ts')
   const added = commit('add source')
@@ -180,7 +181,7 @@ test('archive verification checks the exact archive, manifest targets, assets an
     assert.equal(verifyTarball(archive(files), directory).files, Object.keys(files).length)
   })
   await t.test('accepts real npm pack JSON and its exact archive without installing dependencies', () => {
-    const pack = parsePackResult(execFileSync('npm', ['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', directory], {
+    const pack = parsePackResult(execNpm(['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', directory], {
       cwd: path.join(directory, 'package'), encoding: 'utf8',
       env: { ...process.env, NPM_CONFIG_CACHE: path.join(directory, 'npm-cache'), NPM_CONFIG_UPDATE_NOTIFIER: 'false' }
     }))

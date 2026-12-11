@@ -11,6 +11,8 @@ import { Config } from '@/module/utils/Config'
 import { BilibiliPushItem } from '@/platform/bilibili/push'
 import { bilibiliPushItem } from '@/types/config/pushlist'
 
+import { hasGroupForeignKey, rebuildTable, runInTransaction, sqliteQueries } from './sqlite'
+
 /**
  * 机器人接口 - 存储机器人信息
  */
@@ -119,9 +121,30 @@ interface FilterTag {
   updatedAt: string
 }
 
+const subscriptionsTable = `CREATE TABLE IF NOT EXISTS GroupUserSubscriptions (
+  groupId TEXT,
+  host_mid INTEGER,
+  createdAt TEXT DEFAULT CURRENT_TIMESTAMP,
+  updatedAt TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (groupId, host_mid),
+  FOREIGN KEY (host_mid) REFERENCES BilibiliUsers(host_mid)
+)`
+const dynamicCachesTable = `CREATE TABLE IF NOT EXISTS DynamicCaches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  dynamic_id TEXT NOT NULL,
+  host_mid INTEGER NOT NULL,
+  groupId TEXT NOT NULL,
+  dynamic_type TEXT,
+  createdAt TEXT DEFAULT CURRENT_TIMESTAMP,
+  updatedAt TEXT DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (host_mid) REFERENCES BilibiliUsers(host_mid),
+  UNIQUE(dynamic_id, host_mid, groupId)
+)`
+
 /** 数据库操作类 */
 export class BilibiliDBBase {
   private db!: sqlite3Types['Database']
+  private queries!: ReturnType<typeof sqliteQueries>
   private dbPath: string
 
   constructor () {
@@ -139,9 +162,17 @@ export class BilibiliDBBase {
       // 创建数据库连接
       await fs.promises.mkdir(path.dirname(this.dbPath), { recursive: true })
       this.db = new sqlite3.Database(this.dbPath)
+      this.queries = sqliteQueries(this.db)
 
-      // 创建表结构
-      await this.createTables()
+      await runInTransaction(this.queries, async () => {
+        await this.createTables()
+        if (await hasGroupForeignKey(this.queries, 'GroupUserSubscriptions')) {
+          await rebuildTable(this.queries, 'GroupUserSubscriptions', subscriptionsTable, 'rowid, groupId, host_mid, createdAt, updatedAt')
+        }
+        if (await hasGroupForeignKey(this.queries, 'DynamicCaches')) {
+          await rebuildTable(this.queries, 'DynamicCaches', dynamicCachesTable, 'id, dynamic_id, host_mid, groupId, dynamic_type, createdAt, updatedAt')
+        }
+      })
 
       logger.debug('[BilibiliDB] 数据库模型同步成功')
 
@@ -152,6 +183,7 @@ export class BilibiliDBBase {
       logger.debug(logger.green('--------------------------[BilibiliDB] 初始化数据库完成--------------------------'))
     } catch (error) {
       logger.error('[BilibiliDB] 数据库初始化失败:', error)
+      await this.close().catch(closeError => logger.error('[BilibiliDB] 关闭数据库失败:', closeError))
       throw error
     }
 
@@ -190,29 +222,10 @@ export class BilibiliDBBase {
       )`,
 
       // 创建群组用户订阅关系表
-      `CREATE TABLE IF NOT EXISTS GroupUserSubscriptions (
-        groupId TEXT,
-        host_mid INTEGER,
-        createdAt TEXT DEFAULT CURRENT_TIMESTAMP,
-        updatedAt TEXT DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (groupId, host_mid),
-        FOREIGN KEY (groupId) REFERENCES Groups(id),
-        FOREIGN KEY (host_mid) REFERENCES BilibiliUsers(host_mid)
-      )`,
+      subscriptionsTable,
 
       // 创建动态缓存表
-      `CREATE TABLE IF NOT EXISTS DynamicCaches (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        dynamic_id TEXT NOT NULL,
-        host_mid INTEGER NOT NULL,
-        groupId TEXT NOT NULL,
-        dynamic_type TEXT,
-        createdAt TEXT DEFAULT CURRENT_TIMESTAMP,
-        updatedAt TEXT DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (host_mid) REFERENCES BilibiliUsers(host_mid),
-        FOREIGN KEY (groupId) REFERENCES Groups(id),
-        UNIQUE(dynamic_id, host_mid, groupId)
-      )`,
+      dynamicCachesTable,
 
       // 创建过滤词表
       `CREATE TABLE IF NOT EXISTS FilterWords (
@@ -238,53 +251,8 @@ export class BilibiliDBBase {
     ]
 
     for (const query of queries) {
-      await this.runQuery(query)
+      await this.queries.runQuery(query)
     }
-  }
-
-  /**
-   * 执行SQL查询
-   */
-  private runQuery (sql: string, params: any[] = []): Promise<any> {
-    return new Promise((resolve, reject) => {
-      this.db.run(sql, params, function (err) {
-        if (err) {
-          reject(err)
-        } else {
-          resolve({ lastID: this.lastID, changes: this.changes })
-        }
-      })
-    })
-  }
-
-  /**
-   * 执行SQL查询并获取单个结果
-   */
-  private getQuery<T>(sql: string, params: any[] = []): Promise<T | undefined> {
-    return new Promise((resolve, reject) => {
-      this.db.get(sql, params, (err, row) => {
-        if (err) {
-          reject(err)
-        } else {
-          resolve(row as T)
-        }
-      })
-    })
-  }
-
-  /**
-   * 执行SQL查询并获取所有结果
-   */
-  private allQuery<T>(sql: string, params: any[] = []): Promise<T[]> {
-    return new Promise((resolve, reject) => {
-      this.db.all(sql, params, (err, rows) => {
-        if (err) {
-          reject(err)
-        } else {
-          resolve(rows as T[])
-        }
-      })
-    })
   }
 
   /**
@@ -293,12 +261,12 @@ export class BilibiliDBBase {
    */
   async getOrCreateBot (botId: string): Promise<Bot> {
     const now = new Date().toISOString()
-    await this.runQuery(
+    await this.queries.runQuery(
       'INSERT OR IGNORE INTO Bots (id, createdAt, updatedAt) VALUES (?, ?, ?)',
       [botId, now, now]
     )
 
-    const bot = await this.getQuery<Bot>('SELECT * FROM Bots WHERE id = ?', [botId])
+    const bot = await this.queries.getQuery<Bot>('SELECT * FROM Bots WHERE id = ?', [botId])
     return bot || { id: botId, createdAt: now, updatedAt: now }
   }
 
@@ -311,12 +279,12 @@ export class BilibiliDBBase {
     await this.getOrCreateBot(botId)
 
     const now = new Date().toISOString()
-    await this.runQuery(
+    await this.queries.runQuery(
       'INSERT OR IGNORE INTO Groups (id, botId, createdAt, updatedAt) VALUES (?, ?, ?, ?)',
       [groupId, botId, now, now]
     )
 
-    const group = await this.getQuery<Group>('SELECT * FROM Groups WHERE id = ? AND botId = ?', [groupId, botId])
+    const group = await this.queries.getQuery<Group>('SELECT * FROM Groups WHERE id = ? AND botId = ?', [groupId, botId])
     return group || { id: groupId, botId, createdAt: now, updatedAt: now }
   }
 
@@ -326,7 +294,7 @@ export class BilibiliDBBase {
    * @returns 返回用户信息，如果不存在则返回null
    */
   async getBilibiliUser (host_mid: number): Promise<BilibiliUser | null> {
-    const user = await this.getQuery<BilibiliUser>('SELECT * FROM BilibiliUsers WHERE host_mid = ?', [host_mid])
+    const user = await this.queries.getQuery<BilibiliUser>('SELECT * FROM BilibiliUsers WHERE host_mid = ?', [host_mid])
     return user || null
   }
 
@@ -337,18 +305,18 @@ export class BilibiliDBBase {
    */
   async getOrCreateBilibiliUser (host_mid: number, remark: string = ''): Promise<BilibiliUser> {
     const now = new Date().toISOString()
-    await this.runQuery(
+    await this.queries.runQuery(
       'INSERT OR IGNORE INTO BilibiliUsers (host_mid, remark, filterMode, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)',
       [host_mid, remark, 'blacklist', now, now]
     )
 
-    const user = await this.getQuery<BilibiliUser>('SELECT * FROM BilibiliUsers WHERE host_mid = ?', [host_mid])
+    const user = await this.queries.getQuery<BilibiliUser>('SELECT * FROM BilibiliUsers WHERE host_mid = ?', [host_mid])
 
     if (user) {
       // 如果提供了新的remark，更新用户记录
       if (remark && user.remark !== remark) {
         const updateNow = new Date().toISOString()
-        await this.runQuery(
+        await this.queries.runQuery(
           'UPDATE BilibiliUsers SET remark = ?, updatedAt = ? WHERE host_mid = ?',
           [remark, updateNow, host_mid]
         )
@@ -380,12 +348,12 @@ export class BilibiliDBBase {
     await this.getOrCreateBilibiliUser(host_mid, remark)
 
     const now = new Date().toISOString()
-    await this.runQuery(
+    await this.queries.runQuery(
       'INSERT OR IGNORE INTO GroupUserSubscriptions (groupId, host_mid, createdAt, updatedAt) VALUES (?, ?, ?, ?)',
       [groupId, host_mid, now, now]
     )
 
-    const subscription = await this.getQuery<GroupUserSubscription>(
+    const subscription = await this.queries.getQuery<GroupUserSubscription>(
       'SELECT * FROM GroupUserSubscriptions WHERE groupId = ? AND host_mid = ?',
       [groupId, host_mid]
     )
@@ -399,19 +367,19 @@ export class BilibiliDBBase {
    * @param host_mid B站用户UID
    */
   async unsubscribeBilibiliUser (groupId: string, host_mid: number): Promise<boolean> {
-    const result = await this.runQuery(
+    const result = await this.queries.runQuery(
       'DELETE FROM GroupUserSubscriptions WHERE groupId = ? AND host_mid = ?',
       [groupId, host_mid]
     )
 
     // 清除相关的动态缓存
-    await this.runQuery(
+    await this.queries.runQuery(
       'DELETE FROM DynamicCaches WHERE groupId = ? AND host_mid = ?',
       [groupId, host_mid]
     )
 
     // 检查该用户是否还有其他群组订阅
-    const remainingSubscriptions = await this.getQuery<{ count: number }>(
+    const remainingSubscriptions = await this.queries.getQuery<{ count: number }>(
       'SELECT COUNT(*) as count FROM GroupUserSubscriptions WHERE host_mid = ?',
       [host_mid]
     )
@@ -421,16 +389,16 @@ export class BilibiliDBBase {
       logger.info(`[BilibiliDB] 用户 ${host_mid} 已无任何群组订阅，清理相关数据`)
       
       // 删除用户记录
-      await this.runQuery('DELETE FROM BilibiliUsers WHERE host_mid = ?', [host_mid])
+      await this.queries.runQuery('DELETE FROM BilibiliUsers WHERE host_mid = ?', [host_mid])
       
       // 删除过滤词
-      await this.runQuery('DELETE FROM FilterWords WHERE host_mid = ?', [host_mid])
+      await this.queries.runQuery('DELETE FROM FilterWords WHERE host_mid = ?', [host_mid])
       
       // 删除过滤标签
-      await this.runQuery('DELETE FROM FilterTags WHERE host_mid = ?', [host_mid])
+      await this.queries.runQuery('DELETE FROM FilterTags WHERE host_mid = ?', [host_mid])
       
       // 删除所有相关的动态缓存（所有群组的）
-      await this.runQuery('DELETE FROM DynamicCaches WHERE host_mid = ?', [host_mid])
+      await this.queries.runQuery('DELETE FROM DynamicCaches WHERE host_mid = ?', [host_mid])
     }
 
     return result.changes > 0
@@ -445,12 +413,12 @@ export class BilibiliDBBase {
    */
   async addDynamicCache (dynamic_id: string, host_mid: number, groupId: string, dynamic_type: string): Promise<DynamicCache> {
     const now = new Date().toISOString()
-    await this.runQuery(
+    await this.queries.runQuery(
       'INSERT OR IGNORE INTO DynamicCaches (dynamic_id, host_mid, groupId, dynamic_type, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
       [dynamic_id, host_mid, groupId, dynamic_type, now, now]
     )
 
-    const cache = await this.getQuery<DynamicCache>(
+    const cache = await this.queries.getQuery<DynamicCache>(
       'SELECT * FROM DynamicCaches WHERE dynamic_id = ? AND host_mid = ? AND groupId = ?',
       [dynamic_id, host_mid, groupId]
     )
@@ -473,7 +441,7 @@ export class BilibiliDBBase {
    * @param groupId 群组ID
    */
   async isDynamicPushed (dynamic_id: string, host_mid: number, groupId: string): Promise<boolean> {
-    const result = await this.getQuery<{ count: number }>(
+    const result = await this.queries.getQuery<{ count: number }>(
       'SELECT COUNT(*) as count FROM DynamicCaches WHERE dynamic_id = ? AND host_mid = ? AND groupId = ?',
       [dynamic_id, host_mid, groupId]
     )
@@ -486,7 +454,7 @@ export class BilibiliDBBase {
    * @param botId 机器人ID
    */
   async getBotGroups (botId: string): Promise<Group[]> {
-    return await this.allQuery<Group>('SELECT * FROM Groups WHERE botId = ?', [botId])
+    return await this.queries.allQuery<Group>('SELECT * FROM Groups WHERE botId = ?', [botId])
   }
 
   /**
@@ -498,7 +466,7 @@ export class BilibiliDBBase {
   async updateGroupBotId (groupId: string, oldBotId: string, newBotId: string): Promise<void> {
     await this.getOrCreateBot(newBotId)
     const now = new Date().toISOString()
-    await this.runQuery(
+    await this.queries.runQuery(
       'UPDATE Groups SET botId = ?, updatedAt = ? WHERE id = ? AND botId = ?',
       [newBotId, now, groupId, oldBotId]
     )
@@ -509,7 +477,7 @@ export class BilibiliDBBase {
    * @param groupId 群组ID
    */
   async getGroupSubscriptions (groupId: string): Promise<(GroupUserSubscription & { bilibiliUser: BilibiliUser })[]> {
-    const subscriptions = await this.allQuery<any>(
+    const subscriptions = await this.queries.allQuery<any>(
       `SELECT 
         gus.groupId, gus.host_mid, gus.createdAt, gus.updatedAt,
         bu.remark, bu.filterMode,
@@ -540,7 +508,7 @@ export class BilibiliDBBase {
    * @param host_mid B站用户UID
    */
   async getUserSubscribedGroups (host_mid: number): Promise<Group[]> {
-    return await this.allQuery<Group>(
+    return await this.queries.allQuery<Group>(
       `SELECT g.* FROM Groups g
       INNER JOIN GroupUserSubscriptions gus ON g.id = gus.groupId
       WHERE gus.host_mid = ?`,
@@ -564,7 +532,7 @@ export class BilibiliDBBase {
 
     sql += ' ORDER BY createdAt DESC'
 
-    return await this.allQuery<DynamicCache>(sql, params)
+    return await this.queries.allQuery<DynamicCache>(sql, params)
   }
 
   /**
@@ -573,7 +541,7 @@ export class BilibiliDBBase {
    * @param groupId 群组ID
    */
   async isSubscribed (host_mid: number, groupId: string): Promise<boolean> {
-    const result = await this.getQuery<{ count: number }>(
+    const result = await this.queries.getQuery<{ count: number }>(
       'SELECT COUNT(*) as count FROM GroupUserSubscriptions WHERE host_mid = ? AND groupId = ?',
       [host_mid, groupId]
     )
@@ -623,7 +591,7 @@ export class BilibiliDBBase {
 
     // 2. 获取数据库中的所有订阅关系，并与配置文件比较，删除不在配置文件中的订阅
     // 获取所有群组
-    const allGroups = await this.allQuery<Group>('SELECT * FROM Groups')
+    const allGroups = await this.queries.allQuery<Group>('SELECT * FROM Groups')
 
     for (const group of allGroups) {
       const groupId = group.id
@@ -646,7 +614,7 @@ export class BilibiliDBBase {
 
     // 3. 清理不再被任何群组订阅的UP主记录及其过滤词和过滤标签
     // 获取所有B站用户
-    const allUsers = await this.allQuery<BilibiliUser>('SELECT * FROM BilibiliUsers')
+    const allUsers = await this.queries.allQuery<BilibiliUser>('SELECT * FROM BilibiliUsers')
 
     for (const user of allUsers) {
       const host_mid = user.host_mid
@@ -656,11 +624,11 @@ export class BilibiliDBBase {
 
       if (subscribedGroups.length === 0) {
         // 删除该UP主的过滤词和过滤标签
-        await this.runQuery('DELETE FROM FilterWords WHERE host_mid = ?', [host_mid])
-        await this.runQuery('DELETE FROM FilterTags WHERE host_mid = ?', [host_mid])
+        await this.queries.runQuery('DELETE FROM FilterWords WHERE host_mid = ?', [host_mid])
+        await this.queries.runQuery('DELETE FROM FilterTags WHERE host_mid = ?', [host_mid])
 
         // 删除该UP主记录
-        await this.runQuery('DELETE FROM BilibiliUsers WHERE host_mid = ?', [host_mid])
+        await this.queries.runQuery('DELETE FROM BilibiliUsers WHERE host_mid = ?', [host_mid])
 
         logger.mark(`已删除UP主 ${host_mid} 的记录及相关过滤设置（不再被任何群组订阅）`)
       }
@@ -676,7 +644,7 @@ export class BilibiliDBBase {
     const user = await this.getOrCreateBilibiliUser(host_mid)
     const now = new Date().toISOString()
 
-    await this.runQuery(
+    await this.queries.runQuery(
       'UPDATE BilibiliUsers SET filterMode = ?, updatedAt = ? WHERE host_mid = ?',
       [filterMode, now, host_mid]
     )
@@ -692,14 +660,14 @@ export class BilibiliDBBase {
   async addFilterWord (host_mid: number, word: string): Promise<FilterWord> {
     await this.getOrCreateBilibiliUser(host_mid)
 
-    let filterWord = await this.getQuery<FilterWord>(
+    let filterWord = await this.queries.getQuery<FilterWord>(
       'SELECT * FROM FilterWords WHERE host_mid = ? AND word = ?',
       [host_mid, word]
     )
 
     if (!filterWord) {
       const now = new Date().toISOString()
-      const result = await this.runQuery(
+      const result = await this.queries.runQuery(
         'INSERT INTO FilterWords (host_mid, word, createdAt, updatedAt) VALUES (?, ?, ?, ?)',
         [host_mid, word, now, now]
       )
@@ -721,7 +689,7 @@ export class BilibiliDBBase {
    * @param word 过滤词
    */
   async removeFilterWord (host_mid: number, word: string): Promise<boolean> {
-    const result = await this.runQuery(
+    const result = await this.queries.runQuery(
       'DELETE FROM FilterWords WHERE host_mid = ? AND word = ?',
       [host_mid, word]
     )
@@ -736,14 +704,14 @@ export class BilibiliDBBase {
   async addFilterTag (host_mid: number, tag: string): Promise<FilterTag> {
     await this.getOrCreateBilibiliUser(host_mid)
 
-    let filterTag = await this.getQuery<FilterTag>(
+    let filterTag = await this.queries.getQuery<FilterTag>(
       'SELECT * FROM FilterTags WHERE host_mid = ? AND tag = ?',
       [host_mid, tag]
     )
 
     if (!filterTag) {
       const now = new Date().toISOString()
-      const result = await this.runQuery(
+      const result = await this.queries.runQuery(
         'INSERT INTO FilterTags (host_mid, tag, createdAt, updatedAt) VALUES (?, ?, ?, ?)',
         [host_mid, tag, now, now]
       )
@@ -765,7 +733,7 @@ export class BilibiliDBBase {
    * @param tag 过滤标签
    */
   async removeFilterTag (host_mid: number, tag: string): Promise<boolean> {
-    const result = await this.runQuery(
+    const result = await this.queries.runQuery(
       'DELETE FROM FilterTags WHERE host_mid = ? AND tag = ?',
       [host_mid, tag]
     )
@@ -777,7 +745,7 @@ export class BilibiliDBBase {
    * @param host_mid B站用户UID
    */
   async getFilterWords (host_mid: number): Promise<string[]> {
-    const filterWords = await this.allQuery<FilterWord>('SELECT * FROM FilterWords WHERE host_mid = ?', [host_mid])
+    const filterWords = await this.queries.allQuery<FilterWord>('SELECT * FROM FilterWords WHERE host_mid = ?', [host_mid])
     return filterWords.map(word => word.word)
   }
 
@@ -786,7 +754,7 @@ export class BilibiliDBBase {
    * @param host_mid B站用户UID
    */
   async getFilterTags (host_mid: number): Promise<string[]> {
-    const filterTags = await this.allQuery<FilterTag>('SELECT * FROM FilterTags WHERE host_mid = ?', [host_mid])
+    const filterTags = await this.queries.allQuery<FilterTag>('SELECT * FROM FilterTags WHERE host_mid = ?', [host_mid])
     return filterTags.map(tag => tag.tag)
   }
 
@@ -965,7 +933,7 @@ export class BilibiliDBBase {
     cutoffDate.setDate(cutoffDate.getDate() - days)
     const cutoffDateStr = cutoffDate.toISOString()
 
-    const result = await this.runQuery(
+    const result = await this.queries.runQuery(
       'DELETE FROM DynamicCaches WHERE createdAt < ?',
       [cutoffDateStr]
     )
@@ -984,93 +952,25 @@ export class BilibiliDBBase {
         if (options?.where?.botId) {
           return await this.getBotGroups(options.where.botId)
         }
-        return await this.allQuery<Group>('SELECT * FROM Groups')
+        return await this.queries.allQuery<Group>('SELECT * FROM Groups')
       }
     }
   }
 
+  async listDynamicCaches (groupId: string) {
+    return this.queries.allQuery<DynamicCache & { remark: string | null }>(
+      `SELECT c.*, u.remark
+       FROM DynamicCaches c
+       LEFT JOIN BilibiliUsers u ON c.host_mid = u.host_mid
+       WHERE c.groupId = ?
+       ORDER BY c.createdAt DESC
+       LIMIT 100`,
+      [groupId]
+    )
+  }
+
   get dynamicCacheRepository () {
     return {
-      find: async <T = DynamicCache & { createdAt: Date, updatedAt: Date }>(options: {
-        where?: {
-          groupId?: string
-          host_mid?: number
-          dynamic_id?: string
-        }
-        order?: Record<string, 'ASC' | 'DESC'>
-        take?: number
-        relations?: string[]
-      } = {}): Promise<T[]> => {
-        const { where = {}, order, take, relations } = options
-        let sql = 'SELECT * FROM DynamicCaches'
-        const params: any[] = []
-
-        // 构建WHERE条件
-        const conditions: string[] = []
-        if (where.groupId) {
-          conditions.push('groupId = ?')
-          params.push(where.groupId)
-        }
-        if (where.host_mid) {
-          conditions.push('host_mid = ?')
-          params.push(where.host_mid)
-        }
-        if (where.dynamic_id) {
-          conditions.push('dynamic_id = ?')
-          params.push(where.dynamic_id)
-        }
-
-        if (conditions.length > 0) {
-          sql += ' WHERE ' + conditions.join(' AND ')
-        }
-
-        // 构建ORDER BY
-        if (order) {
-          const orderClauses: string[] = []
-          const allowedFields = ['id', 'dynamic_id', 'host_mid', 'groupId', 'dynamic_type', 'createdAt', 'updatedAt']
-          const allowedDirections = ['ASC', 'DESC']
-
-          for (const [field, direction] of Object.entries(order)) {
-            // 验证字段名和排序方向，防止SQL注入
-            if (allowedFields.includes(field) && allowedDirections.includes(direction)) {
-              orderClauses.push(`${field} ${direction}`)
-            }
-          }
-          if (orderClauses.length > 0) {
-            sql += ' ORDER BY ' + orderClauses.join(', ')
-          }
-        }
-
-        // 构建LIMIT
-        if (take) {
-          sql += ' LIMIT ?'
-          params.push(take.toString())
-        }
-
-        const caches = await this.allQuery<DynamicCache>(sql, params)
-
-        // 如果需要关联bilibiliUser数据
-        if (relations && relations.includes('bilibiliUser')) {
-          const result = []
-          for (const cache of caches) {
-            const bilibiliUser = await this.getQuery<BilibiliUser>('SELECT * FROM BilibiliUsers WHERE host_mid = ?', [cache.host_mid])
-            result.push({
-              ...cache,
-              bilibiliUser,
-              createdAt: new Date(cache.createdAt), // 转换为Date对象
-              updatedAt: new Date(cache.updatedAt)
-            })
-          }
-          return result as T[]
-        }
-
-        // 转换日期字符串为Date对象
-        return caches.map(cache => ({
-          ...cache,
-          createdAt: new Date(cache.createdAt),
-          updatedAt: new Date(cache.updatedAt)
-        })) as T[]
-      },
       delete: async (conditions: {
         groupId?: string
         host_mid?: number
@@ -1080,35 +980,35 @@ export class BilibiliDBBase {
 
         // 优先处理 dynamic_id + groupId 的精确删除（单条记录）
         if (dynamic_id && groupId) {
-          const result = await this.runQuery(
+          const result = await this.queries.runQuery(
             'DELETE FROM DynamicCaches WHERE dynamic_id = ? AND groupId = ?',
             [dynamic_id, groupId]
           )
           return { affected: result.changes }
         }
         if (groupId && host_mid) {
-          const result = await this.runQuery(
+          const result = await this.queries.runQuery(
             'DELETE FROM DynamicCaches WHERE groupId = ? AND host_mid = ?',
             [groupId, host_mid]
           )
           return { affected: result.changes }
         }
         if (groupId) {
-          const result = await this.runQuery(
+          const result = await this.queries.runQuery(
             'DELETE FROM DynamicCaches WHERE groupId = ?',
             [groupId]
           )
           return { affected: result.changes }
         }
         if (host_mid) {
-          const result = await this.runQuery(
+          const result = await this.queries.runQuery(
             'DELETE FROM DynamicCaches WHERE host_mid = ?',
             [host_mid]
           )
           return { affected: result.changes }
         }
         if (dynamic_id) {
-          const result = await this.runQuery(
+          const result = await this.queries.runQuery(
             'DELETE FROM DynamicCaches WHERE dynamic_id = ?',
             [dynamic_id]
           )
@@ -1117,5 +1017,18 @@ export class BilibiliDBBase {
         return { affected: 0 }
       }
     }
+  }
+
+  /**
+   * 关闭数据库连接
+   */
+  async close (): Promise<void> {
+    if (!this.db) return
+    await new Promise<void>((resolve, reject) => {
+      this.db.close((err) => {
+        if (err) reject(err)
+        else resolve()
+      })
+    })
   }
 }

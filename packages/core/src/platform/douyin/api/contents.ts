@@ -41,12 +41,7 @@ export const getContents: RequestHandler = async (req, res) => {
     }
 
     const douyinDB = await getDouyinDB()
-    const caches = await douyinDB.awemeCacheRepository.find({
-      where: { groupId },
-      relations: ['douyinUser'],
-      order: { createdAt: 'DESC' },
-      take: 100
-    })
+    const caches = await douyinDB.listAwemeCaches(groupId)
 
     // 收集需要获取头像的用户
     const userAvatarMap = new Map<string, string>()
@@ -69,10 +64,7 @@ export const getContents: RequestHandler = async (req, res) => {
     }
 
     const contentList: DouyinContentItem[] = caches.map(cache => {
-      const cacheWithUser = cache as typeof cache & { douyinUser?: any }
-      const authorName = cacheWithUser.douyinUser?.remark || 
-                        cacheWithUser.douyinUser?.short_id || 
-                        cache.sec_uid
+      const authorName = cache.remark || cache.short_id || cache.sec_uid
 
       return {
         id: cache.aweme_id,
@@ -83,7 +75,7 @@ export const getContents: RequestHandler = async (req, res) => {
         avatar: userAvatarMap.get(cache.sec_uid) || '',
         thumbnail: '',
         type: 'video',
-        createdAt: cache.createdAt.getTime()
+        createdAt: new Date(cache.createdAt).getTime()
       }
     })
 

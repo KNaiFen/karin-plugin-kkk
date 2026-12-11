@@ -1,5 +1,5 @@
+import type { externalRenderCardConfig } from './externalRenderCard'
 import type { plainTitleReplyConfigCompat } from './plainTitleReply'
-import type { externalRenderCardConfig } from './weibo'
 
 /** 知乎配置 */
 export interface zhihuConfig {

@@ -287,8 +287,16 @@ export const inferSmokePlatformsFromChangedFiles = (files = []) => {
 export const selectSmokeSamples = ({
   full = false,
   changedFiles = [],
-  explicitPlatforms = []
+  explicitPlatforms = [],
+  mode = 'parse'
 } = {}) => {
+  if (mode === 'handler') {
+    for (const platform of explicitPlatforms) {
+      if (String(platform).trim() !== 'douyin') {
+        throw new Error(`平台 ${platform} 暂未支持 handler 回放诊断`)
+      }
+    }
+  }
   const explicit = normalizePlatformList(explicitPlatforms)
   const inferred = full
     ? { platforms: [...SMOKE_PLATFORMS] }
@@ -298,7 +306,7 @@ export const selectSmokeSamples = ({
     ? inferred.platforms.filter(platform => explicit.includes(platform))
     : inferred.platforms
 
-  return SMOKE_SAMPLES.filter(sample => targetPlatforms.includes(sample.platform))
+  return SMOKE_SAMPLES.filter(sample => targetPlatforms.includes(sample.platform) && (mode !== 'handler' || sample.platform === 'douyin'))
 }
 
 const offsetSignature = (hex) => Array.from(hex).map(char => String.fromCharCode(char.charCodeAt(0) + 5)).join('')
@@ -399,9 +407,20 @@ const writeRuntimeConfigFiles = async (runtimeDir, samples = []) => {
   await fs.writeFile(path.join(configDir, 'guestCookie.yaml'), guestCookieYaml, 'utf8')
 }
 
+const resolveSpawnInvocation = (command, args) => {
+  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)) {
+    return {
+      file: process.env.ComSpec || 'cmd.exe',
+      args: ['/d', '/s', '/c', command, ...args]
+    }
+  }
+  return { file: command, args }
+}
+
 const execCommand = (command, args, options = {}) => {
   return new Promise((resolve) => {
-    const child = spawn(command, args, {
+    const invocation = resolveSpawnInvocation(command, args)
+    const child = spawn(invocation.file, invocation.args, {
       cwd: options.cwd,
       env: {
         ...process.env,
@@ -645,9 +664,18 @@ const writeRuntimePuppeteerConfig = async ({ runtimeDir, browserExecutablePath }
   await fs.writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8')
 }
 
+const supportsAllowBuildFlag = async (cwd) => {
+  const versionResult = await execCommand(PNPM_COMMAND, ['--version'], { cwd })
+  if (versionResult.code !== 0) return false
+  const major = Number.parseInt(versionResult.stdout.trim().split('.')[0] ?? '', 10)
+  return Number.isFinite(major) && major >= 10
+}
+
 const installRuntime = async ({ runtimeDir, tgzPath, cacheDir }) => {
   const versions = await readWorkspaceVersions()
-  const allowBuildArgs = versions.allowedBuildDependencies.flatMap(dependency => [`--allow-build=${dependency}`])
+  const allowBuildArgs = (await supportsAllowBuildFlag(runtimeDir))
+    ? versions.allowedBuildDependencies.flatMap(dependency => [`--allow-build=${dependency}`])
+    : []
   const result = await execCommand(
     PNPM_COMMAND,
     [
@@ -685,7 +713,8 @@ const startRuntimeProcess = async ({ runtimeDir, port, token, cacheDir, browserE
     env.KKK_CHROME_EXECUTABLE_PATH = browserExecutablePath
   }
 
-  const child = spawn(PNPM_COMMAND, ['exec', 'karin', 'app'], {
+  const invocation = resolveSpawnInvocation(PNPM_COMMAND, ['exec', 'karin', 'app'])
+  const child = spawn(invocation.file, invocation.args, {
     cwd: runtimeDir,
     env,
     stdio: ['ignore', 'pipe', 'pipe']
@@ -718,6 +747,15 @@ const startRuntimeProcess = async ({ runtimeDir, port, token, cacheDir, browserE
 const stopRuntimeProcess = async (child) => {
   if (!child || child.exitCode !== null) return
 
+  if (process.platform === 'win32' && child.pid) {
+    await execCommand('taskkill', ['/PID', String(child.pid), '/T', '/F'])
+    await Promise.race([
+      new Promise(resolve => child.once('close', resolve)),
+      sleep(5000)
+    ])
+    return
+  }
+
   child.kill('SIGINT')
   await Promise.race([
     new Promise(resolve => child.once('close', resolve)),
@@ -730,6 +768,9 @@ const stopRuntimeProcess = async (child) => {
 }
 
 export const buildSmokeRequestPath = (platform, mode = 'parse') => {
+  if (mode === 'handler' && platform !== 'douyin') {
+    throw new Error(`平台 ${platform} 暂未支持 handler 回放诊断`)
+  }
   return mode === 'handler'
     ? `/api/kkk/v1/platforms/${platform}/simulate-handler-by-url`
     : `/api/kkk/v1/platforms/${platform}/parse-by-url`
@@ -861,7 +902,8 @@ export const runPackSmokeSuite = async ({
   const samples = selectSmokeSamples({
     full,
     changedFiles: effectiveChangedFiles,
-    explicitPlatforms
+    explicitPlatforms,
+    mode
   })
 
   if (samples.length === 0) {

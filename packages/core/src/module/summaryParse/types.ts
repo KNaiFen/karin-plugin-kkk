@@ -1,4 +1,3 @@
-import type { ExternalPostContentBlock } from '@/platform/externalPostCard'
 import type {
   ParsedPost,
   ParsedPostBlock,
@@ -97,81 +96,13 @@ export type NormalizedMultimodalImage = {
   reason?: string
 }
 
-export type OpenAICompatibleMessage = {
-  role: 'system' | 'user' | 'assistant'
-  content: string | Array<
-    | {
-      type: 'text'
-      text: string
-    }
-    | {
-      type: 'image_url'
-      image_url: {
-        url: string
-      }
-    }
-  >
-}
-
-export type OpenAICompatibleChatRequest = {
-  model: string
-  messages: OpenAICompatibleMessage[]
-  temperature?: number
-  stream?: boolean
-  enable_thinking?: boolean
-}
-
-export type OpenAICompatibleChatResponse = {
-  choices?: Array<{
-    message?: {
-      content?: string
-    }
-  }>
-}
-
-export type OpenAICompatibleChatStreamChunk = {
-  choices?: Array<{
-    delta?: {
-      content?: string | Array<
-        | string
-        | {
-          type?: string
-          text?: string
-        }
-      >
-    }
-    message?: {
-      content?: string
-    }
-    finish_reason?: string | null
-  }>
-  error?: {
-    message?: string
-    code?: string
-  }
-}
-
 export type SummaryRuntimeContext = {
   trigger: SummaryTrigger
   shareContext: string
   links: SummaryResolvedLink[]
 }
 
-export type SummaryTextRenderableBlock = Extract<SummaryInputBlock, { type: 'text' | 'html' }>
-
-export const isExternalPostBlock = (
-  block: ExternalPostContentBlock | undefined
-): block is ExternalPostContentBlock => Boolean(block)
-
 export type SummaryBuildSource = ParsedPost
-export type SummaryExternalPostNormalization = {
-  title: string
-  author?: string
-  summary?: string
-  blocks: SummaryInputBlock[]
-  videos: Array<Extract<SummaryMediaReference, { type: 'video' }>>
-}
-
 export type SummarySourceFactory = (
   url: string
 ) => Promise<SummaryBuildSource>

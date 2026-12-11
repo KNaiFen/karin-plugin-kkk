@@ -5,20 +5,11 @@ export interface douyinConfig {
   /** 抖音解析开关，单独开关，受「总开关」影响 */
   switch: boolean
 
-  /** 是否发送抖音解析开始提示 */
-  tip: boolean
-
-  /** 次级评论最大嵌套深度 */
-  subCommentDepth: number
-
-  /** 是否显示真实评论数 */
-  realCommentCount: boolean
-
-  /** 解析信息是否直接使用文本输出 */
-  textMode: boolean
-
   /** 解析时发送的内容，可选值：'info'(视频信息)、'comment'(评论图片)、'video'(视频文件/直播片段) */
   sendContent: ('info' | 'comment' | 'video')[]
+
+  /** 解析图集或图文时是否以语音消息发送背景音乐，不影响 Live Photo 合成视频的配乐 */
+  sendGraphicBgm: boolean
 
   /** 当消息只有链接时，解析成功后额外发送作者和标题文本 */
   plainTitleReply: plainTitleReplyConfigCompat
@@ -26,7 +17,7 @@ export interface douyinConfig {
   /** 抖音评论数量，范围1 ~ x 条 */
   numcomment: number
 
-  /** 次级评论请求数量，范围1 ~ x 条，最高尽量 8 条左右，当前逻辑无法判断请求的来的评论的嵌套深度，超过深度的评论会被截断 */
+  /** 每条评论最多请求的次级评论数量 */
   subCommentLimit: number
 
   /** 是否收集评论区的图片 */

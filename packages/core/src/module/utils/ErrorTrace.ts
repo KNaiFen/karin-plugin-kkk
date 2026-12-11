@@ -51,7 +51,7 @@ export type FailureTraceEntry = {
 
 export type FailureTraceOutcome = 'failed' | 'recovered'
 
-type FailureTraceContext = {
+type FailureTraceSnapshot = {
   traceId: string
   traceTime: number
   startedAt: string
@@ -61,6 +61,8 @@ type FailureTraceContext = {
   }
   entries: FailureTraceEntry[]
 }
+
+type FailureTraceContext = FailureTraceSnapshot & { handlerStartedAt: number }
 
 type PersistFailureTraceOptions = {
   error: unknown
@@ -410,15 +412,15 @@ const appendFailureTraceIndex = (
   payload: PersistedFailureTrace,
   filePath: string,
   now: Date,
-  maxFileSizeBytes: number
+  maxFileSizeBytes: number,
+  durationMs: number
 ): void => {
-  const startedAt = new Date(payload.startedAt).getTime()
   const record = {
     time: formatFailureTraceTime(now),
     traceId: payload.traceId,
     businessName: payload.businessName,
     outcome: payload.outcome,
-    durationMs: Number.isFinite(startedAt) ? Math.max(0, now.getTime() - startedAt) : undefined,
+    durationMs,
     error: payload.error,
     event: payload.event,
     entryCount: payload.entries.length,
@@ -448,6 +450,7 @@ export const runWithFailureTraceContext = async <T> (
   const context: FailureTraceContext = {
     traceId: formatTraceId(traceTime),
     traceTime: traceTime.getTime(),
+    handlerStartedAt: now.getTime(),
     startedAt: formatFailureTraceTime(traceTime),
     meta: {
       businessName: meta.businessName,
@@ -472,7 +475,7 @@ export const recordFailureTraceStep = (step: string, detail?: unknown): void => 
   })
 }
 
-export const getFailureTraceSnapshot = (): FailureTraceContext | undefined => {
+export const getFailureTraceSnapshot = (): FailureTraceSnapshot | undefined => {
   const context = traceStorage.getStore()
   if (!context) return undefined
 
@@ -496,6 +499,8 @@ export const getFailureTraceId = (): string | undefined => {
 export const persistFailureTrace = (options: PersistFailureTraceOptions): string | undefined => {
   const snapshot = getFailureTraceSnapshot()
   const now = options.now?.() ?? new Date()
+  const handlerStartedAt = traceStorage.getStore()?.handlerStartedAt ?? now.getTime()
+  const durationMs = Math.max(0, now.getTime() - handlerStartedAt)
   const traceTime = snapshot?.traceTime
     ? new Date(snapshot.traceTime)
     : now
@@ -533,7 +538,7 @@ export const persistFailureTrace = (options: PersistFailureTraceOptions): string
 
     fs.writeFileSync(filePath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
     try {
-      appendFailureTraceIndex(outputDir, payload, filePath, now, maxIndexFileSizeBytes)
+      appendFailureTraceIndex(outputDir, payload, filePath, now, maxIndexFileSizeBytes, durationMs)
     } catch (error) {
       karinLogger.warn(`[ErrorTrace] 写入诊断索引失败: ${error instanceof Error ? error.message : String(error)}`)
     }

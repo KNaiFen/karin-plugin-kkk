@@ -63,7 +63,7 @@ const QRCodeSection: React.FC<XiaohongshuQRCodeSectionProps> = ({
 }) => {
   return (
     <div className='flex flex-col justify-center items-center p-5'>
-      <div className='flex overflow-hidden justify-center items-center bg-white w-110 h-110'>
+      <div className='flex overflow-hidden justify-center items-center bg-surface rounded-3xl p-4 w-110 h-110'>
         {qrCodeDataUrl
           ? (
             <img
@@ -95,7 +95,7 @@ const NoteInfoHeader: React.FC<XiaohongshuNoteInfoHeaderProps> = ({
   qrCodeDataUrl
 }) => {
   return (
-    <div className='flex justify-between items-center max-w-300 mx-auto p-5'>
+    <div className='flex justify-between items-center max-w-300 mx-auto p-5' data-page-avoid-split>
       <div className='flex flex-col justify-center items-start'>
         {/* Logo 图片区域 */}
         <div className='flex justify-start items-center'>
@@ -143,7 +143,7 @@ const NoteInfoHeader: React.FC<XiaohongshuNoteInfoHeaderProps> = ({
  */
 const CommentItemComponent: React.FC<XiaohongshuCommentItemComponentProps & { isLast?: boolean }> = ({ comment, isLast = false }) => {
   return (
-    <div className={`flex px-10 pt-15 ${isLast ? 'pb-0' : 'pb-15'}`}>
+    <div className={`flex px-10 pt-15 ${isLast ? 'pb-0' : 'pb-15'}`} data-page-block data-page-avoid-split={comment.sub_comments?.length ? undefined : true}>
       {/* 用户头像 */}
       <img
         src={comment.user_info.image}
@@ -153,76 +153,83 @@ const CommentItemComponent: React.FC<XiaohongshuCommentItemComponentProps & { is
 
       {/* 评论内容 */}
       <div className='flex-1'>
-        {/* 用户信息 */}
-        <div className='mb-12.5 text-[50px] text-foreground/70 relative flex items-center select-text'>
-          <span className='text-5xl'>{comment.user_info.nickname}</span>
-          {comment.show_tags && comment.show_tags.length > 0 && comment.show_tags.map((tag, index) => {
-            if (tag === 'is_author') {
-              return (
-                <div key={index} className='inline-block px-6 py-3 ml-3 text-4xl rounded-full bg-surface text-muted'>
-                  作者
-                </div>
-              )
-            } else if (tag === 'user_top') {
-              return (
-                <div key={index} className='inline-block px-6 py-3 rounded-full ml-3 text-4xl bg-[#ff2e4d0f] text-[#ff2e4d]'>
-                  置顶评论
-                </div>
-              )
-            } else {
-              return null
-            }
-          })}
-        </div>
-
-        {/* 评论文本 */}
-        <div
-          className='text-[60px] text-foreground leading-relaxed mb-2 whitespace-pre-wrap select-text'
-          style={{
-            wordBreak: 'break-word',
-            overflowWrap: 'break-word'
-          }}
-        >
-          {renderXiaohongshuCommentRichText(comment.content)}
-        </div>
-
-        {/* 评论图片 */}
-        {comment.pictures && comment.pictures.length > 0 && (
-          <div className='flex my-5 overflow-hidden shadow-md rounded-2xl w-[95%] flex-1'>
-            <img
-              className='object-contain w-full h-full rounded-2xl'
-              src={comment.pictures[0].url_default}
-              alt='评论图片'
-            />
+        <div data-page-avoid-split>
+          {/* 用户信息 */}
+          <div className='mb-12.5 text-[50px] text-foreground/70 relative flex items-center select-text'>
+            <span className='text-5xl'>{comment.user_info.nickname}</span>
+            {comment.show_tags && comment.show_tags.length > 0 && comment.show_tags.map((tag, index) => {
+              if (tag === 'is_author') {
+                return (
+                  <div key={index} className='inline-block px-6 py-3 ml-3 text-4xl rounded-full bg-surface text-muted'>
+                    作者
+                  </div>
+                )
+              } else if (tag === 'user_top') {
+                return (
+                  <div key={index} className='inline-block px-6 py-3 rounded-full ml-3 text-4xl bg-[#ff2e4d0f] text-[#ff2e4d]'>
+                    置顶评论
+                  </div>
+                )
+              } else {
+                return null
+              }
+            })}
           </div>
-        )}
 
-        {/* 底部信息和操作区域 */}
-        <div className='flex justify-between items-center mt-6 text-muted'>
-          <div className='flex items-center space-x-6 select-text'>
-            <span className='text-[45px]'>{formatXiaohongshuCommentTime(comment.create_time)}</span>
-            <span className='text-[45px]'>{comment.ip_location}</span>
-            {parseInt(comment.sub_comment_count) > 0
-              ? (
-                <span className='text-[40px] text-foreground/70'>
-                  共{comment.sub_comment_count}条回复
+          {/* 评论文本 */}
+          <div
+            className='text-[60px] text-foreground leading-relaxed mb-2 whitespace-pre-wrap select-text'
+            style={{
+              wordBreak: 'break-word',
+              overflowWrap: 'break-word'
+            }}
+          >
+            {renderXiaohongshuCommentRichText(comment.content)}
+          </div>
+
+          {/* 评论图片 */}
+          {comment.pictures && comment.pictures.length > 0 && (
+            <div className='relative flex my-5 overflow-hidden shadow-md rounded-2xl w-[95%] flex-1' data-page-avoid-split>
+              <img
+                className='object-contain w-full h-full rounded-2xl'
+                src={comment.pictures[0].url_default}
+                alt='评论图片'
+              />
+              {comment.pictures.length > 1 && (
+                <span className='absolute bottom-4 right-4 rounded-xl bg-black/75 px-4 py-2 text-4xl font-bold text-white'>
+                  +{comment.pictures.length - 1}
                 </span>
-              )
-              : (
-                <span className='text-[40px] text-foreground/70'>回复</span>
               )}
-          </div>
+            </div>
+          )}
 
-          <div className='flex items-center space-x-6'>
-            {/* 点赞按钮 */}
-            <div className='flex items-center space-x-2 transition-colors cursor-pointer'>
-              <Heart size={60} className={comment.liked ? 'text-red-500 fill-current' : 'text-muted'} />
-              <span className='text-[50px] select-text'>{formatXiaohongshuLikeCount(comment.like_count)}</span>
+          {/* 底部信息和操作区域 */}
+          <div className='flex justify-between items-center mt-6 text-muted'>
+            <div className='flex items-center space-x-6 select-text'>
+              <span className='text-[45px]'>{formatXiaohongshuCommentTime(comment.create_time)}</span>
+              <span className='text-[45px]'>{comment.ip_location}</span>
+              {parseInt(comment.sub_comment_count) > 0
+                ? (
+                  <span className='text-[40px] text-foreground/70'>
+                    共{comment.sub_comment_count}条回复
+                  </span>
+                )
+                : (
+                  <span className='text-[40px] text-foreground/70'>回复</span>
+                )}
             </div>
 
-            {/* 回复按钮 */}
-            <div className='flex items-center transition-colors cursor-pointer'>
-              <MessageCircle size={60} className='stroke-current text-muted' />
+            <div className='flex items-center space-x-6'>
+              {/* 点赞按钮 */}
+              <div className='flex items-center space-x-2 transition-colors cursor-pointer'>
+                <Heart size={60} className={comment.liked ? 'text-red-500 fill-current' : 'text-muted'} />
+                <span className='text-[50px] select-text'>{formatXiaohongshuLikeCount(comment.like_count)}</span>
+              </div>
+
+              {/* 回复按钮 */}
+              <div className='flex items-center transition-colors cursor-pointer'>
+                <MessageCircle size={60} className='stroke-current text-muted' />
+              </div>
             </div>
           </div>
         </div>
@@ -231,7 +238,7 @@ const CommentItemComponent: React.FC<XiaohongshuCommentItemComponentProps & { is
         {comment.sub_comments && comment.sub_comments.length > 0 && (
           <div className='pl-6 mt-6'>
             {comment.sub_comments.map((subComment, index) => (
-              <div key={subComment.id} className={`py-4 ${index !== comment.sub_comments.length - 1 ? 'border-b border-divider' : ''}`}>
+              <div key={subComment.id} className={`py-4 ${index !== comment.sub_comments.length - 1 ? 'border-b border-divider' : ''}`} data-page-avoid-split>
                 <div className='flex items-start space-x-4'>
                   <img
                     src={subComment.user_info.image}

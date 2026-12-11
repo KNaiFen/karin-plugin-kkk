@@ -114,7 +114,7 @@ vi.mock('@/module/utils/Network/Network', () => ({
 }))
 
 vi.mock('../src/module/utils/amagiClient', () => ({
-  AmagiBase: class {}
+  amagiClient: {}
 }))
 
 const { Count, uploadFile } = await import('../src/module/utils/Base')

@@ -1,3 +1,6 @@
+import path from 'node:path'
+import process from 'node:process'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { SummaryInput } from '../src/module/summaryParse/types'
@@ -17,6 +20,7 @@ const state = vi.hoisted(() => ({
   writeFileSync: vi.fn(),
   unlinkSync: vi.fn(),
   readdirSync: vi.fn(),
+  renameSync: vi.fn(),
   readFile: vi.fn(),
   getMediaDuration: vi.fn(),
   files: new Map<string, string | Buffer>()
@@ -27,10 +31,7 @@ vi.mock('node-karin', () => ({
     debug: (...args: unknown[]) => state.loggerDebug(...args),
     info: (...args: unknown[]) => state.loggerInfo(...args),
     mark: (...args: unknown[]) => state.loggerMark(...args),
-    warn: (...args: unknown[]) => state.loggerWarn(...args),
-    chalk: {
-      rgb: vi.fn((_red: number, _green: number, _blue: number) => (text: string) => text)
-    }
+    warn: (...args: unknown[]) => state.loggerWarn(...args)
   }
 }))
 
@@ -48,6 +49,7 @@ vi.mock('node:fs', () => ({
     writeFileSync: (...args: unknown[]) => state.writeFileSync(...args),
     unlinkSync: (...args: unknown[]) => state.unlinkSync(...args),
     readdirSync: (...args: unknown[]) => state.readdirSync(...args),
+    renameSync: (...args: unknown[]) => state.renameSync(...args),
     promises: {
       readFile: (...args: unknown[]) => state.readFile(...args)
     }
@@ -71,6 +73,13 @@ vi.mock('@/module', () => ({
   downloadFile: (...args: unknown[]) => state.downloadFile(...args)
 }))
 
+vi.mock('@/module/utils/Common', async () => {
+  const { Common } = await import('@/module')
+  return { Common }
+})
+
+vi.mock('@/module/utils/Config', () => ({ Config: {} }))
+
 vi.mock('@/module/utils', () => ({
   getMediaDuration: (...args: unknown[]) => state.getMediaDuration(...args)
 }))
@@ -80,11 +89,7 @@ const {
   checkSummaryAsrAvailability,
   buildExtractAudioCommand
 } = await import('../src/module/summaryParse/asr')
-const {
-  createFfmpegProgressParser,
-  extractProgressPercentFromText
-} = await import('../src/module/summaryParse/cliProgress')
-
+const { execFileCommand } = await import('../src/module/summaryParse/asrMedia')
 const createConfig = (overrides: Partial<summaryParseConfig> = {}): summaryParseConfig => {
   const base: summaryParseConfig = {
     switch: true,
@@ -253,6 +258,7 @@ describe('summary parse ASR', () => {
     state.writeFileSync.mockReset()
     state.unlinkSync.mockReset()
     state.readdirSync.mockReset()
+    state.renameSync.mockReset()
     state.readFile.mockReset()
     state.getMediaDuration.mockReset()
 
@@ -273,13 +279,10 @@ describe('summary parse ASR', () => {
       return value.endsWith('.bin') ||
         value.endsWith('.exe') ||
         value.endsWith('whisper-cli') ||
-        value.endsWith('ffmpeg') ||
-        /summary_parse_transcript_.*\.txt$/.test(value) ||
-        /summary_parse_transcript_.*\.wav$/.test(value)
+        value.endsWith('ffmpeg')
     })
     state.readFileSync.mockImplementation((value: string) => {
       if (state.files.has(value)) return state.files.get(value)
-      if (/summary_parse_transcript_.*\.txt$/.test(value)) return '转写文本'
       return ''
     })
     state.writeFileSync.mockImplementation((value: string, content: string | Buffer) => {
@@ -287,6 +290,12 @@ describe('summary parse ASR', () => {
     })
     state.unlinkSync.mockImplementation((value: string) => {
       state.files.delete(value)
+    })
+    state.renameSync.mockImplementation((source: string, target: string) => {
+      const content = state.files.get(source)
+      if (content === undefined) throw new Error('Cannot rename missing file: ' + source)
+      state.files.set(target, content)
+      state.files.delete(source)
     })
     state.readdirSync.mockImplementation((directory: string) => {
       const normalizedDirectory = String(directory).replace(/\\/g, '/').replace(/\/+$/, '')
@@ -334,40 +343,26 @@ describe('summary parse ASR', () => {
     })
   })
 
-  it('parses ffmpeg progress snapshots into percentage updates', () => {
-    const snapshots: Array<{
-      percent?: number
-      outTimeSeconds?: number
-      speedText?: string
-      status?: string
-    }> = []
-    const parser = createFfmpegProgressParser(120, snapshot => {
-      snapshots.push(snapshot)
+  it('keeps only the tails of both child process outputs', async () => {
+    const result = await execFileCommand({
+      file: process.execPath,
+      args: ['-e', 'process.stdout.write("a".repeat(100_000) + " stdout-tail"); process.stderr.write("b".repeat(100_000) + " stderr-tail")']
     })
 
-    parser.push('out_time=00:01:00.00\nspeed=1.50x\nprogress=continue\n')
-    parser.push('out_time_ms=120000000\nspeed=1.20x\nprogress=end\n')
-
-    expect(snapshots).toEqual([
-      {
-        outTimeSeconds: 60,
-        speedText: '1.50x',
-        status: 'continue',
-        percent: 50
-      },
-      {
-        outTimeSeconds: 120,
-        speedText: '1.20x',
-        status: 'end',
-        percent: 100
-      }
-    ])
+    expect(result.stdout).toHaveLength(64 * 1024)
+    expect(result.stderr).toHaveLength(64 * 1024)
+    expect(result.stdout.endsWith(' stdout-tail')).toBe(true)
+    expect(result.stderr.endsWith(' stderr-tail')).toBe(true)
   })
 
-  it('extracts local ASR progress percentages from stdout or stderr text', () => {
-    expect(extractProgressPercentFromText('whisper_print_progress_callback: progress = 42%')).toBe(42)
-    expect(extractProgressPercentFromText('processed 99.5% of samples')).toBe(99.5)
-    expect(extractProgressPercentFromText('no percent here')).toBeUndefined()
+  it('kills a hanging child and rejects after its streams close', async () => {
+    await expect(execFileCommand({
+      file: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000)']
+    }, undefined, 200)).rejects.toMatchObject({
+      message: expect.stringContaining('命令执行超时（200ms）'),
+      code: null
+    })
   })
 
   it('reports missing ASR prerequisites for direct configuration checks', () => {
@@ -441,7 +436,7 @@ describe('summary parse ASR', () => {
 
   it('normalizes subtitle text to simplified Chinese before caching and reuses the cache on repeat triggers', async () => {
     state.axiosGet.mockResolvedValueOnce({
-      data: '這裡是臺灣的資訊，後臺還會顯示畫面。'
+      data: '這裡是臺灣的資訊，後臺還會顯示烏龜與蠟燭的畫面。'
     })
 
     const input = createInput([
@@ -473,7 +468,7 @@ describe('summary parse ASR', () => {
     expect(first.asrTexts).toEqual([
       {
         title: '视频一',
-        text: '这里是台湾的资讯，后台还会显示画面。'
+        text: '这里是台湾的资讯，后台还会显示乌龟与蜡烛的画面。'
       }
     ])
     expect(second.asrTexts).toEqual(first.asrTexts)
@@ -481,8 +476,8 @@ describe('summary parse ASR', () => {
 
     const cacheWrites = state.writeFileSync.mock.calls.filter(([value]) => String(value).includes('summary_parse_subtitle_cache_'))
     expect(cacheWrites).toHaveLength(1)
-    expect(String(cacheWrites[0]?.[0])).toContain(state.tempDir)
-    expect(String(cacheWrites[0]?.[1])).toContain('这里是台湾的资讯，后台还会显示画面。')
+    expect(String(cacheWrites[0]?.[0]).replace(/\\/g, '/')).toContain(state.tempDir)
+    expect(String(cacheWrites[0]?.[1])).toContain('这里是台湾的资讯，后台还会显示乌龟与蜡烛的画面。')
   })
 
   it('reuses subtitle cache when the same video is revisited through an equivalent canonical url', async () => {
@@ -984,7 +979,7 @@ describe('summary parse ASR', () => {
   })
 
   it('falls back to cloud when local prerequisites are missing in local-first mode', async () => {
-    const runner = vi.fn().mockResolvedValue({ stdout: '', stderr: '' })
+    const runner = createExecRunner()
 
     const result = await enrichSummaryInputWithAsr(
       createConfig({
@@ -1015,10 +1010,7 @@ describe('summary parse ASR', () => {
   })
 
   it('uses injected runner for audioUrl extraction and local transcription', async () => {
-    const runner = vi.fn()
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
+    const runner = createExecRunner()
 
     const result = await enrichSummaryInputWithAsr(
       createConfig({
@@ -1076,7 +1068,7 @@ describe('summary parse ASR', () => {
   })
 
   it('prefers explicit ASR source video over the default playback URL', async () => {
-    const runner = vi.fn().mockResolvedValue({ stdout: '', stderr: '' })
+    const runner = createExecRunner()
 
     const result = await enrichSummaryInputWithAsr(
       createConfig(),
@@ -1107,7 +1099,7 @@ describe('summary parse ASR', () => {
   })
 
   it('uses cloud ASR first and sends multipart request', async () => {
-    const runner = vi.fn().mockResolvedValue({ stdout: '', stderr: '' })
+    const runner = createExecRunner()
 
     const result = await enrichSummaryInputWithAsr(
       createConfig({
@@ -1233,10 +1225,7 @@ describe('summary parse ASR', () => {
 
   it('falls back to local ASR when cloud transcription fails', async () => {
     state.axiosPost.mockRejectedValueOnce(new Error('cloud failed'))
-    const runner = vi.fn()
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
+    const runner = createExecRunner()
 
     const result = await enrichSummaryInputWithAsr(
       createConfig(),
@@ -1261,7 +1250,7 @@ describe('summary parse ASR', () => {
       .mockRejectedValueOnce(new Error('timeout of 45000ms exceeded'))
       .mockResolvedValueOnce({ data: { text: '云端重试成功' } })
 
-    const runner = vi.fn().mockResolvedValue({ stdout: '', stderr: '' })
+    const runner = createExecRunner()
 
     const result = await enrichSummaryInputWithAsr(
       createConfig(),
@@ -1287,7 +1276,7 @@ describe('summary parse ASR', () => {
       }
     })
 
-    const runner = vi.fn().mockResolvedValue({ stdout: '', stderr: '' })
+    const runner = createExecRunner()
     const input = createInput([createVideo()])
     const config = createConfig()
 
@@ -1318,7 +1307,7 @@ describe('summary parse ASR', () => {
 
     const cacheWrites = state.writeFileSync.mock.calls.filter(([value]) => String(value).includes('summary_parse_asr_cache_'))
     expect(cacheWrites).toHaveLength(1)
-    expect(String(cacheWrites[0]?.[0])).toContain(state.tempDir)
+    expect(String(cacheWrites[0]?.[0]).replace(/\\/g, '/')).toContain(state.tempDir)
     expect(String(cacheWrites[0]?.[1])).toContain('这里有云端辨识结果，还会带着后台资讯。')
   })
 
@@ -1327,7 +1316,7 @@ describe('summary parse ASR', () => {
       .mockResolvedValueOnce({ data: { text: '第一次结果' } })
       .mockResolvedValueOnce({ data: { text: '第二次结果' } })
 
-    const runner = vi.fn().mockResolvedValue({ stdout: '', stderr: '' })
+    const runner = createExecRunner()
     const input = createInput([createVideo()])
 
     const first = await enrichSummaryInputWithAsr(
@@ -1360,10 +1349,12 @@ describe('summary parse ASR', () => {
   })
 
   it('falls back to cloud ASR when local transcription fails in local-first mode', async () => {
-    const runner = vi.fn()
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-      .mockRejectedValueOnce(new Error('local whisper failed'))
+    const runner = createExecRunner()
+    const generate = runner.getMockImplementation()!
+    runner.mockImplementation(async invocation => {
+      if (invocation.file.includes('whisper-cli')) throw new Error('local whisper failed')
+      return generate(invocation)
+    })
 
     const result = await enrichSummaryInputWithAsr(
       createConfig({
@@ -1389,10 +1380,7 @@ describe('summary parse ASR', () => {
 
   it('treats empty local transcript as a failure and falls back to cloud', async () => {
     state.readFileSync.mockReturnValueOnce('   ')
-    const runner = vi.fn()
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
+    const runner = createExecRunner()
 
     const result = await enrichSummaryInputWithAsr(
       createConfig({
@@ -1450,10 +1438,122 @@ describe('summary parse ASR', () => {
     expect(state.loggerMark).toHaveBeenCalledWith(expect.stringContaining('ASR 完成'))
   })
 
+  it('probes the local extracted audio when an external video has no duration', async () => {
+    state.getMediaDuration.mockResolvedValueOnce(3500)
+    const runner = createExecRunner()
+    const result = await enrichSummaryInputWithAsr(createConfig(), createInput([createVideo()]), runner)
+
+    expect(state.getMediaDuration).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/audio.*\.mp3$/))
+    const audioPath = state.getMediaDuration.mock.calls[0]?.[0]
+    expect(runner.mock.calls[1]?.[0].args).toEqual(expect.arrayContaining(['-i', audioPath, '-segment_time', '1800']))
+    expect(state.axiosPost).toHaveBeenCalledTimes(2)
+    expect(result.asrTexts[0]?.text).toBe('云端转写文本\n云端转写文本')
+  })
+
+  it('shares in-flight downloads and audio extraction and publishes only completed files', async () => {
+    const downloadStarted = Promise.withResolvers<string>()
+    const downloadFinished = Promise.withResolvers<void>()
+    const audioStarted = Promise.withResolvers<string>()
+    const audioFinished = Promise.withResolvers<void>()
+    state.downloadFile.mockImplementationOnce(async (_url, { filepath }) => {
+      state.files.set(filepath, Buffer.from('partial-video'))
+      downloadStarted.resolve(filepath)
+      await downloadFinished.promise
+    })
+
+    const runner = createExecRunner().mockImplementationOnce(async invocation => {
+      const output = String(invocation.args.at(-1))
+      state.files.set(output, Buffer.from('partial-audio'))
+      audioStarted.resolve(output)
+      await audioFinished.promise
+      return { stdout: '', stderr: '' }
+    })
+    const config = createConfig()
+    const input = createInput([createVideo({ durationSeconds: 30 })])
+    const first = enrichSummaryInputWithAsr(config, input, runner)
+    const second = enrichSummaryInputWithAsr(config, input, runner)
+
+    const pendingVideo = await downloadStarted.promise
+    expect(pendingVideo).toMatch(/\.tmp-.*\.mp4$/)
+    expect(state.renameSync).not.toHaveBeenCalled()
+    downloadFinished.resolve()
+
+    const pendingAudio = await audioStarted.promise
+    expect(pendingAudio).toMatch(/\.tmp-.*\.mp3$/)
+    expect(state.renameSync).toHaveBeenCalledTimes(1)
+    expect(state.readFile).not.toHaveBeenCalled()
+    audioFinished.resolve()
+
+    const results = await Promise.all([first, second])
+    expect(results.map(item => item.asrTexts[0]?.text)).toEqual(['云端转写文本', '云端转写文本'])
+    expect(state.downloadFile).toHaveBeenCalledTimes(1)
+    expect(runner).toHaveBeenCalledTimes(1)
+    expect(state.renameSync).toHaveBeenCalledTimes(2)
+    expect(state.files.has(pendingVideo)).toBe(false)
+    expect(state.files.has(pendingAudio)).toBe(false)
+  })
+
+  it('cleans a failed download and lets the next request publish the media', async () => {
+    let partialPath = ''
+    state.downloadFile.mockImplementationOnce(async (_url, { filepath }) => {
+      partialPath = filepath
+      state.files.set(filepath, Buffer.from('partial media'))
+      throw new Error('download stopped')
+    })
+    const config = createConfig()
+    const input = createInput([createVideo({ durationSeconds: 30 })])
+    const runner = createExecRunner()
+
+    const failed = await enrichSummaryInputWithAsr(config, input, runner)
+    expect(failed.asrTexts).toEqual([])
+    expect(state.files.has(partialPath)).toBe(false)
+    expect(state.renameSync).not.toHaveBeenCalled()
+
+    const retried = await enrichSummaryInputWithAsr(config, input, runner)
+    expect(retried.asrTexts[0]?.text).toBe('云端转写文本')
+    expect(state.downloadFile).toHaveBeenCalledTimes(2)
+    expect(state.renameSync).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves no segment manifest or stale tail after a failed split and retry', async () => {
+    const config = createConfig()
+    const input = createInput([createVideo({ durationSeconds: 3500 })])
+    let failedPattern = ''
+    let retriedPattern = ''
+    const runner = createExecRunner()
+    const generate = runner.getMockImplementation()!
+    runner.mockImplementation(async invocation => {
+      if (!invocation.args.includes('segment')) return generate(invocation)
+      const pattern = String(invocation.args.at(-1))
+      if (!failedPattern) {
+        failedPattern = pattern
+        state.files.set(pattern.replace('%03d', '000'), Buffer.from('partial first'))
+        state.files.set(pattern.replace('%03d', '001'), Buffer.from('stale tail'))
+        throw new Error('split stopped')
+      }
+      retriedPattern = pattern
+      state.files.set(pattern.replace('%03d', '000'), Buffer.from('complete first'))
+      return { stdout: '', stderr: '' }
+    })
+
+    const failed = await enrichSummaryInputWithAsr(config, input, runner)
+    expect(failed.asrTexts).toEqual([])
+    expect([...state.files.keys()].some(file => file.includes('summary_parse_audio_segments_cache_'))).toBe(false)
+    expect(state.axiosPost).not.toHaveBeenCalled()
+
+    const retried = await enrichSummaryInputWithAsr(config, input, runner)
+    expect(retried.asrTexts[0]?.text).toBe('云端转写文本')
+    expect(retriedPattern).not.toBe(failedPattern)
+    expect(state.readFile).toHaveBeenCalledExactlyOnceWith(retriedPattern.replace('%03d', '000'))
+    expect(state.renameSync).toHaveBeenCalledWith(
+      expect.stringMatching(/\.json\.tmp-/),
+      expect.stringMatching(/summary_parse_audio_segments_cache_.*\.json$/)
+    )
+  })
+
   it('uses only real generated segment files when platform duration overestimates the segment count', async () => {
     const runner = createExecRunner()
 
-    state.getMediaDuration.mockRejectedValueOnce(new Error('probe failed'))
     state.axiosPost
       .mockResolvedValueOnce({ data: { text: '第一段' } })
       .mockResolvedValueOnce({ data: { text: '第二段' } })
@@ -1476,12 +1576,17 @@ describe('summary parse ASR', () => {
       }
     ])
     expect(state.axiosPost).toHaveBeenCalledTimes(2)
+    expect(state.getMediaDuration).not.toHaveBeenCalled()
   })
 
   it('skips the current ASR item when splitting reports zero generated segments', async () => {
-    const runner = vi.fn()
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-      .mockImplementationOnce(async () => ({ stdout: '', stderr: '' }))
+    const runner = createExecRunner()
+    runner.mockImplementation(async invocation => {
+      if (!invocation.args.includes('segment')) {
+        state.files.set(String(invocation.args.at(-1)), Buffer.from('audio'))
+      }
+      return { stdout: '', stderr: '' }
+    })
 
     const result = await enrichSummaryInputWithAsr(
       createConfig(),
@@ -1505,7 +1610,7 @@ describe('summary parse ASR', () => {
       }
     })
 
-    const runner = vi.fn().mockResolvedValue({ stdout: '', stderr: '' })
+    const runner = createExecRunner()
     const config = createConfig()
 
     const first = await enrichSummaryInputWithAsr(
@@ -1560,8 +1665,8 @@ describe('summary parse ASR', () => {
       createProgress()
     )
 
-    const manifestWrite = state.writeFileSync.mock.calls.find(([value]) => String(value).endsWith('.json') && String(value).includes('summary_parse_audio_segments_cache_'))
-    const manifestPath = String(manifestWrite?.[0] ?? '')
+    const manifestPublish = state.renameSync.mock.calls.find(([, target]) => String(target).endsWith('.json') && String(target).includes('summary_parse_audio_segments_cache_'))
+    const manifestPath = String(manifestPublish?.[1] ?? '')
     expect(manifestPath).toContain('summary_parse_audio_segments_cache_')
 
     state.files.set(manifestPath, JSON.stringify({
@@ -1599,7 +1704,7 @@ describe('summary parse ASR', () => {
       .mockResolvedValueOnce({ data: { text: '第一次结果' } })
       .mockResolvedValueOnce({ data: { text: '第二次结果' } })
 
-    const runner = vi.fn().mockResolvedValue({ stdout: '', stderr: '' })
+    const runner = createExecRunner()
 
     await enrichSummaryInputWithAsr(
       createConfig({
@@ -1670,6 +1775,35 @@ describe('summary parse ASR', () => {
     expect(removedPaths.some(value => /summary_parse_transcript_.*_1\.wav$/.test(value))).toBe(true)
   })
 
+  it.each(['decode', 'whisper'])('removes partial local artifacts when %s fails', async phase => {
+    const runner = createExecRunner()
+    const generate = runner.getMockImplementation()!
+    runner.mockImplementation(async invocation => {
+      const outcome = await generate(invocation)
+      if (phase === 'decode' && invocation.args.includes('pcm_s16le')) {
+        throw new Error('decode stopped after writing WAV')
+      }
+      if (phase === 'whisper' && invocation.file.includes('whisper-cli')) {
+        state.files.set(String(invocation.args.at(-1)) + '.json', '{}')
+        throw new Error('whisper stopped after writing outputs')
+      }
+      return outcome
+    })
+    const config = createConfig()
+    config.asr.mode = 'local'
+    config.asr.cloud.apiKey = ''
+
+    const result = await enrichSummaryInputWithAsr(config, createInput([createVideo()]), runner)
+
+    expect(result.asrTexts).toEqual([])
+    expect(state.unlinkSync).toHaveBeenCalledWith(expect.stringMatching(/summary_parse_transcript_.*\.wav$/))
+    if (phase === 'whisper') {
+      expect(state.unlinkSync).toHaveBeenCalledWith(expect.stringMatching(/summary_parse_transcript_.*\.txt$/))
+      expect(state.unlinkSync).toHaveBeenCalledWith(expect.stringMatching(/summary_parse_transcript_.*\.json$/))
+    }
+    expect([...state.files.keys()].some(file => file.includes('summary_parse_transcript_'))).toBe(false)
+  })
+
   it('skips failed ASR items and continues without throwing', async () => {
     const runner = vi.fn().mockRejectedValue(new Error('ffmpeg failed'))
 
@@ -1683,41 +1817,4 @@ describe('summary parse ASR', () => {
     expect(state.loggerWarn).toHaveBeenCalledWith(expect.stringContaining('视频 ASR 失败'))
   })
 
-  it('does not let progress rendering failures interrupt local ASR', async () => {
-    const chalkRgb = (await import('node-karin')).logger.chalk.rgb as unknown as ReturnType<typeof vi.fn>
-    chalkRgb.mockImplementationOnce(function () {
-      throw new Error('Cannot read properties of undefined (reading \'Symbol(STYLER)\')')
-    })
-
-    const runner = vi.fn()
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ stdout: '', stderr: 'whisper_print_progress_callback: progress = 42%' })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-
-    const result = await enrichSummaryInputWithAsr(
-      createConfig({
-        asr: {
-          ...createConfig().asr,
-          mode: 'local',
-          cloud: {
-            baseUrl: '',
-            apiKey: '',
-            model: '',
-            timeoutMs: 45000
-          }
-        }
-      }),
-      createInput([createVideo()]),
-      runner,
-      createProgress()
-    )
-
-    expect(result.asrTexts).toEqual([
-      {
-        title: '视频一',
-        text: '转写文本'
-      }
-    ])
-    expect(state.loggerWarn).not.toHaveBeenCalledWith(expect.stringContaining('Cannot read properties of undefined'))
-  })
 })

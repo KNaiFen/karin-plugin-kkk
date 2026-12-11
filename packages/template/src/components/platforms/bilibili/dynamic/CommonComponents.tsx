@@ -11,7 +11,7 @@ import { DecorationCard, EnhancedImage, UsernameDisplay } from '../shared'
  */
 export const BilibiliDynamicUserInfo: React.FC<BilibiliDynamicBaseData> = (props) => {
   return (
-    <div className='flex gap-10 items-center justify-between px-0 pb-0 pl-24 pr-10'>
+    <div className='flex gap-10 items-center justify-between px-0 pb-0 pl-24 pr-10' data-page-avoid-split>
       <div className='flex gap-10 items-center'>
         <div className='relative'>
           <EnhancedImage
@@ -52,7 +52,7 @@ export const BilibiliDynamicUserInfo: React.FC<BilibiliDynamicBaseData> = (props
  */
 export const BilibiliDynamicStatus: React.FC<BilibiliDynamicBaseData> = (props) => {
   return (
-    <div className='flex flex-col gap-10 px-18 w-full leading-relaxed'>
+    <div className='flex flex-col gap-10 px-18 w-full leading-relaxed' data-page-avoid-split>
       <div className='flex gap-6 items-center text-5xl font-light tracking-normal select-text text-foreground/70'>
         <div className='flex gap-2 items-center'>
           <ThumbUpIcon size={50} className='mt-2' />
@@ -93,7 +93,7 @@ export const BilibiliDynamicFooter: React.FC<
   }
 > = (props) => {
   return (
-    <div className='flex justify-between items-start px-20 pb-20'>
+    <div className='flex justify-between items-start px-20 pb-20' data-page-avoid-split>
       {/* 左侧：用户信息 */}
       <div className='flex flex-col gap-12'>
         {/* 头像和用户名/UID */}

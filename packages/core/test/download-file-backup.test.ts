@@ -44,22 +44,29 @@ vi.mock('@/module/utils/Config', () => ({
   }
 }))
 
+const normalizeMockPath = (value: string): string => value.replace(/\\/g, '/')
+
 vi.mock('node:fs', () => ({
   default: {
-    existsSync: (value: string) => state.existingFiles.has(value),
+    existsSync: (value: string) => state.existingFiles.has(normalizeMockPath(value)),
     readFileSync: vi.fn(),
     promises: {
       unlink: async (value: string) => {
-        state.unlinkCalls.push(value)
-        state.existingFiles.delete(value)
+        const normalized = normalizeMockPath(value)
+        state.unlinkCalls.push(normalized)
+        state.existingFiles.delete(normalized)
       },
       link: async (source: string, target: string) => {
-        state.linkCalls.push([source, target])
-        state.existingFiles.add(target)
+        const normalizedSource = normalizeMockPath(source)
+        const normalizedTarget = normalizeMockPath(target)
+        state.linkCalls.push([normalizedSource, normalizedTarget])
+        state.existingFiles.add(normalizedTarget)
       },
       copyFile: async (source: string, target: string) => {
-        state.copyCalls.push([source, target])
-        state.existingFiles.add(target)
+        const normalizedSource = normalizeMockPath(source)
+        const normalizedTarget = normalizeMockPath(target)
+        state.copyCalls.push([normalizedSource, normalizedTarget])
+        state.existingFiles.add(normalizedTarget)
       }
     }
   }
@@ -98,7 +105,7 @@ vi.mock('@/module/utils', () => ({
       if (this.url.endsWith('/primary')) {
         throw new Error('HTTP 404')
       }
-      state.existingFiles.add(this.filepath)
+      state.existingFiles.add(normalizeMockPath(this.filepath))
       return {
         filepath: this.filepath,
         totalBytes: 2048
@@ -157,7 +164,7 @@ vi.mock('@/module/utils/Network/Network', () => ({
       if (this.url.endsWith('/primary')) {
         throw new Error('HTTP 404')
       }
-      state.existingFiles.add(this.filepath)
+      state.existingFiles.add(normalizeMockPath(this.filepath))
       return {
         filepath: this.filepath,
         totalBytes: 2048
@@ -167,7 +174,7 @@ vi.mock('@/module/utils/Network/Network', () => ({
 }))
 
 vi.mock('../src/module/utils/amagiClient', () => ({
-  AmagiBase: class {}
+  amagiClient: {}
 }))
 
 const { downloadFile } = await import('../src/module/utils/Base')

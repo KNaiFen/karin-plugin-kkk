@@ -45,10 +45,29 @@ vi.mock('node-karin', () => ({
   }
 }))
 
-const { fetchHeyboxDetail } = await import('../src/platform/heybox/api')
+const { fetchHeyboxDetail, normalizeHeyboxDetail } = await import('../src/platform/heybox/api')
 const { resetGuestCookieRecoveryState } = await import('../src/module/utils/GuestCookieRecovery')
 
 describe('heybox api guest cookie retry', () => {
+  it('replaces cropped duplicates across body and comment image sources at their first position', () => {
+    const cropped = 'https://imgheybox1.max-c.com/photo.jpg?imageMogr2/thumbnail/300'
+    const original = 'https://imgheybox2.max-c.com/photo.jpg#original'
+    const detail = normalizeHeyboxDetail('test', {
+      status: 'ok',
+      result: {
+        link: {
+          text: JSON.stringify([
+            { type: 'html', text: '<p>前文</p><img src="' + cropped + '"><p>后文</p>' },
+            { type: 'img', url: original }
+          ])
+        },
+        comments: [{ comment: [{ text: '<img src="' + cropped + '">', imgs: [{ url: original }] }] }]
+      }
+    })
+    expect(detail.images).toEqual([original])
+    expect(detail.content).toEqual([{ type: 'text', text: '前文' }, { type: 'image', url: original }, { type: 'text', text: '后文' }])
+    expect(detail.comments[0].content).toEqual([{ type: 'image', url: original }])
+  })
   it('refreshes guest cookie and retries once when heybox requires login', async () => {
     resetGuestCookieRecoveryState()
     state.config.cookies.heybox = 'x_xhh_tokenid=expired-token'

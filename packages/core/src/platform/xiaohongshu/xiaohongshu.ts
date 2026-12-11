@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 
 import { format } from 'date-fns'
-import { common, type Message, segment } from 'node-karin'
+import { common, type ImageElement, type Message, segment } from 'node-karin'
 import { logger } from 'node-karin'
 
 import {
@@ -11,7 +12,6 @@ import {
   Common,
   createPlainVideoTitleContext,
   downloadFile,
-  type downLoadFileOptions,
   downloadVideo,
   type LiveImageMergeOptions,
   loopVideoWithTransition,
@@ -207,171 +207,116 @@ export class Xiaohongshu extends Base {
     
     // 图片笔记
     if (!noteVideo && Config.xiaohongshu.sendContent.includes('image')) {
-      const processedImages: any[] = []
-      const title = noteCard.title
-      const temp: Array<{ filepath: string; totalBytes: number }> = []
-      let hasGeneratedLivePhoto = false // 标记是否生成了实况图
-      
-      // 获取实况图配置
+      const processedImages: Array<ImageElement | ReturnType<typeof segment.video>> = []
+      const tempPaths: string[] = []
+      const taskId = randomUUID()
+      let hasGeneratedLivePhoto = false
       const livePhotoMode = Config.app.livePhotoMode ?? 'video_and_livephoto'
       const shouldGenerateVideo = livePhotoMode === 'video_and_livephoto' || livePhotoMode === 'video_only'
       const shouldGenerateLivePhoto = livePhotoMode === 'video_and_livephoto' || livePhotoMode === 'livephoto_only'
+      const headers = { ...baseHeaders, Referer: 'https://www.xiaohongshu.com', Cookie: Config.cookies.xiaohongshu }
+      let bgmContext: LiveImageMergeOptions['context']
 
-      // 实况图合并配置
-      const loopCount = 3 // 小红书实况图循环3次
-      const mergeMode: LiveImageMergeOptions['mergeMode'] = 'continuous'
-      let bgmContext: any = undefined
+      try {
+        for (const [index, item] of noteImages.entries()) {
+          const liveVideo = item.live_photo && (shouldGenerateVideo || shouldGenerateLivePhoto)
+            ? xiaohongshuGetLivePhotoVideo(item.stream)
+            : null
+          if (liveVideo) {
+            try {
+              const staticName = `static_${taskId}_${index}.jpg`
+              const staticPath = Common.tempDri.images + staticName
+              tempPaths.push(staticPath)
+              const staticImg = await downloadFile(item.url_default, {
+                title: staticName,
+                filepath: staticPath,
+                headers,
+                cacheIdentity: buildXiaohongshuMediaCacheIdentity(data.note_id, index, 'static-image')
+              })
 
-      for (const [index, item] of noteImages.entries()) {
-        // 检查是否为实况图
-        if (item.live_photo && item.stream && (shouldGenerateVideo || shouldGenerateLivePhoto)) {
-          // 下载静态图片
-          const staticImageUrl = item.url_default
-          const staticImgTempPath = Common.tempDri.images + `static_${Date.now()}_${index}.jpg`
-          const staticImg = await downloadFile(staticImageUrl, {
-            title: `static_${Date.now()}_${index}.jpg`,
-            filepath: staticImgTempPath,
-            headers: {
-              ...baseHeaders,
-              Referer: 'https://www.xiaohongshu.com',
-              Cookie: Config.cookies.xiaohongshu
-            } as downLoadFileOptions['headers'],
-            cacheIdentity: buildXiaohongshuMediaCacheIdentity(data.note_id, index, 'static-image')
-          })
-          
-          let staticImgPath = ''
-          if (staticImg.filepath) {
-            staticImgPath = staticImg.filepath
-          }
-          
-          // 获取实况图视频流
-          const livePhotoVideo = xiaohongshuGetLivePhotoVideo(item.stream)
-          
-          if (livePhotoVideo) {
-            // 下载实况图视频
-            const livePhotoPath = Common.tempDri.video + `livephoto_${Date.now()}_${index}.mp4`
-            const livePhoto = await downloadFile(livePhotoVideo.master_url, {
-              title: `livephoto_${Date.now()}_${index}.mp4`,
-              filepath: livePhotoPath,
-              headers: {
-                ...baseHeaders,
-                Referer: 'https://www.xiaohongshu.com',
-                Cookie: Config.cookies.xiaohongshu
-              },
-              cacheIdentity: buildXiaohongshuMediaCacheIdentity(data.note_id, index, 'live-video')
-            })
-            
-            if (livePhoto.filepath) {
-              // 生成视频（优先）
+              const liveName = `livephoto_${taskId}_${index}.mp4`
+              const livePath = Common.tempDri.video + liveName
+              tempPaths.push(livePath)
+              const livePhoto = await downloadFile(liveVideo.master_url, {
+                title: liveName,
+                filepath: livePath,
+                headers,
+                cacheIdentity: buildXiaohongshuMediaCacheIdentity(data.note_id, index, 'live-video')
+              })
+
               if (shouldGenerateVideo) {
-                const outputPath = Common.tempDri.video + `xhs_live_${Date.now()}_${index}.mp4`
-                const transitionEnabled = loopCount > 1 && Boolean(staticImgPath)
-                const safeStaticPath = staticImgPath || livePhoto.filepath
-                
+                const outputPath = Common.tempDri.video + `xhs_live_${taskId}_${index}.mp4`
+                tempPaths.push(outputPath)
                 const result = await loopVideoWithTransition({
                   inputPath: livePhoto.filepath,
                   outputPath,
-                  loopCount,
-                  staticImagePath: safeStaticPath,
-                  transitionEnabled,
-                  mergeMode,
-                  context: bgmContext ?? undefined
+                  loopCount: 3,
+                  staticImagePath: staticImg.filepath,
+                  transitionEnabled: true,
+                  mergeMode: 'continuous',
+                  context: bgmContext
                 })
-                
-                const success = result.success
-                if (mergeMode === 'continuous' && result.context) {
-                  bgmContext = result.context
-                }
-                
-                if (success) {
-                  const filePath = Common.tempDri.video + `tmp_${Date.now()}.mp4`
-                  fs.renameSync(outputPath, filePath)
-                  logger.mark(`小红书实况图视频文件重命名完成: ${outputPath.split('/').pop()} -> ${filePath.split('/').pop()}`)
-                  temp.push({ filepath: filePath, totalBytes: 0 })
-                  const videoPath = Config.upload.videoSendMode === 'base64'
-                    ? `base64://${(fs.readFileSync(filePath)).toString('base64')}`
-                    : `file://${filePath}`
-                  processedImages.push(segment.video(videoPath))
-                }
+                if (!result.success) throw new Error('实况图视频转码失败')
+                bgmContext = result.context ?? bgmContext
+                const video = Config.upload.videoSendMode === 'base64'
+                  ? `base64://${(await fs.promises.readFile(outputPath)).toString('base64')}`
+                  : `file://${outputPath}`
+                processedImages.push(segment.video(video))
               }
-              
-              // 生成实况图（在视频之后）
+
               if (shouldGenerateLivePhoto) {
-                let hasPushedMotionPhotoCover = false
-                if (staticImgPath) {
-                  const motionPhotoCoverPath = Common.tempDri.images + `MVIMG_${format(new Date(), 'yyyyMMdd_HHmmss_SSS')}_${index}.jpg`
-                  const motionPhotoCreated = await buildGoogleMotionPhoto({
-                    imagePath: staticImgPath,
-                    videoPath: livePhoto.filepath,
-                    outputPath: motionPhotoCoverPath
-                  })
-                  
-                  if (motionPhotoCreated) {
-                    temp.push({ filepath: motionPhotoCoverPath, totalBytes: 0 })
-                    const motionPhotoCover = Config.upload.imageSendMode === 'base64'
-                      ? `base64://${(fs.readFileSync(motionPhotoCoverPath)).toString('base64')}`
-                      : `file://${motionPhotoCoverPath}`
-                    processedImages.push(segment.image(motionPhotoCover))
-                    hasPushedMotionPhotoCover = true
-                    hasGeneratedLivePhoto = true // 标记已生成实况图
-                    logger.debug(`小红书实况图生成成功: ${motionPhotoCoverPath}`)
-                  }
-                }
-                
-                // 如果实况图生成失败，使用普通图片
-                if (!hasPushedMotionPhotoCover) {
-                  const imageUrl = await processImageUrl(item.url_default, title, index)
-                  processedImages.push(segment.image(imageUrl))
-                }
+                const coverPath = Common.tempDri.images + `MVIMG_${format(new Date(), 'yyyyMMdd_HHmmss_SSS')}_${taskId}_${index}.jpg`
+                tempPaths.push(coverPath)
+                const created = await buildGoogleMotionPhoto({
+                  imagePath: staticImg.filepath,
+                  videoPath: livePhoto.filepath,
+                  outputPath: coverPath
+                })
+                if (!created) throw new Error('实况图封装失败')
+                const cover = Config.upload.imageSendMode === 'base64'
+                  ? `base64://${(await fs.promises.readFile(coverPath)).toString('base64')}`
+                  : `file://${coverPath}`
+                processedImages.push(segment.image(cover))
+                hasGeneratedLivePhoto = true
               }
-              
-              // 清理临时视频文件
-              logger.mark('正在尝试删除缓存文件')
-              await Common.removeFile(livePhoto.filepath, true)
+              continue
+            } catch (error) {
+              logger.warn(`[Xiaohongshu] 实况图 ${index + 1} 处理失败，发送普通图片：`, error)
             }
           }
-          
-          // 清理临时静态图片文件
-          if (staticImgPath) {
-            temp.push({ filepath: staticImgPath, totalBytes: 0 })
-          }
-        } else {
-          // 普通图片处理
-          const imageUrl = await processImageUrl(item.url_default, title, index)
+          const imageUrl = await processImageUrl(item.url_default, noteCard.title, index)
+          // file 模式返回下载器为本次发送生成的副本；URL/base64 模式不交接本地路径。
+          if (imageUrl.startsWith('file://')) tempPaths.push(imageUrl.slice('file://'.length))
           processedImages.push(segment.image(imageUrl))
         }
-      }
-      
-      // 如果生成了实况图，添加提示文字
-      if (hasGeneratedLivePhoto) {
-        const tipImg = await Render(this.e, 'other/live-photo-tip', {
-          title: '实况照片已生成',
-          description: '保存原图到相册即可识别为实况图'
-        })
-        processedImages.push(...tipImg)
-      }
-      
-      const res = common.makeForward(
-        processedImages,
-        Config.app.fakeForward ? this.e.sender.userId : this.e.bot.account.selfId,
-        Config.app.fakeForward ? this.e.sender.nick : this.e.bot.account.name
-      )
-      
-      if (processedImages.length === 1) {
-        await replyAndRecordLongTaskCompletionAnchor(this.e, processedImages[0])
-      } else if (processedImages.length > 1) {
-        try {
+
+        if (hasGeneratedLivePhoto) {
+          const tipImg = await Render(this.e, 'other/live-photo-tip', {
+            title: '实况照片已生成',
+            description: '保存原图到相册即可识别为实况图'
+          })
+          processedImages.push(...tipImg)
+        }
+
+        if (processedImages.length === 1) {
+          await replyAndRecordLongTaskCompletionAnchor(this.e, processedImages[0])
+        } else if (processedImages.length > 1) {
+          const res = common.makeForward(
+            processedImages,
+            Config.app.fakeForward ? this.e.sender.userId : this.e.bot.account.selfId,
+            Config.app.fakeForward ? this.e.sender.nick : this.e.bot.account.name
+          )
           await sendForwardAndRecordLongTaskCompletionAnchor(this.e, res, {
             source: '图片合集',
             summary: `查看${res.length}张图片/视频消息`,
             prompt: '小红书图集解析结果',
             news: [{ text: '点击查看解析结果' }]
           })
-        } finally {
-          for (const item of temp) {
-            await Common.removeFile(item.filepath, true)
-          }
         }
+      } finally {
+        // 下载和派生工具会另外管理共享缓存；这里只删除本次传入的输出路径。
+        await Promise.all(tempPaths.map(filepath => fs.promises.rm(filepath, { force: true }).catch(error =>
+          logger.warn(`[Xiaohongshu] 清理实况图临时文件失败：${filepath}`, error))))
       }
     }
 

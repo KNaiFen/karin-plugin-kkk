@@ -58,8 +58,8 @@ apiRouter.get('/schema/:module', ...authMiddlewares, getModuleSchemaApi)
 // 平台诊断解析 API
 for (const platform of DIAGNOSTIC_PARSE_BY_URL_PLATFORMS) {
   apiRouter.post(`/platforms/${platform}/parse-by-url`, ...authMiddlewares, createParseByUrlHandler(platform))
-  apiRouter.post(`/platforms/${platform}/simulate-handler-by-url`, ...authMiddlewares, createSimulateHandlerByUrlHandler(platform))
 }
+apiRouter.post('/platforms/douyin/simulate-handler-by-url', ...authMiddlewares, createSimulateHandlerByUrlHandler('douyin'))
 
 // 平台路由
 apiRouter.use('/platforms/douyin', ...authMiddlewares, douyinApiRouter)

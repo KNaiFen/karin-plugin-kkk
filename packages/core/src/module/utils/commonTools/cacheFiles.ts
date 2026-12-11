@@ -21,9 +21,10 @@ export const removeCacheFile = async (
   if (Config.app.removeCache || force) {
     try {
       await fs.promises.unlink(normalizedPath)
-      logger.mark('缓存文件: ', normalizedPath + ' 删除成功！')
+      logger.debug('缓存文件: ', normalizedPath + ' 删除成功！')
       return true
     } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return true
       logger.error('缓存文件: ', normalizedPath + ' 删除失败！', err)
       return false
     }

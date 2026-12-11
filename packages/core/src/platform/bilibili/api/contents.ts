@@ -42,12 +42,7 @@ export const getContents: RequestHandler = async (req, res) => {
     }
 
     const bilibiliDB = await getBilibiliDB()
-    const caches = await bilibiliDB.dynamicCacheRepository.find({
-      where: { groupId },
-      relations: ['bilibiliUser'],
-      order: { createdAt: 'DESC' },
-      take: 100
-    })
+    const caches = await bilibiliDB.listDynamicCaches(groupId)
 
     // 收集需要获取头像的用户
     const uniqueMids = [...new Set(caches.map(c => c.host_mid))]
@@ -77,8 +72,7 @@ export const getContents: RequestHandler = async (req, res) => {
     }
 
     const contentList: BilibiliContentItem[] = caches.map(cache => {
-      const cacheWithUser = cache as typeof cache & { bilibiliUser?: any }
-      const authorName = cacheWithUser.bilibiliUser?.remark || cache.host_mid.toString()
+      const authorName = cache.remark || cache.host_mid.toString()
 
       return {
         id: cache.dynamic_id,
@@ -90,7 +84,7 @@ export const getContents: RequestHandler = async (req, res) => {
         thumbnail: '',
         type: 'dynamic',
         dynamicType: cache.dynamic_type,
-        createdAt: cache.createdAt.getTime()
+        createdAt: new Date(cache.createdAt).getTime()
       }
     })
 

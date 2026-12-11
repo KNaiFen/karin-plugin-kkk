@@ -86,6 +86,7 @@ const state = vi.hoisted(() => {
     },
     bilibili: {
       sendContent: ['video'],
+      numcomment: 2,
       liveRecordSeconds: 10,
       liveQuality: 10000,
       videoQuality: 16,
@@ -123,6 +124,7 @@ const state = vi.hoisted(() => {
   return {
     config,
     downloadFile: vi.fn(),
+    loopVideoWithTransition: vi.fn(async () => ({ success: true })),
     downloadVideo: vi.fn(),
     buildGoogleMotionPhoto: vi.fn(),
     fetchDouyinOneWork: vi.fn(),
@@ -421,7 +423,7 @@ const moduleMock = () => ({
   downloadVideo: (...args: unknown[]) => state.downloadVideo(...args),
   extractTotalBytesFromHeaders: vi.fn(() => 1024),
   fixM4sFile: vi.fn(async (input: string) => input),
-  loopVideoWithTransition: vi.fn(async () => ({ success: true })),
+  loopVideoWithTransition: (...args: unknown[]) => state.loopVideoWithTransition(...args),
   mergeVideoAudio: vi.fn(async () => true),
   Networks: class {
     private readonly url: string
@@ -625,7 +627,8 @@ vi.mock('@/module/summaryParse/parsedPostCache', async () => {
   }
 })
 
-const { Bilibili } = await import('../src/platform/bilibili/bilibili')
+const { Bilibili, extractArticleImages } = await import('../src/platform/bilibili/bilibili')
+const { bilibiliComments } = await import('../src/platform/bilibili/comments')
 const { DouYin } = await import('../src/platform/douyin/douyin')
 const { Xiaohongshu, xiaohongshuProcessVideos } = await import('../src/platform/xiaohongshu/xiaohongshu')
 
@@ -639,6 +642,7 @@ describe('plain title replies in platform video handlers', () => {
     state.config.douyin.longTitleFullTextThreshold = 25
     state.config.douyin.displayContent = ['title', 'author', 'stats']
     state.buildGoogleMotionPhoto.mockResolvedValue(false)
+    state.loopVideoWithTransition.mockResolvedValue({ success: true })
     state.downloadFile.mockResolvedValue({ filepath: '/tmp/file', totalBytes: 1024 })
     state.downloadVideo.mockResolvedValue(true)
     state.fetchDouyinOneWork.mockResolvedValue(createDouyinOneWorkResult({
@@ -2115,6 +2119,72 @@ describe('plain title replies in platform video handlers', () => {
     expect(event.reply).not.toHaveBeenCalledWith('【小红书】小红书图文作者：小红书图文标题')
   })
 
+  it.each(['no-stream', 'download-fails', 'transcode-fails', 'single-video', 'send-fails', 'cover-fails'] as const)(
+    'sends and cleans Xiaohongshu live photo media when %s',
+    async scenario => {
+      const tempRoot = fs.mkdtempSync(join(tmpdir(), 'kkk-xhs-live-'))
+      onTestFinished(() => fs.rmSync(tempRoot, { recursive: true, force: true }))
+      const { Common } = await import('@/module')
+      const previousDirs = { ...Common.tempDri }
+      Object.assign(Common.tempDri, { images: `${tempRoot}/`, video: `${tempRoot}/` })
+      onTestFinished(() => Object.assign(Common.tempDri, previousDirs))
+      const sharedPath = join(tempRoot, 'shared-cache.mp4')
+      fs.writeFileSync(sharedPath, 'shared')
+      const imageUrl = 'https://example.com/xhs-live.jpg'
+      const videoUrl = 'https://example.com/xhs-live.mp4'
+      state.config.app.livePhotoMode = scenario === 'cover-fails' ? 'video_and_livephoto' : 'video_only'
+      state.config.xiaohongshu.sendContent = ['image']
+      state.downloadFile.mockImplementation(async (url: string, options: { filepath: string }) => {
+        fs.writeFileSync(options.filepath, 'download')
+        if (scenario === 'download-fails' && url === videoUrl) throw new Error('download failed')
+        return { filepath: url === videoUrl ? sharedPath : options.filepath, totalBytes: 8 }
+      })
+      state.loopVideoWithTransition.mockImplementation(async (options: { outputPath: string }) => {
+        fs.writeFileSync(options.outputPath, 'transcode')
+        if (scenario === 'transcode-fails') throw new Error('transcode failed')
+        return { success: true }
+      })
+      state.buildGoogleMotionPhoto.mockImplementation(async (options: { outputPath: string }) => {
+        fs.writeFileSync(options.outputPath, 'partial cover')
+        return false
+      })
+      const image = { live_photo: true, url_default: imageUrl, stream: scenario === 'no-stream' ? {} : { h264: [{ master_url: videoUrl }] } }
+      const noteId = `note-image-${scenario}`
+      state.fetchXhsNoteBundle.mockResolvedValueOnce({
+        data: { data: { items: [{ note_card: { note_id: noteId, title: '实况图', image_list: scenario === 'send-fails' ? [image, image] : [image] } }] } }
+      })
+      const reply = vi.fn(async () => ({ messageId: 'sent' }))
+      const sendForwardMsg = vi.fn(async () => {
+        if (scenario === 'send-fails') throw new Error('send failed')
+        return { messageId: 'sent' }
+      })
+      const event = { reply, bot: { account: { name: 'bot', selfId: 'bot' }, sendForwardMsg } } as any
+      const note = { type: 'note' as const, note_id: noteId, xsec_token: 'token' }
+      const send = new Xiaohongshu(event, note).XiaohongshuHandler(note)
+
+      if (scenario === 'send-fails') {
+        await expect(send).rejects.toThrow('send failed')
+      } else {
+        await expect(send).resolves.toBe(true)
+      }
+      if (scenario === 'no-stream') expect(state.downloadFile).not.toHaveBeenCalled()
+      if (scenario === 'single-video') {
+        expect(reply.mock.calls).toEqual([[{ type: 'video', url: expect.stringMatching(/^file:\/\//) }]])
+      }
+      if (['no-stream', 'download-fails', 'transcode-fails'].includes(scenario)) {
+        expect(reply.mock.calls).toEqual([[{ type: 'image', url: imageUrl }]])
+      }
+      if (scenario === 'cover-fails') {
+        expect(sendForwardMsg.mock.calls[0]?.[1]).toEqual([
+          { type: 'video', url: expect.stringMatching(/^file:\/\//) },
+          { type: 'image', url: imageUrl }
+        ])
+      }
+      expect(fs.readdirSync(tempRoot)).toEqual(['shared-cache.mp4'])
+      expect(fs.readFileSync(sharedPath, 'utf8')).toBe('shared')
+    }
+  )
+
   it('replies Bilibili title for image dynamics', async () => {
     const dynamicId = 'dynamic-draw-title-1'
     const event = {
@@ -2131,7 +2201,7 @@ describe('plain title replies in platform video handlers', () => {
     expect(event.reply).toHaveBeenCalledWith('【B站】主播：B站图文标题')
   })
 
-  it('disables multi-page rendering for Bilibili image dynamic cards', async () => {
+  it('uses global pagination settings for Bilibili image dynamic cards', async () => {
     const dynamicId = 'dynamic-draw-render-1'
     const event = {
       reply: vi.fn(),
@@ -2144,12 +2214,45 @@ describe('plain title replies in platform video handlers', () => {
       plainVideoTitle: createContext(false, 'B站')
     }).BilibiliHandler({ dynamic_id: dynamicId } as any)
 
-    expect(state.render).toHaveBeenCalledWith(
+    expect(state.render).toHaveBeenCalledExactlyOnceWith(
       event,
       'bilibili/dynamic/DYNAMIC_TYPE_DRAW',
-      expect.anything(),
-      { multiPage: false }
+      expect.anything()
     )
+  })
+
+  it('deduplicates article images and uses HTML only when opus contains no valid image', () => {
+    const original = 'https://i0.hdslb.com/bfs/opus/article.png?sign=abc'
+    const htmlImage = 'https://i0.hdslb.com/bfs/opus/html.png'
+    const article = (urls: string[]) => ({
+      opus: { content: { paragraphs: [{ para_type: 2, pic: { pics: urls.map(url => ({ url })) } }] } },
+      content: '<img src="' + original + '"><img src="' + htmlImage + '"><img src="' + htmlImage + '#preview">'
+    }) as Parameters<typeof extractArticleImages>[0]
+    expect(extractArticleImages(article([original, original + '#fragment']))).toEqual([original])
+    expect(extractArticleImages(article([' ', 'about:blank']))).toEqual([original, htmlImage])
+  })
+
+  it('collects Bilibili comment images after removing repeated pinned comments and truncating', () => {
+    const host = '1'
+    const comment = (id: number, like: number, picture: string) => ({
+      rpid: id,
+      rpid_str: String(id),
+      like,
+      member: { uname: String(id) },
+      content: { message: String(id), pictures: [{ img_src: picture }] }
+    })
+    const pinned = comment(11, 0, 'https://example.com/pinned.jpg')
+    const item = comment(12, 99, 'https://example.com/kept.jpg')
+    const result = bilibiliComments({ code: 0, data: {
+      top: { upper: pinned },
+      replies: [
+        { ...pinned, like: 100, content: { pictures: [{ img_src: 'https://example.com/duplicate.jpg' }] } },
+        comment(13, 1, 'https://example.com/dropped.jpg'),
+        { ...item, replies: [comment(14, 1, item.content.pictures[0].img_src), comment(15, 0, 'https://example.com/child.jpg')] }
+      ]
+    } } as Parameters<typeof bilibiliComments>[0], host)
+    expect(result.comments.map(entry => entry.uname)).toEqual(['11', '12'])
+    expect(result.image_urls).toEqual(['https://example.com/pinned.jpg', 'https://example.com/kept.jpg', 'https://example.com/child.jpg'])
   })
 
   it('does not reply Bilibili title for image dynamics when image type is disabled', async () => {

@@ -1,4 +1,5 @@
 import dns from 'node:dns/promises'
+import { EventEmitter } from 'node:events'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
@@ -13,6 +14,10 @@ import type {
 import axios from 'node-karin/axios'
 
 const DEFAULT_BUFFER_LIMIT_BYTES = 5 * 1024 * 1024
+
+export class OutboundPolicyError extends Error {
+  override name = 'OutboundPolicyError'
+}
 
 type HostMatcher = string | RegExp | ((hostname: string) => boolean)
 
@@ -383,35 +388,43 @@ const isHostAllowed = (hostname: string, profile: ProfileDefinition): boolean =>
 const validateParsedUrl = async (url: URL, profile: ProfileDefinition): Promise<void> => {
   const protocol = url.protocol.toLowerCase()
   if (protocol === 'http:' && !profile.allowHttp) {
-    throw new Error(`出站请求已拒绝：不允许使用 HTTP 协议 (${url.href})`)
+    throw new OutboundPolicyError(`出站请求已拒绝：不允许使用 HTTP 协议 (${url.href})`)
   }
   if (protocol === 'https:' && !profile.allowHttps) {
-    throw new Error(`出站请求已拒绝：不允许使用 HTTPS 协议 (${url.href})`)
+    throw new OutboundPolicyError(`出站请求已拒绝：不允许使用 HTTPS 协议 (${url.href})`)
   }
   if (protocol !== 'http:' && protocol !== 'https:') {
-    throw new Error(`出站请求已拒绝：仅允许 http/https (${url.href})`)
+    throw new OutboundPolicyError(`出站请求已拒绝：仅允许 http/https (${url.href})`)
   }
 
   const hostname = url.hostname.toLowerCase()
   if (hostname === 'localhost' || hostname.endsWith('.localhost')) {
-    throw new Error(`出站请求已拒绝：不允许访问 localhost (${url.href})`)
+    throw new OutboundPolicyError(`出站请求已拒绝：不允许访问 localhost (${url.href})`)
   }
   if (!isHostAllowed(hostname, profile)) {
-    throw new Error(`出站请求已拒绝：目标主机不在白名单内 (${hostname})`)
+    throw new OutboundPolicyError(`出站请求已拒绝：目标主机不在白名单内 (${hostname})`)
   }
 
   if (profile.allowPrivateAddress) return
 
   if (net.isIP(hostname)) {
     if (isPrivateOrLoopbackAddress(hostname)) {
-      throw new Error(`出站请求已拒绝：目标地址不是公网地址 (${hostname})`)
+      throw new OutboundPolicyError(`出站请求已拒绝：目标地址不是公网地址 (${hostname})`)
     }
     return
   }
 
   const records = await dns.lookup(hostname, { all: true, verbatim: true })
   if (records.some(record => isPrivateOrLoopbackAddress(record.address))) {
-    throw new Error(`出站请求已拒绝：目标主机解析到了非公网地址 (${hostname})`)
+    throw new OutboundPolicyError(`出站请求已拒绝：目标主机解析到了非公网地址 (${hostname})`)
+  }
+}
+
+const parseOutboundUrl = (input: string, base?: string): URL => {
+  try {
+    return new URL(input, base)
+  } catch {
+    throw new OutboundPolicyError(`无效 URL: ${input || '(empty)'}`)
   }
 }
 
@@ -419,12 +432,7 @@ const parseAndValidateUrl = async (
   input: string,
   profile: ProfileDefinition
 ): Promise<URL> => {
-  let parsed: URL
-  try {
-    parsed = new URL(input)
-  } catch {
-    throw new Error(`无效 URL: ${input || '(empty)'}`)
-  }
+  const parsed = parseOutboundUrl(input)
   await validateParsedUrl(parsed, profile)
   return parsed
 }
@@ -498,6 +506,14 @@ const getRedirectLocation = (response: AxiosResponse): string | null => {
   return Array.isArray(location) ? String(location[0] ?? '') : String(location)
 }
 
+export const destroyUnusedResponseStream = (data: unknown): void => {
+  if (!data || typeof data !== 'object' || !('destroy' in data) || typeof data.destroy !== 'function') return
+  if (data instanceof EventEmitter && data.listenerCount('error') === 0) {
+    data.once('error', () => {})
+  }
+  data.destroy()
+}
+
 const resolveResponseUrl = (response: AxiosResponse, fallback: string): string => {
   return (
     (response.request as { res?: { responseUrl?: string }, responseURL?: string } | undefined)?.res?.responseUrl ||
@@ -533,7 +549,7 @@ export const executeSafeAxiosRequest = async <T = any> (
     const parsed = await parseAndValidateUrl(currentUrl, profile)
     const normalized = parsed.href
     if (visited.has(normalized)) {
-      throw new Error(`出站请求已拒绝：检测到重定向循环 (${normalized})`)
+      throw new OutboundPolicyError(`出站请求已拒绝：检测到重定向循环 (${normalized})`)
     }
     visited.add(normalized)
 
@@ -552,7 +568,8 @@ export const executeSafeAxiosRequest = async <T = any> (
           response
         }
       }
-      currentUrl = new URL(location, normalized).href
+      destroyUnusedResponseStream(response.data)
+      currentUrl = parseOutboundUrl(location, normalized).href
       continue
     }
 
@@ -564,7 +581,7 @@ export const executeSafeAxiosRequest = async <T = any> (
     }
   }
 
-  throw new Error(`出站请求已拒绝：重定向次数超过限制 (${maxRedirects})`)
+  throw new OutboundPolicyError(`出站请求已拒绝：重定向次数超过限制 (${maxRedirects})`)
 }
 
 export const sanitizeWeiboCredentialHeaders = (

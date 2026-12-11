@@ -3,6 +3,7 @@ import { logger, type Message } from 'node-karin'
 import type {
   SummaryInput,
   SummaryLinkProgressContext,
+  SummaryParsePlatform,
   SummaryResolvedLink,
   SummaryTaskProgressContext
 } from './types'
@@ -36,7 +37,7 @@ type SummaryProgressTaskOptions = {
 
 const summaryProgressTimers = new Map<string, number>()
 const summaryTaskLogPrefixes = new Map<string, string>()
-const summaryPlatformLabels: Record<string, string> = {
+const summaryPlatformLabels: Record<SummaryParsePlatform, string> & Partial<Record<string, string>> = {
   bilibili: 'B站',
   douyin: '抖音',
   tiktok: 'TikTok',
@@ -47,7 +48,8 @@ const summaryPlatformLabels: Record<string, string> = {
   zhihu: '知乎',
   tieba: '贴吧',
   wechat: '微信公众号',
-  weibo: '微博'
+  weibo: '微博',
+  github: 'GitHub'
 }
 const SUMMARY_PARSE_BUSINESS_NAME = '解析总结'
 

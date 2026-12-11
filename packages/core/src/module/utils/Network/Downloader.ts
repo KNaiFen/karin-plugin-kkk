@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { Transform } from 'node:stream'
+import { type Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 import { logger } from 'node-karin'
@@ -10,7 +10,7 @@ import {
   sanitizeFailureTraceText,
   summarizeFailureTraceMessage
 } from '../ErrorTrace'
-import { executeSafeAxiosRequest, type OutboundRequestProfile } from '../OutboundRequest'
+import { destroyUnusedResponseStream, executeSafeAxiosRequest, type OutboundRequestProfile } from '../OutboundRequest'
 import {
   calculateBackoffDelay,
   formatBytes,
@@ -147,10 +147,11 @@ export class Downloader {
     }
 
     const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout)
-    let intervalId: NodeJS.Timeout | null = null
+    let timeoutId = setTimeout(() => controller.abort(), this.timeout)
+    let intervalId: NodeJS.Timeout | undefined
     let throttleStream: ThrottleStream | null = null
     let writer: fs.WriteStream | null = null
+    let responseBody: Readable | undefined
 
     try {
       // 检查断点续传
@@ -195,7 +196,7 @@ export class Downloader {
         currentSpeed: this.throttleConfig.enabled ? formatBytes(this.currentSpeed) + '/s' : '不限速'
       })
 
-      const { response } = await executeSafeAxiosRequest({
+      const { response } = await executeSafeAxiosRequest<Readable>({
         ...requestConfig,
         url: this.url,
         timeout: this.timeout
@@ -204,10 +205,13 @@ export class Downloader {
         requester: async (safeConfig) => await this.axiosInstance(safeConfig)
       })
       clearTimeout(timeoutId)
+      responseBody = response.data
 
       // 检查 HTTP 状态码
       // 416 Range Not Satisfiable
       if (response.status === 416) {
+        destroyUnusedResponseStream(responseBody)
+        responseBody = undefined
         logger.warn('服务器返回 416，文件可能已下载完成，验证文件大小...')
 
         if (fs.existsSync(this.filepath)) {
@@ -234,12 +238,24 @@ export class Downloader {
         logger.error(`下载失败: HTTP ${response.status}, URL 摘要: ${summarizeDownloadUrl(this.url)}`)
 
         // 如果响应体很小，可能是错误信息，尝试读取
-        if (response.headers['content-length'] && parseInt(response.headers['content-length']) < 10240) {
+        if (responseBody && response.headers['content-length'] && parseInt(response.headers['content-length']) < 10240) {
           let errorBody = ''
-          response.data.on('data', (chunk: Buffer) => {
+          const onData = (chunk: Buffer) => {
             errorBody += chunk.toString()
-          })
-          await new Promise(resolve => setTimeout(resolve, 100))
+          }
+          const stream = responseBody
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              stream.off('error', onError)
+              resolve()
+            }, 100)
+            const onError = (error: Error) => {
+              clearTimeout(timer)
+              reject(error)
+            }
+            stream.once('error', onError)
+            stream.on('data', onData)
+          }).finally(() => stream.off('data', onData))
           logger.error(`响应内容摘要: ${formatContentSummary(errorBody)}`)
         }
 
@@ -313,21 +329,22 @@ export class Downloader {
       // 创建计数流
       const counterStream = new Transform({
         transform (chunk, encoding, callback) {
+          timeoutId.refresh()
           downloadedBytes += chunk.length
           callback(null, chunk)
         }
       })
 
+      timeoutId = setTimeout(() => controller.abort(), this.timeout)
+      const pipelineOptions = { signal: controller.signal }
       // 根据配置决定是否使用限速流
       if (this.throttleConfig.enabled) {
         throttleStream = new ThrottleStream(this.currentSpeed)
         logger.debug(`启用限速下载: ${formatBytes(this.currentSpeed)}/s`)
-        await pipeline(response.data, throttleStream, counterStream, writer as fs.WriteStream)
+        await pipeline(response.data, throttleStream, counterStream, writer, pipelineOptions)
       } else {
-        await pipeline(response.data, counterStream, writer as fs.WriteStream)
+        await pipeline(response.data, counterStream, writer, pipelineOptions)
       }
-
-      if (intervalId) clearInterval(intervalId)
 
       // pipeline 已经等待所有流完成，包括 writer 的 finish 事件
       logger.debug('文件下载并写入完成')
@@ -375,7 +392,9 @@ export class Downloader {
       }
     } catch (error) {
       clearTimeout(timeoutId)
-      if (intervalId) clearInterval(intervalId)
+      clearInterval(intervalId)
+      destroyUnusedResponseStream(responseBody)
+      destroyUnusedResponseStream((error as { response?: { data?: unknown } } | null)?.response?.data)
 
       const isRecoverable = isRecoverableNetworkError(error)
       const isThrottling = isThrottlingError(error)
@@ -460,6 +479,9 @@ export class Downloader {
           buildSafeDownloadCause(error, urlSummary)
         )
       }
+    } finally {
+      clearTimeout(timeoutId)
+      clearInterval(intervalId)
     }
   }
 

@@ -24,9 +24,9 @@ const InlineCalloutCode: React.FC<React.PropsWithChildren<{ className?: string }
  * @param props 组件属性
  * @returns JSX元素
  */
-export const Changelog: React.FC<Omit<ChangelogProps & { data: { useDarkTheme: boolean } }, 'templateType' | 'templateName'>> = React.memo((props) => {
+export const Changelog: React.FC<ChangelogProps & { data: { useDarkTheme?: boolean }; qrCodeDataUrl?: string }> = React.memo((props) => {
   const isDark = props.data.useDarkTheme ?? false
-  const { qrCodeDataUrl } = props as any
+  const { qrCodeDataUrl } = props
 
   const backgroundColors = isDark
     ? {
@@ -191,12 +191,12 @@ export const Changelog: React.FC<Omit<ChangelogProps & { data: { useDarkTheme: b
             rehypePlugins={[rehypeHighlight]}
             components={{
               h1: ({ children, ...props }) => (
-                <h1 className="text-[5.28em] font-semibold mb-8 pb-2 border-b-2 border-muted text-foreground" {...props}>
+                <h1 className="text-[5.28em] font-semibold mb-8 pb-2 border-b-2 border-muted text-foreground" data-page-keep-with-next {...props}>
                   {children}
                 </h1>
               ),
               h2: ({ children, ...props }) => (
-                <div className="relative mt-25 mb-5">
+                <div className="relative mt-25 mb-5" data-page-keep-with-next>
                   <h2 className="ml-5 relative z-10 text-[5.28em] text-foreground font-light" {...props}>
                     {children}
                   </h2>
@@ -261,7 +261,7 @@ export const Changelog: React.FC<Omit<ChangelogProps & { data: { useDarkTheme: b
                 </code>
               ),
               pre: ({ children, ...props }) => (
-                <pre className="p-[1.8em] mb-[1.8em] bg-surface-secondary rounded overflow-x-auto font-mono" {...props}>
+                <pre className="p-[1.8em] mb-[1.8em] bg-surface-secondary rounded font-mono whitespace-pre-wrap break-words [&_code]:whitespace-pre-wrap" {...props}>
                   {children}
                 </pre>
               ),

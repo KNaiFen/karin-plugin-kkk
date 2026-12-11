@@ -3,6 +3,20 @@ import { describe, expect, it } from 'vitest'
 import { buildDouyinGraphicReplyPlan, resolveDouyinMusicUrl } from '../src/platform/douyin/graphicReply'
 
 describe('Douyin graphic reply music planning', () => {
+  it('deduplicates base URLs while keeping source indexes and separate LivePhoto items', () => {
+    const url = 'https://example.com/base.jpg?signature=abc'
+    const plan = buildDouyinGraphicReplyPlan({
+      aweme_type: 68,
+      images: [
+        { url_list: [url], clip_type: 2 },
+        { url_list: [url + '#preview'], clip_type: 1, video: { play_addr: {} } },
+        { url_list: ['https://example.com/other.jpg'], clip_type: 2 }
+      ]
+    })
+    expect(plan.baseImages).toEqual([{ index: 0, url }, { index: 2, url: 'https://example.com/other.jpg' }])
+    expect(plan.liveItems).toHaveLength(1)
+    expect(plan.liveItems[0].index).toBe(1)
+  })
   it('prefers query-bearing music urls over bare play_url uri values', () => {
     const musicUrl = resolveDouyinMusicUrl({
       play_url: {

@@ -1,6 +1,7 @@
 import { segment } from 'node-karin'
 
 import type { SummaryInput } from '@/module/summaryParse/types'
+import { decodeHtmlEntities, sanitizeExternalPostHtml, stripHtmlTags } from '@/module/utils/html'
 import { buildSharedCacheHash, type CacheIdentity } from '@/module/utils/sharedCache'
 
 import type { ExternalPostCardData, ExternalPostContentBlock } from './externalPostCard'
@@ -12,83 +13,10 @@ import type {
 } from './parsedPost'
 
 const decodeHtmlToText = (html: string): string => {
-  return html
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(?:p|div|li|blockquote|h[1-6]|figcaption)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, '\'')
+  return decodeHtmlEntities(stripHtmlTags(html, /<\/(?:p|div|li|blockquote|h[1-6]|figcaption)>/gi, ' '))
     .replace(/\n{3,}/g, '\n\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\s{2,}/g, ' ')
-    .trim()
-}
-
-const sanitizeExternalPostHtml = (
-  value: string,
-  options?: {
-    trustedPlatform?: string
-  }
-): string => {
-  const trustedGithub = options?.trustedPlatform === 'github'
-  const unsafeElementPattern = /<\s*(script|style|iframe|object|embed|svg|math|canvas|form|input|button|textarea|select)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi
-  const allowedHtmlTags = new Set([
-    'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'ul', 'ol', 'li',
-    'blockquote', 'a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'code', 'pre',
-    'div', 'span', 'figcaption'
-  ])
-  const githubAllowedHtmlTags = new Set([
-    ...allowedHtmlTags,
-    'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr',
-    'details', 'summary', 'kbd', 'sub', 'sup', 'figure', 'picture', 'source'
-  ])
-  const currentAllowedTags = trustedGithub ? githubAllowedHtmlTags : allowedHtmlTags
-
-  const escapeAttribute = (input: string): string => {
-    return input
-      .replace(/&/g, '&amp;')
-      .replace(/"/g, '&quot;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-  }
-
-  const sanitizeHref = (attrs: string): string => {
-    const hrefMatch = attrs.match(/\bhref\s*=\s*(["'])(.*?)\1/i)
-    const href = String(hrefMatch?.[2] ?? '').trim()
-    if (!href || /^(?:javascript|data|vbscript):/i.test(href)) return ''
-    return ` href="${escapeAttribute(href)}"`
-  }
-
-  const source = String(value ?? '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(unsafeElementPattern, '')
-    .replace(trustedGithub ? /$^/ : /<img\b[^>]*>/gi, '')
-
-  return source
-    .replace(/<\s*(\/?)\s*([a-z0-9-]+)([^>]*)>/gi, (full, close: string, tagName: string, attrs: string) => {
-      const tag = tagName.toLowerCase()
-      if (!currentAllowedTags.has(tag)) return ''
-      if (tag === 'br') return '<br>'
-      if (close) return `</${tag}>`
-      if (tag === 'a') return `<a${sanitizeHref(attrs)}>`
-      if (trustedGithub && tag === 'img') {
-        const srcMatch = attrs.match(/\bsrc\s*=\s*(["'])(.*?)\1/i)
-        const altMatch = attrs.match(/\balt\s*=\s*(["'])(.*?)\1/i)
-        const titleMatch = attrs.match(/\btitle\s*=\s*(["'])(.*?)\1/i)
-        const src = String(srcMatch?.[2] ?? '').trim()
-        if (!src || /^(?:javascript|data|vbscript):/i.test(src)) return ''
-        const alt = altMatch?.[2] ? ` alt="${escapeAttribute(String(altMatch[2]))}"` : ''
-        const title = titleMatch?.[2] ? ` title="${escapeAttribute(String(titleMatch[2]))}"` : ''
-        return `<img src="${escapeAttribute(src)}"${alt}${title}>`
-      }
-      return `<${tag}>`
-    })
-    .replace(/<p>\s*<\/p>/gi, '')
-    .replace(/<div>\s*<\/div>/gi, '')
     .trim()
 }
 
@@ -172,12 +100,7 @@ export const buildSummaryInputFromParsedPost = (
     author: post.author?.name,
     summary: post.summary,
     blocks: post.contentBlocks
-      .map(block => {
-        if (block.type !== 'html') return normalizeSummaryBlock(block, { trustedPlatform })
-        const html = sanitizeExternalPostHtml(block.html, { trustedPlatform })
-        const text = block.text?.trim() || decodeHtmlToText(html)
-        return html && text ? { type: 'html', html, text } : null
-      })
+      .map(block => normalizeSummaryBlock(block, { trustedPlatform }))
       .filter((item): item is SummaryInput['blocks'][number] => Boolean(item)),
     videos: post.videos.map(video => ({
       type: 'video',
@@ -232,8 +155,7 @@ export const buildParsedPostImageReplyElements = async (post: ParsedPost) => {
     ? post.raw.replyImages
     : post.images.map(image => image.url)
 
-  return replyImages
-    .filter((item): item is string => typeof item === 'string' && item.length > 0)
+  return [...new Set(replyImages.filter((item): item is string => typeof item === 'string' && item.length > 0))]
     .map(url => segment.image(url))
 }
 
@@ -401,10 +323,6 @@ export const buildParsedPostVideoDownloadEntries = (
       }
     }))
 }
-
-export const buildParsedPostVideoDownloadOptions = (
-  post: ParsedPost
-) => buildParsedPostVideoDownloadEntries(post)[0]?.options ?? null
 
 export const buildParsedPostInfoText = (post: ParsedPost): string => {
   const lines: string[] = [

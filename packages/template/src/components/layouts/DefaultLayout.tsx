@@ -47,7 +47,7 @@ export const DefaultLayout: React.FC<Omit<DefaultLayoutProps, 'templateType' | '
   return (
     <div
       className={cn(
-        'w-360 shrink-0 bg-background text-foreground font-[HarmonyOSHans-Regular]',
+        'w-360 shrink-0 bg-background text-foreground font-[family-name:var(--kkk-sans-font)]',
         useDarkTheme ? 'dark' : 'light',
         className
       )}
@@ -64,17 +64,17 @@ export const DefaultLayout: React.FC<Omit<DefaultLayoutProps, 'templateType' | '
     >
       {children}
       {version ? (
-        <div className='relative z-50 pt-32 pb-20 text-foreground/80' data-page-avoid-split>
+        <div className='relative z-50 pt-12 pb-12 px-16 border-t border-border/50 text-foreground/80' data-page-avoid-split>
           {/* 版本信息：插件、框架、构建工具 */}
-          <div className='flex relative justify-center items-center space-x-8'>
+          <div className='flex relative justify-center items-center gap-6'>
             {/* 插件信息 */}
-            <div className='flex items-end space-x-8'>
+            <div className='flex items-center gap-5'>
               <GlowImage glowStrength={useDarkTheme ? 1 : 0} blurRadius={20}>
                 <svg
                   id="114514"
                   xmlns="http://www.w3.org/2000/svg"
                   viewBox="0 0 230 221"
-                  className="w-auto h-18"
+                  className="w-auto h-12"
                 >
                   <path
                     id="_1"
@@ -97,7 +97,7 @@ export const DefaultLayout: React.FC<Omit<DefaultLayoutProps, 'templateType' | '
                 <div className='flex items-center mb-1 space-x-2 text-sm font-bold uppercase text-foreground/80'>
                   <span>{version.plugin}</span>
                 </div>
-                <span className='text-5xl font-black'>{version.pluginName}</span>
+                <span className='text-4xl font-black'>{version.pluginName}</span>
               </div>
             </div>
 
@@ -115,7 +115,7 @@ export const DefaultLayout: React.FC<Omit<DefaultLayoutProps, 'templateType' | '
                 </span>
               </div>
               <span className={cn(
-                'text-5xl font-bold tracking-wide',
+                'text-4xl font-bold tracking-wide',
                 version.hasUpdate && 'text-success',
                 !version.hasUpdate && version.releaseType === 'Preview' && 'text-warning'
               )}>
@@ -123,14 +123,14 @@ export const DefaultLayout: React.FC<Omit<DefaultLayoutProps, 'templateType' | '
               </span>
             </div>
 
-            <div className='w-1 h-14 opacity-90 bg-foreground' />
+            <div className='w-px h-10 bg-border' />
 
             {/* 框架信息 */}
-            <div className='flex items-end space-x-8'>
+            <div className='flex items-center gap-5'>
               <GlowImage
                 src="/image/frame-logo.png"
                 alt="logo"
-                imgClassName="w-auto h-18"
+                imgClassName="w-auto h-12"
                 glowStrength={useDarkTheme ? 1 : 0}
                 blurRadius={40}
               />
@@ -140,7 +140,7 @@ export const DefaultLayout: React.FC<Omit<DefaultLayoutProps, 'templateType' | '
                   <span className='opacity-90'>Power By</span>
                 </div>
                 <div className='flex items-end space-x-2'>
-                  <span className='text-5xl font-black leading-none opacity-90'>{version.poweredBy}</span>
+                  <span className='text-4xl font-black leading-none opacity-90'>{version.poweredBy}</span>
                   <span className='pb-1 text-2xl font-bold leading-none opacity-90'>v{version.frameworkVersion}</span>
                 </div>
               </div>
@@ -149,16 +149,16 @@ export const DefaultLayout: React.FC<Omit<DefaultLayoutProps, 'templateType' | '
             {/* 构建工具信息 */}
             {version.releaseType === 'Stable' && (
               <>
-                <div className='w-1 h-14 opacity-90 bg-foreground/70' />
+                <div className='w-px h-10 bg-border' />
 
-                <div className='flex flex-col items-start space-y-4'>
+                <div className='flex flex-col items-start gap-2'>
                   <div className='flex items-end space-x-2'>
                     <GlowImage glowStrength={useDarkTheme ? 1 : 0} blurRadius={6}>
                       <RolldownLogo className="w-auto h-4" />
                     </GlowImage>
                   </div>
                   <GlowImage glowStrength={useDarkTheme ? 1 : 0} blurRadius={12}>
-                    <ViteLogo className="w-auto h-8" />
+                    <ViteLogo className="w-auto h-6" />
                   </GlowImage>
                 </div>
               </>
@@ -167,18 +167,16 @@ export const DefaultLayout: React.FC<Omit<DefaultLayoutProps, 'templateType' | '
 
           {/* Restore ID */}
           {typeof watermarkTextBitSize === 'number' && (
-            <div className='flex justify-center' data-page-block>
+            <div className='mt-4 flex justify-center'>
               <span className='text-xs font-mono text-foreground/30'>Restore ID: {watermarkTextBitSize}</span>
             </div>
           )}
         </div>
-      ) : (
-        <div className='flex items-center justify-center h-24' data-page-avoid-split>
-          {typeof watermarkTextBitSize === 'number' && (
-            <span className='text-xs font-mono text-foreground/30'>Restore ID: {watermarkTextBitSize}</span>
-          )}
+      ) : typeof watermarkTextBitSize === 'number' ? (
+        <div className='flex justify-center py-6' data-page-avoid-split>
+          <span className='text-xs font-mono text-foreground/30'>Restore ID: {watermarkTextBitSize}</span>
         </div>
-      )}
+      ) : null}
     </div>
   )
 }

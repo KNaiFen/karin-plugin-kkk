@@ -18,6 +18,8 @@ import { PluginContainer } from './PluginContainer'
 import { ResourcePathManager } from './ResourcePathManager'
 import type { Plugin, PluginContext, TemplateResourcePaths } from './types'
 
+let htmlSequence = 0
+
 class SSRRender {
   private outputDir: string
   private resourceManager: ResourcePathManager
@@ -71,7 +73,7 @@ class SSRRender {
 
       // 生成文件路径
       const safeTemplateName = request.templateName.replace(/\//g, '_')
-      const fileName = `${request.templateType}_${safeTemplateName}_${Date.now()}.html`
+      const fileName = `${request.templateType}_${safeTemplateName}_${Date.now()}-${++htmlSequence}.html`
       const filePath = path.join(this.outputDir, fileName)
 
       // 包装并写入

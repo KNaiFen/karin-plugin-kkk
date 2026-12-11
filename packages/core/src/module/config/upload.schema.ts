@@ -6,10 +6,10 @@ import { $eq, $ne, $not, $or, $var } from './schema'
 
 export const uploadConfigSchema: SectionSchema = {
   key: 'upload',
-  title: '上传和下载相关',
+  title: '媒体上传与下载',
   subtitle: '此处为视频上传和下载相关的用户偏好设置',
   fields: [
-    { type: 'divider', title: '发送方式配置' },
+    { type: 'divider', title: '发送方式与大小拦截' },
     {
       key: 'videoSendMode',
       type: 'radio',
@@ -48,7 +48,7 @@ export const uploadConfigSchema: SectionSchema = {
         { label: 'Base64（编码传输）', value: 'base64' }
       ]
     },
-    { type: 'divider', title: '上传拦截配置' },
+    { type: 'divider', title: '上传拦截' },
     {
       key: 'usefilelimit',
       type: 'switch',
@@ -64,7 +64,7 @@ export const uploadConfigSchema: SectionSchema = {
       disabled: $not('usefilelimit'),
       rules: [{ min: 1 }]
     },
-    { type: 'divider', title: '视频压缩配置' },
+    { type: 'divider', title: '视频压缩与转码' },
     {
       key: 'compress',
       type: 'switch',
@@ -112,7 +112,7 @@ export const uploadConfigSchema: SectionSchema = {
       description: '完整 ffmpeg 视频编码参数，仅在「压制编码预设」为自定义时生效',
       disabled: $or($not('compress'), $ne('compressPreset', 'custom'))
     },
-    { type: 'divider', title: '下载限速配置' },
+    { type: 'divider', title: '下载限速保护' },
     {
       key: 'downloadThrottle',
       type: 'switch',

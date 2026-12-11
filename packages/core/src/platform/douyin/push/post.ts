@@ -7,9 +7,12 @@ import { douyinPushItem } from '@/types/config/pushlist'
 
 import type { DouyinPushItem } from './types'
 
+export const DOUYIN_CACHE_RETENTION_DAYS = 7
+const DAY_SECONDS = 86400
+
 /**
  * 处理作品列表推送
- * 首次订阅只推送 24 小时内作品，已有推送历史则按缓存补发未处理作品
+ * 首次订阅只推送 24 小时内作品，定时补发至多回看缓存保留期。
  * @returns 返回需要推送的作品项数组
  */
 export async function processPostList (
@@ -25,6 +28,7 @@ export async function processPostList (
   const result: DouyinPushItem[] = []
   let freshCount = 0
   let skippedOldCount = 0
+  let expiredCount = 0
   let skippedPushedCount = 0
   let skippedInitialBaselineTargetCount = 0
 
@@ -35,12 +39,16 @@ export async function processPostList (
     groupHistoryStatus.set(target.groupId, await douyinDB.hasHistory(sec_uid, target.groupId, pushType))
   }
 
+  const nowSeconds = Math.floor(Date.now() / 1000)
   for (const aweme of contentList) {
-    const nowSeconds = Math.floor(Date.now() / 1000)
     const createTime = aweme.create_time
     const timeDifference = nowSeconds - createTime
+    if (!force && timeDifference > DOUYIN_CACHE_RETENTION_DAYS * DAY_SECONDS) {
+      expiredCount++
+      continue
+    }
     const timeDiffHours = Math.round((timeDifference / 3600) * 100) / 100
-    const isWithinInitialWindow = timeDifference < 86400
+    const isWithinInitialWindow = timeDifference < DAY_SECONDS
 
     logger.trace(`
       前期获取该作品基本信息：
@@ -94,6 +102,6 @@ export async function processPostList (
     }
   }
 
-  logger.info(`[DouYinPush] ${item.remark ?? sec_uid} ${listName}筛选汇总：接口返回 ${contentList.length} 条，首次订阅窗口内 ${freshCount} 条，首次订阅跳过旧内容 ${skippedOldCount} 次，已推送目标 ${skippedPushedCount} 次，写入首次订阅基线 ${skippedInitialBaselineTargetCount} 次，最终待推送 ${result.length} 条`)
+  logger.info(`[DouYinPush] ${item.remark ?? sec_uid} ${listName}筛选汇总：接口返回 ${contentList.length} 条，超出定时补发窗口 ${expiredCount} 条，首次订阅窗口内 ${freshCount} 条，首次订阅跳过旧内容 ${skippedOldCount} 次，已推送目标 ${skippedPushedCount} 次，写入首次订阅基线 ${skippedInitialBaselineTargetCount} 次，最终待推送 ${result.length} 条`)
   return result
 }

@@ -1,166 +1,169 @@
-<div align="center">
-
 # karin-plugin-kkk
 
-[![npm](https://img.shields.io/npm/v/karin-plugin-kkk?style=flat-square&logo=npm&logoColor=white&color=CB3837&label=npm)](https://www.npmjs.com/package/karin-plugin-kkk)
-[![downloads](https://img.shields.io/npm/dw/karin-plugin-kkk?style=flat-square&logo=npm&logoColor=white&color=CB3837&label=下载)](https://www.npmjs.com/package/karin-plugin-kkk)
-[![bundle](https://img.shields.io/npm/unpacked-size/karin-plugin-kkk?style=flat-square&logo=npm&color=CB3837&label=包大小)](https://www.npmjs.com/package/karin-plugin-kkk)
-[![license](https://img.shields.io/github/license/ikenxuan/karin-plugin-kkk?style=flat-square&logo=github&label=许可证)](./LICENSE)
+给 [Karin](https://github.com/KarinJS/Karin) 机器人用的多平台链接解析与动态推送插件。
 
-这是一个 [Karin](https://github.com/KarinJS/Karin) 的多平台短视频 & 图文内容解析推送**插件**，可为群聊打造一流的媒体分享体验和动态推送
+群里直接发分享链接，插件就会自动把视频、图集、实况图、热评或长文卡片发出来，不用跳出聊天软件；也支持定时追更抖音博主和 B 站 UP 主，还可以选配 AI 对视频和帖子做一键总结或语音转文字。
 
-自动识别分享链接 · 智能提取视频/图集/热评 · 精美的模板渲染 · 无需跳转即可浏览
-
-**开箱即用** · 配置 Cookie 即刻启程
+> 本仓库基于 [ikenxuan/karin-plugin-kkk](https://github.com/ikenxuan/karin-plugin-kkk) 持续维护与功能扩展，遵循 GPL-3.0 开源协议。
 
 ---
 
-| | 海外 | 中国大陆 |
-| :-: | :--------- | :--------- |
-| **📖 文档** | [![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white)](https://karin-plugin-kkk-docs.vercel.app) [![Netlify](https://img.shields.io/badge/Netlify-00C7B7?style=flat-square&logo=netlify&logoColor=white)](https://karin-plugin-kkk-docs.netlify.app) | [![KarinJS](https://img.shields.io/badge/kkk.karinjs.com-FF6B6B?style=flat-square&logo=bookstack&logoColor=white)](https://kkk.karinjs.com) [![QWQO](https://img.shields.io/badge/kkk.qwqo.cn-845EF7?style=flat-square&logo=bookstack&logoColor=white)](https://kkk.qwqo.cn) |
-| **🧠 Wiki** | [![DeepWiki](https://img.shields.io/badge/DeepWiki-Ask_AI-6366F1?style=flat-square&logo=openai&logoColor=white)](https://deepwiki.com/ikenxuan/karin-plugin-kkk) | [![zread](https://img.shields.io/badge/Ask_Zread-_.svg?style=flat-square&color=00b0aa&labelColor=000000&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHBhdGggZD0iTTQuOTYxNTYgMS42MDAxSDIuMjQxNTZDMS44ODgxIDEuNjAwMSAxLjYwMTU2IDEuODg2NjQgMS42MDE1NiAyLjI0MDFWNC45NjAxQzEuNjAxNTYgNS4zMTM1NiAxLjg4ODEgNS42MDAxIDIuMjQxNTYgNS42MDAxSDQuOTYxNTZDNS4zMTUwMiA1LjYwMDEgNS42MDE1NiA1LjMxMzU2IDUuNjAxNTYgNC45NjAxVjIuMjQwMUM1LjYwMTU2IDEuODg2NjQgNS4zMTUwMiAxLjYwMDEgNC45NjE1NiAxLjYwMDFaIiBmaWxsPSIjZmZmIi8%2BCjxwYXRoIGQ9Ik00Ljk2MTU2IDEwLjM5OTlIMi4yNDE1NkMxLjg4ODEgMTAuMzk5OSAxLjYwMTU2IDEwLjY4NjQgMS42MDE1NiAxMS4wMzk5VjEzLjc1OTlDMS42MDE1NiAxNC4xMTM0IDEuODg4MSAxNC4zOTk5IDIuMjQxNTYgMTQuMzk5OUg0Ljk2MTU2QzUuMzE1MDIgMTQuMzk5OSA1LjYwMTU2IDE0LjExMzQgNS42MDE1NiAxMy43NTk5VjExLjAzOTlDNS42MDE1NiAxMC42ODY0IDUuMzE1MDIgMTAuMzk5OSA0Ljk2MTU2IDEwLjM5OTlaIiBmaWxsPSIjZmZmIi8%2BCjxwYXRoIGQ9Ik0xMy43NTg0IDEuNjAwMUgxMS4wMzg0QzEwLjY4NSAxLjYwMDEgMTAuMzk4NCAxLjg4NjY0IDEwLjM5ODQgMi4yNDAxVjQuOTYwMUMxMC4zOTg0IDUuMzEzNTYgMTAuNjg1IDUuNjAwMSAxMS4wMzg0IDUuNjAwMUgxMy43NTg0QzE0LjExMTkgNS42MDAxIDE0LjM5ODQgNS4zMTM1NiAxNC4zOTg0IDQuOTYwMVYyLjI0MDFDMTQuMzk4NCAxLjg4NjY0IDE0LjExMTkgMS42MDAxIDEzLjc1ODQgMS42MDAxWiIgZmlsbD0iI2ZmZiIvPgo8cGF0aCBkPSJNNCAxMkwxMiA0TDQgMTJaIiBmaWxsPSIjZmZmIi8%2BCjxwYXRoIGQ9Ik00IDEyTDEyIDQiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4K&logoColor=ffffff)](https://zread.ai/ikenxuan/karin-plugin-kkk) |
+## 支持哪些功能
 
-**💬 交流**
+### 1. 12 个平台自动链接解析
 
-[![QQ Group](https://img.shields.io/badge/QQ_群-795874649-12B7F5?style=for-the-badge&logo=qq&logoColor=white)](https://qm.qq.com/q/DgLbCERYVG)
+| 分类 | 支持平台 | 解析内容 |
+| --- | --- | --- |
+| **短视频与图文** | 抖音、B 站、小红书、快手、TikTok | 无水印视频、图集/图文、实况图（Live Photo）、文章、直播、热评；抖音与 B 站支持弹幕烧录 |
+| **社区与外链** | 微博、微信公众号、知乎、百度贴吧、小黑盒、X / Twitter、GitHub | 自动生成排版清晰的阅读卡片 + 原图/视频，超长内容智能按段分页，不断字不切图 |
 
-</div>
+### 2. 省心的开箱体验
 
-## Quick Start
+- **游客 Cookie 自动保活**：内置抖音、小红书、TikTok、小黑盒、知乎、微博 6 个平台的游客 Cookie 自动获取与定时刷新，不填账号也能解析大部分公开链接。
+- **扫码登录**：B 站和抖音支持直接在聊天里用 App 扫码获取 Cookie，方便解锁高画质与推送能力。
+- **智能多页渲染与深浅主题**：超长文章、动态和评论会自动分页输出，支持按时间段自动切换浅色/深色主题。
 
-本插件已上架 [插件市场](https://github.com/KarinJS/plugins-list)，在 Karin WebUI 插件市场中搜索 **`karin-plugin-kkk`** 即可快速安装。
+### 3. 定时订阅推送
 
-## 诊断解析 API
+- 在群聊中订阅抖音博主或 B 站 UP 主，自动定时检查新作品、动态或开播并推送到对应群聊，支持按内容类型与关键词过滤。
 
-为排查“开发态能跑、安装包实际运行不一致”这类问题，现在额外提供一组长期保留的诊断接口：
+### 4. AI 总结与转写（可选）
 
-```text
-POST /api/kkk/v1/platforms/<platform>/parse-by-url
+- 在 WebUI 配置好 OpenAI 兼容大模型接口与语音转写服务（云端 API 或本地 `whisper.cpp`）后，可直接对视频、帖子或文章进行快速总结、深度总结或语音转文字稿。
+
+---
+
+## 安装与更新
+
+### 环境要求
+
+- **Node.js**：>= 22（推荐 Node.js 24）
+- **包管理器**：pnpm
+- **框架**：可正常运行的 Karin 机器人
+- **浏览器**：渲染图片、游客 Cookie 获取与部分网页兜底依赖系统中的 Chrome、Edge 或 Chromium（通常会自动识别；若未识别，可通过环境变量 `KKK_CHROME_EXECUTABLE_PATH` 指定可执行文件路径）
+
+### 方式一：安装 `.tgz` 安装包（推荐）
+
+将打包好的 `karin-plugin-kkk-<版本号>.tgz` 放到 Karin 机器人项目根目录，执行安装后重启 Karin：
+
+```powershell
+# Windows / Linux 通用（在 Karin 项目根目录执行）
+pnpm add .\karin-plugin-kkk-<版本号>.tgz
 ```
 
-当前覆盖：
+- **更新版本**：直接用新版本的 `.tgz` 再执行一次 `pnpm add` 即可覆盖。
+- **覆盖异常时**：先执行 `pnpm remove karin-plugin-kkk`，再重新 `pnpm add` 并重启 Karin。
 
-- `douyin`
-- `bilibili`
-- `tiktok`
-- `kuaishou`
-- `xiaohongshu`
-- `heybox`
-- `x`
-- `github`
-- `zhihu`
-- `tieba`
-- `wechat`
-- `weibo`
-
-请求体支持：
-
-```json
-{
-  "input": "原始分享消息或链接"
-}
-```
-
-返回内容会包含：
-
-- 平台归一化后的 `extractedUrl`
-- 解析用 `idData`（敏感 cookie / token 已脱敏）
-- `parsedPost`
-- 轻量 `contentSummary`
-- 不触发真实媒体下载的 `replySummary`
-- 缓存命中与分阶段耗时
-
-## 安装包 Smoke
-
-如果你想在开发机直接验证“tgz 安装后的真实运行链路”，可以先打包，再执行：
+### 方式二：从源码自行打包安装
 
 ```bash
-pnpm --filter karin-plugin-kkk run smoke:pack -- --changed
+git clone --recursive https://github.com/KNaiFen/karin-plugin-kkk.git
+cd karin-plugin-kkk
+pnpm install --frozen-lockfile
+pnpm run build
+cd packages/core
+npm pack --pack-destination ../../..
 ```
 
-常用方式：
+打包完成后，会在源码外层目录生成 `karin-plugin-kkk-<版本号>.tgz`，再按「方式一」装进 Karin 即可。
+
+> **注意**：本仓库是多包（monorepo）结构，真正的插件包在 `packages/core/`，**不要**直接把整个仓库 `git clone` 到 Karin 的 `plugins/` 目录下。
+
+---
+
+## 日常使用与常用命令
+
+### 链接解析
+
+- **自动解析**：直接把分享链接（或 B 站 `BV...` / `av...` 号）发到群聊或私聊即可。
+- **`#解析` / `#kkk解析`**：引用一条包含链接的消息并回复该命令，可手动触发解析（关闭自动解析时同样可用）。
+- **`#弹幕解析`**：引用抖音或 B 站视频消息回复，强制将弹幕烧录进视频后发送。
+
+### AI 总结与转写（需先在 WebUI 开启并配置 API）
+
+以下指令支持在后面直接跟链接，或**引用包含链接的消息**发送：
+
+| 指令 | 说明 |
+| --- | --- |
+| `#总结 <链接>` / `#解析总结 <链接>` | 快速提炼视频或帖子的核心要点 |
+| `#详细总结 <链接>` / `#深度总结 <链接>` | 输出更完整的深度整理（可开启 Markdown 多页渲染） |
+| `#转写原文 <链接>` / `#原文 <链接>` | 将视频语音整理为完整文字稿（可开启 Markdown 多页渲染） |
+
+### 定时订阅推送（群聊内使用）
+
+| 指令 | 权限 | 说明 |
+| --- | --- | --- |
+| `#设置抖音推送 <抖音号>` | 按配置 | 为当前群订阅该抖音博主，再发一次取消订阅；参数填 `开启` / `关闭` 可切换总开关（重启生效） |
+| `#设置B站推送 <UP主UID>` | 按配置 | 为当前群订阅该 B 站 UP 主，再发一次取消订阅；参数填 `开启` / `关闭` 可切换总开关（重启生效） |
+| `#抖音推送列表` / `#B站推送列表` | 群成员 | 查看当前群的订阅列表 |
+| `#抖音强制推送` / `#B站强制推送` | 主人 | 手动触发一次当前群的推送检查；加上「全部」（如 `#B站全部强制推送`）可检查所有订阅群 |
+| `#kkk推送全局忽略 <链接>` | 主人 | 将指定抖音作品或 B 站动态标记为全局已处理，不再推送 |
+| `#kkk设置推送机器人 <Bot ID>` | 主人 | 一键更换所有推送配置绑定的机器人账号 |
+
+### 账号登录与插件管理
+
+| 指令 | 说明 |
+| --- | --- |
+| `#抖音登录` / `#B站登录` | 生成二维码，用对应 App 扫码保存 Cookie |
+| `#kkk帮助` | 渲染并发送当前权限可用的命令帮助图 |
+| `#kkk版本` / `#kkk更新日志` | 查看当前版本与近期更新记录 |
+| `#kkk解析统计` | 查看当前群聊的解析统计图 |
+| `#kkk全局解析统计` | 查看所有群聊的汇总统计与趋势图（主人权限） |
+
+---
+
+## WebUI 配置指南
+
+打开 **Karin WebUI → 插件配置 → `karin-plugin-kkk`**，所有配置项已按日常使用频率整理为 **7 个分区**：
+
+1. **一、全局基础设置**：解析优先级、亮暗主题、渲染精度与智能分页、实况图（Live Photo）兼容格式、缓存清理、长任务完成提醒。
+2. **二、账号与 Cookie 凭证**：填写各平台 Cookie，或调整 6 平台游客 Cookie 的自动刷新策略。
+3. **三、核心视频与图文平台**：抖音、B 站、小红书、快手、TikTok 专属设置（画质、评论数量、弹幕烧录、定时推送，以及抖音「发送图文背景音频（语音）」开关、TikTok 专用代理）。
+4. **四、社区资讯与外链平台**：微博、微信公众号、知乎、贴吧、小黑盒、X / Twitter、GitHub（控制是否发送渲染卡片、是否附带原图，以及 X / GitHub 专用代理与 Token）。
+5. **五、AI 总结与转写工作流**：分别配置「解析总结」「详细解析总结」「转写原文」的触发词、大模型接口、语音转写（云端 / 本地）和视频抽帧。
+6. **六、媒体传输与网络代理**：视频大小拦截、自动压缩转码、群文件发送阈值、图片发送模式与全局网络代理。
+7. **七、定时订阅推送列表**：集中查看与编辑已订阅的抖音/B 站博主，配置推送内容类型和过滤词。
+
+---
+
+## 常见问题
+
+### 1. 提示找不到浏览器或卡片渲染失败怎么办？
+
+请确认运行机器已安装 Chrome、Edge 或 Chromium。若插件未能自动找到，请设置环境变量 `KKK_CHROME_EXECUTABLE_PATH` 指向浏览器可执行文件后重启 Karin：
+
+```powershell
+# Windows 示例
+$env:KKK_CHROME_EXECUTABLE_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+```
 
 ```bash
-# 全平台
-pnpm --filter karin-plugin-kkk run smoke:pack -- --full
-
-# 只测指定平台
-pnpm --filter karin-plugin-kkk run smoke:pack -- --platform douyin,weibo
-
-# 指定 tgz
-pnpm --filter karin-plugin-kkk run smoke:pack -- --tgz /path/to/karin-plugin-kkk-4.0.26.tgz
+# Linux 示例
+export KKK_CHROME_EXECUTABLE_PATH=/usr/bin/chromium
 ```
 
-说明：
+### 2. B 站视频清晰度低，或者无法订阅/拉取动态？
 
-- 默认会创建一个临时 Karin 运行目录，安装 `node-karin + tgz` 后再起服务
-- 请求走真实 HTTP 签名链路，而不是直接调源码函数
-- 除 B 站外，其余平台默认走游客 Cookie / 公网能力；B 站样例在没有显式 Cookie 时会跳过
-- 可通过 `KKK_SMOKE_COOKIE_BILIBILI`（或 `BILIBILI_COOKIE`）这类环境变量给对应平台补 Cookie
+B 站高画质与部分动态接口需要登录态。在聊天中发送 `#B站登录` 扫码绑定，或在 WebUI 的「账号与 Cookie 凭证」里手动填入 B 站 Cookie 即可。
 
-## 自动更新（PM2 + tgz）
+### 3. TikTok、X 或 GitHub 链接解析超时/失败？
 
-如果你的生产端不是直接 `pnpm app` 常驻，而是交给 PM2 托管，现在可以把插件包更新也自动化掉：
+这几个平台通常需要代理环境。可以在 WebUI 对应平台的「专用代理」区块填入代理地址（不影响国内平台），或在「媒体传输与网络代理 → 网络请求与全局代理」里统一设置。
 
-1. 先让 Karin 主进程跑在 PM2 下。`node-karin` 自带 `pm2.json`、`karin pm2`、`karin rs`，插件内调用的 `restartDirect()` 在 `RUNTIME=pm2` 时也会走 PM2 重启链路。
-2. 在生产机额外启动一个 sidecar：
+### 4. 解析抖音图文时不想发背景音乐语音怎么关？
 
-```bash
-pnpm exec kkk-auto-update --release-dir /path/to/releases --runtime-dir /path/to/karin
-```
+进入 WebUI →「三、核心视频与图文平台」→「抖音」→「基础解析与内容输出」，关闭 **发送图文背景音频（语音）** 并保存即可（不会影响实况图合成视频的配乐）。
 
-3. 每次开发机打包出新的 `karin-plugin-kkk-<version>.tgz` 后，只要把文件放进 `--release-dir` 指向的目录，sidecar 就会：
-   - 找出目录里版本最高的 tgz
-   - 在 `--runtime-dir` 中执行 `pnpm add <tgz>`
-   - 安装成功后执行 `pnpm exec karin rs`
-   - 把已成功应用的版本写入状态文件，避免重复安装
+### 5. 大视频发不出去或一直转圈？
 
-常用参数：
+前往 WebUI →「六、媒体传输与网络代理 → 媒体上传与下载」，调低单文件发送阈值、开启自动视频压缩，或调整群文件上传方式。
 
-```bash
-pnpm exec kkk-auto-update \
-  --release-dir /path/to/releases \
-  --runtime-dir /path/to/karin \
-  --interval-ms 10000
-```
+---
 
-- `--once`：只扫一次，适合手动验证
-- `--state-file`：自定义状态文件位置
-- `--watch-dir`：`--release-dir` 的别名
+## 致谢与开源协议
 
-建议把主进程和 sidecar 都交给 PM2：
+- [KarinJS/Karin](https://github.com/KarinJS/Karin) — 即时通讯机器人框架
+- [ikenxuan/karin-plugin-kkk](https://github.com/ikenxuan/karin-plugin-kkk) — 上游原项目与 UI 视觉设计
+- [ikenxuan/amagi](https://github.com/ikenxuan/amagi) — 底层多平台接口库
 
-```bash
-pnpm exec karin pm2
-pm2 start "pnpm exec kkk-auto-update --release-dir /path/to/releases --runtime-dir /path/to/karin" --name kkk-auto-update
-```
-
-也就是：Karin 主进程继续用它自带的 `@karinjs/config/pm2.json`，sidecar 单独常驻；这样插件自身的“已安装新版本后自动重启”和外部 tgz watcher 可以共存，谁先发现新版本都不冲突。
-
-## Thanks
-
-- [KarinJS/Karin](https://github.com/KarinJS/Karin) - 即时通讯应用机器人框架，本项目基于此开发
-- [ikenxuan/amagi](https://github.com/ikenxuan/amagi) - 封装了本插件中用到接口的 TypeScript 实现
-
-<a href="https://github.com/ikenxuan/karin-plugin-kkk/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=ikenxuan/karin-plugin-kkk" />
-</a>
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=ikenxuan%2Fkarin-plugin-kkk%2Cikenxuan%2Famagi&type=timeline&legend=bottom-right">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/image?repos=ikenxuan/karin-plugin-kkk%2Cikenxuan/amagi&type=timeline&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/image?repos=ikenxuan/karin-plugin-kkk%2Cikenxuan/amagi&type=timeline&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/image?repos=ikenxuan/karin-plugin-kkk%2Cikenxuan/amagi&type=timeline&legend=top-left" />
- </picture>
-</a>
-
-## Further support
-
-本项目由 **[ikenxuan](https://github.com/ikenxuan)** 提供产品创意与 UI 设计，并在 **[Codex](https://chatgpt.com/codex/cloud)** 与 **[Claude Code](https://claude.ai/code)** 的辅助下完成工程开发。
-
-
-## License
-
-本项目采用 [GPL-3.0](./LICENSE) 开源，禁止商用。二次分发请注明出处。使用风险自担。
+本项目采用 [GPL-3.0](./LICENSE) 协议开源，禁止商用，二次分发请注明出处，使用风险自担。

@@ -182,7 +182,7 @@ describe('resolveBilibiliParsedPost', () => {
     })
   })
 
-  it('requests subtitles with the selected normal-video bundle', async () => {
+  it.each([undefined, false])('uses the selected normal-video bundle with includeSubtitles=%s', async includeSubtitles => {
     state.getBilibiliID.mockResolvedValue({
       type: 'one_video',
       bvid: 'BV1xx411c7mD',
@@ -224,7 +224,10 @@ describe('resolveBilibiliParsedPost', () => {
       }
     })
 
-    const parsedPost = await resolveBilibiliParsedPost('https://www.bilibili.com/video/BV1xx411c7mD?p=2')
+    const parsedPost = await resolveBilibiliParsedPost(
+      'https://www.bilibili.com/video/BV1xx411c7mD?p=2',
+      includeSubtitles === undefined ? undefined : { includeSubtitles }
+    )
 
     expect(state.fetchBilibiliOneVideoBundle).toHaveBeenCalledWith({
       bvid: 'BV1xx411c7mD',
@@ -233,12 +236,34 @@ describe('resolveBilibiliParsedPost', () => {
     }, {
       infoData: true,
       playUrlData: true,
-      subtitles: true
+      subtitles: includeSubtitles !== false
     })
     expect(parsedPost.raw).toMatchObject({
       selectedCid: 90002,
       selectedPage: 2
     })
+  })
+
+  it.each([true, false])('chooses one dynamic image source (valid opus: %s)', async validOpus => {
+    const original = 'https://i0.hdslb.com/bfs/opus/a.png?signature=abc'
+    const draw = 'https://i0.hdslb.com/bfs/opus/b.png'
+    state.getBilibiliID.mockResolvedValue({ type: 'dynamic_info', dynamic_id: '123456' })
+    state.fetchBilibiliDynamicBundle.mockResolvedValue({
+      dynamicDetail: { data: { item: {
+        id_str: '123456',
+        type: 'DYNAMIC_TYPE_DRAW',
+        modules: {
+          module_author: { name: '测试 UP' },
+          module_stat: {},
+          module_dynamic: { major: {
+            opus: { pics: validOpus ? [{ url: original }, { url: original + '#view' }] : [{ url: ' ' }] },
+            draw: { items: [{ src: draw }, { url: draw }] }
+          } }
+        }
+      } } }
+    })
+    const post = await resolveBilibiliParsedPost('https://t.bilibili.com/123456')
+    expect(post.images).toEqual([{ url: validOpus ? original : draw }])
   })
 
   it('requests subtitles with the AV dynamic bundle', async () => {

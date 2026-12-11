@@ -13,7 +13,6 @@ export interface DouyinQrcodeImgProps extends BaseComponentProps<{
 
 export * from './articleWork'
 export * from './comment'
-export * from './dynamic'
 export * from './favorite-list'
 export * from './imageWork'
 export * from './live'

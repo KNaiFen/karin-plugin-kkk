@@ -57,14 +57,6 @@ export const baseComponentConfigs: BasePlatformConfig[] = [
         exportName: 'DouyinComment'
       },
       {
-        id: 'dynamic',
-        name: '作品列表',
-        description: '抖音作品列表推送模板',
-        enabled: true,
-        componentPath: 'platforms/douyin/Dynamic',
-        exportName: 'DouyinDynamic'
-      },
-      {
         id: 'video-work',
         name: '视频作品',
         description: '抖音视频作品推送模板',
@@ -241,14 +233,6 @@ export const baseComponentConfigs: BasePlatformConfig[] = [
         exportName: 'BilibiliArticleDynamic'
       },
       {
-        id: 'dynamic/DYNAMIC_TYPE_WORD',
-        name: '纯文字动态',
-        description: 'B站纯文字动态展示模板',
-        enabled: false,
-        componentPath: 'platforms/bilibili/dynamic/DYNAMIC_TYPE_WORD',
-        exportName: 'BilibiliWordDynamic'
-      },
-      {
         id: 'videoInfo',
         name: '视频信息',
         description: 'B站视频信息展示模板',
@@ -343,14 +327,6 @@ export const baseComponentConfigs: BasePlatformConfig[] = [
         enabled: true,
         componentPath: 'platforms/other/VersionWarning',
         exportName: 'VersionWarning'
-      },
-      {
-        id: 'qrlogin',
-        name: 'APP扫码登录',
-        description: 'APP扫码登录二维码页面',
-        enabled: true,
-        componentPath: 'platforms/other/qrlogin',
-        exportName: 'QrLogin'
       },
       {
         id: 'live-photo-tip',

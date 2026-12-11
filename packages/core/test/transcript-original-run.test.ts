@@ -1,6 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
+  tempRoot: '',
   config: {
     app: {
       transcriptOriginal: {
@@ -34,6 +39,10 @@ const state = vi.hoisted(() => ({
           ffmpegPath: 'ffmpeg',
           audioBitrateKbps: 24,
           maxSegmentMinutes: 30,
+          videoFrames: {
+            enabled: true,
+            minIntervalSeconds: 30
+          },
           cloud: {
             baseUrl: 'https://api.openai.com/v1',
             apiKey: 'asr-secret',
@@ -75,9 +84,15 @@ vi.mock('node-karin', () => ({
   }
 }))
 
+state.tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kkk-transcript-original-run-'))
+
 vi.mock('node-karin/root', () => ({
-  karinPathHtml: '/tmp/karin-html',
-  karinPathTemp: '/tmp/karin-temp'
+  get karinPathHtml () {
+    return path.join(state.tempRoot, 'karin-html')
+  },
+  get karinPathTemp () {
+    return path.join(state.tempRoot, 'karin-temp')
+  }
 }))
 
 vi.mock('@karinjs/md-html', () => ({
@@ -103,6 +118,10 @@ vi.mock('../src/module/transcriptOriginal/responses', () => ({
 const { runTranscriptOriginal } = await import('../src/module/transcriptOriginal')
 
 describe('transcript original run', () => {
+  afterAll(() => {
+    fs.rmSync(state.tempRoot, { recursive: true, force: true })
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     state.config.app.transcriptOriginal.markdownRender.enabled = false
@@ -159,6 +178,11 @@ describe('transcript original run', () => {
     expect(state.summarizeTranscriptOriginalWithResponses).toHaveBeenCalledTimes(1)
     expect(state.resolveParsedPostWithCache).toHaveBeenCalledTimes(1)
     expect(state.enrichSummaryInputWithAsr).toHaveBeenCalledTimes(1)
+    expect(state.enrichSummaryInputWithAsr.mock.calls[0]?.[0].asr.videoFrames).toEqual({
+      enabled: false,
+      minIntervalSeconds: 30
+    })
+    expect(state.config.app.transcriptOriginal.asr.videoFrames.enabled).toBe(true)
     expect(sendForwardMsg).toHaveBeenCalledTimes(1)
     expect(reply).not.toHaveBeenCalled()
     expect(state.makeForward).toHaveBeenCalledWith(

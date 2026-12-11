@@ -1,13 +1,14 @@
 import { logger } from 'node-karin'
 import axios from 'node-karin/axios'
 
-import { amagiClient } from '@/module/utils/amagiClient'
+import { amagiClient, runWithoutGuestCookieRecovery } from '@/module/utils/amagiClient'
 import { Config } from '@/module/utils/Config'
 import { fetchDouyinHtmlWorkByBrowser } from '@/module/utils/DouyinBrowserFallback'
 import { persistFailureTrace, recordFailureTraceStep } from '@/module/utils/ErrorTrace'
 import { buildConfiguredRequestOptions } from '@/module/utils/RequestConfig'
 import { resolveSharedJsonCache } from '@/module/utils/sharedCache'
 
+import { resolveDouyinDownloadUrlCandidates } from './downloadUrls'
 import type { DouyinIdData } from './getID'
 import {
   buildDouyinHtmlWorkFromAwemeDetail,
@@ -20,7 +21,7 @@ import {
   mergeDouyinWorkResults,
   parseDouyinHtmlWork
 } from './html'
-import { resolveDouyinPlayableMusicUrls } from './workType'
+import { hasDouyinDirectVideoUrl, isDouyinWrappedVideoUrl, resolveDouyinPlayableMusicUrls } from './workType'
 
 export type DouyinOneWorkFetchResult = {
   htmlWork: DouyinHtmlWork
@@ -265,12 +266,12 @@ const extractRawDouyinMusic = (htmlWork: DouyinHtmlWork): Record<string, any> | 
   }
 }
 
-const shouldAttemptDouyinWorkEnrichment = (
+const getDouyinWorkEnrichmentNeed = (
   htmlWork: DouyinHtmlWork,
   baseWorkData: DouyinWorkResult
-): boolean => {
+): 'required' | 'optional' | 'none' => {
   const aweme = baseWorkData.data?.aweme_detail as Record<string, any> | undefined
-  if (!aweme) return true
+  if (!aweme) return 'required'
 
   const hasCoreMetadata = Boolean(
     aweme.aweme_id &&
@@ -279,38 +280,36 @@ const shouldAttemptDouyinWorkEnrichment = (
     aweme.statistics
   )
 
-  if (!hasCoreMetadata) {
-    return true
-  }
-
   switch (htmlWork.subtype) {
     case 'video':
-      return !hasRenderableDouyinVideo(aweme.video)
+      if (!hasDouyinDirectVideoUrl(aweme.video)) return 'required'
+      return hasCoreMetadata ? 'none' : 'optional'
     case 'article':
-      return !(
+      if (!(
         typeof aweme.article_info?.article_title === 'string' &&
         aweme.article_info.article_title.trim().length > 0 &&
         typeof aweme.article_info?.article_content === 'string' &&
         aweme.article_info.article_content.trim().length > 0
-      )
+      )) return 'required'
+      return hasCoreMetadata ? 'none' : 'optional'
     case 'image': {
       if (!hasRenderableDouyinImages(aweme.images)) {
-        return true
-      }
-
-      if (resolveDouyinPlayableMusicUrls(aweme.music).length > 0) {
-        return false
+        return 'required'
       }
 
       const rawMusic = extractRawDouyinMusic(htmlWork)
-      if (!hasDouyinMusicMetadata(rawMusic)) {
-        return false
-      }
+      if (hasCoreMetadata && (
+        resolveDouyinPlayableMusicUrls(aweme.music).length > 0 ||
+        !hasDouyinMusicMetadata(rawMusic) ||
+        resolveDouyinPlayableMusicUrls(rawMusic).length > 0
+      )) return 'none'
 
-      return resolveDouyinPlayableMusicUrls(rawMusic).length === 0
+      return htmlWork.images.some(image => image.clipType !== 2 && isDouyinWrappedVideoUrl(image.video?.playUrl))
+        ? 'required'
+        : 'optional'
     }
     default:
-      return true
+      return 'required'
   }
 }
 
@@ -355,6 +354,27 @@ const tryFetchDouyinWorkEnrichment = async (
   }
 }
 
+const enrichDouyinHtmlWork = async (
+  htmlWork: DouyinHtmlWork,
+  baseWorkData: DouyinWorkResult,
+  options: DouyinWorkEnrichmentOptions
+): Promise<DouyinWorkResult | null> => {
+  const need = getDouyinWorkEnrichmentNeed(htmlWork, baseWorkData)
+  if (need === 'none') {
+    recordFailureTraceStep('douyin.work.fetch.enrich.skip', {
+      awemeId: htmlWork.awemeId,
+      subtype: htmlWork.subtype,
+      reason: 'html-complete'
+    })
+    return null
+  }
+
+  if (need === 'optional') {
+    return runWithoutGuestCookieRecovery(() => tryFetchDouyinWorkEnrichment(htmlWork.awemeId, options))
+  }
+  return tryFetchDouyinWorkEnrichment(htmlWork.awemeId, options)
+}
+
 const buildDouyinOneWorkFromDetailEnrichment = (
   idData: DouyinIdData,
   enrichment: DouyinWorkResult | null
@@ -396,26 +416,34 @@ const loadDouyinOneWork = async (idData: DouyinIdData): Promise<DouyinOneWorkFet
       finalUrl
     })
     const baseWorkData = buildDouyinWorkResultFromHtmlWork(htmlWork)
-    const shouldEnrich = shouldAttemptDouyinWorkEnrichment(htmlWork, baseWorkData)
-    if (!shouldEnrich) {
-      recordFailureTraceStep('douyin.work.fetch.enrich.skip', {
-        awemeId: htmlWork.awemeId,
-        subtype: htmlWork.subtype,
-        reason: 'html-complete'
+    const enrichment = await enrichDouyinHtmlWork(htmlWork, baseWorkData, {
+      persistRecoveredTrace: htmlWork.subtype !== 'video',
+      recoveryStage: 'html-enrichment-degraded',
+      transientCookieHeader: mergePublicCookieHeaders(idData.transientCookieHeader, transientCookieHeader),
+      referer: finalUrl
+    })
+    let workData = mergeDouyinWorkResults(baseWorkData, enrichment)
+    if (htmlWork.subtype === 'video' && !hasDouyinDirectVideoUrl(workData.data.aweme_detail.video)) {
+      const candidates = await resolveDouyinDownloadUrlCandidates(workData.data.aweme_detail.video, {
+        headers: buildDouyinEnrichmentRequestHeaders({
+          transientCookieHeader: mergePublicCookieHeaders(idData.transientCookieHeader, transientCookieHeader),
+          referer: finalUrl
+        }),
+        networkOptions: { proxy: false },
+        logContext: `作品 ${idData.aweme_id} 主视频恢复`
       })
+      if (!htmlWork.video || !candidates.videoUrl || isDouyinWrappedVideoUrl(candidates.videoUrl)) {
+        throw new Error('抖音分享页与详情补充均未取得视频直链')
+      }
+
+      htmlWork.video.playUrl = candidates.videoUrl
+      htmlWork.video.backupUrls = candidates.backupUrls
+      workData = mergeDouyinWorkResults(workData, buildDouyinWorkResultFromHtmlWork(htmlWork))
     }
-    const enrichment = shouldEnrich
-      ? await tryFetchDouyinWorkEnrichment(htmlWork.awemeId, {
-        persistRecoveredTrace: true,
-        recoveryStage: 'html-enrichment-degraded',
-        transientCookieHeader: mergePublicCookieHeaders(idData.transientCookieHeader, transientCookieHeader),
-        referer: finalUrl
-      })
-      : null
 
     return {
       htmlWork,
-      workData: mergeDouyinWorkResults(baseWorkData, enrichment),
+      workData,
       source: 'html',
       enrichment
     }
@@ -459,7 +487,7 @@ const loadDouyinOneWork = async (idData: DouyinIdData): Promise<DouyinOneWorkFet
       }
     }
 
-    logger.warn(`[Douyin] HTML 主链网络获取失败，尝试浏览器 HTML 兜底: ${error instanceof Error ? error.message : String(error)}`)
+    logger.warn(`[Douyin] HTTP 主链未取得完整作品数据，尝试浏览器兜底: ${error instanceof Error ? error.message : String(error)}`)
     recordFailureTraceStep('douyin.work.fetch.browser.html.start', {
       awemeId: idData.aweme_id
     })
@@ -479,20 +507,10 @@ const loadDouyinOneWork = async (idData: DouyinIdData): Promise<DouyinOneWorkFet
       }
     })
     const baseWorkData = buildDouyinWorkResultFromHtmlWork(htmlWork)
-    const shouldEnrich = shouldAttemptDouyinWorkEnrichment(htmlWork, baseWorkData)
-    if (!shouldEnrich) {
-      recordFailureTraceStep('douyin.work.fetch.enrich.skip', {
-        awemeId: htmlWork.awemeId,
-        subtype: htmlWork.subtype,
-        reason: 'html-complete'
-      })
-    }
-    const enrichment = shouldEnrich
-      ? await tryFetchDouyinWorkEnrichment(htmlWork.awemeId, {
-        transientCookieHeader,
-        referer: idData.resolvedUrl
-      })
-      : null
+    const enrichment = await enrichDouyinHtmlWork(htmlWork, baseWorkData, {
+      transientCookieHeader,
+      referer: idData.resolvedUrl
+    })
 
     return {
       htmlWork,
@@ -511,7 +529,7 @@ export const fetchDouyinOneWork = async (idData: DouyinIdData): Promise<DouyinOn
 
   const { value } = await resolveSharedJsonCache({
     scope: 'work-bundle',
-    key: `douyin:one_work:v4:${awemeId}`
+    key: `douyin:one_work:v6:${awemeId}`
   }, async () => await loadDouyinOneWork(idData))
 
   return value

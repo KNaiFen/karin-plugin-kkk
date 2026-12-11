@@ -114,7 +114,7 @@ describe('GitHub proxy settings', () => {
     } as any)
 
     expect(collectComponentKeys(controls)).toEqual(expect.arrayContaining([
-      'proxy:switch',
+      'github:proxy:switch',
       'proxy:host',
       'proxy:port',
       'proxy:protocol',

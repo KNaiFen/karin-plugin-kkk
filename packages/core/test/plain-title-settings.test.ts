@@ -279,7 +279,8 @@ describe('plain title reply settings', () => {
     ]
 
     for (const page of pages) {
-      expect(collectComponentKeys(page)).toContain('plainTitleReply:switch')
+      const platform = page[0].key
+      expect(collectComponentKeys(page)).toContain(`${platform}:plainTitleReply:switch`)
       expect(collectComponentKeys(page)).toContain('plainTitleReply:types')
     }
   })
@@ -290,7 +291,7 @@ describe('plain title reply settings', () => {
     expect(keys).toContain('longTitleFullTextThreshold')
 
     const page = DouyinWeb(baseConfig as any)
-    const switchComponent = findComponentByKey(page, 'longTitleFullText')
+    const switchComponent = findComponentByKey(page, 'douyin:longTitleFullText')
     const thresholdComponent = findComponentByKey(page, 'longTitleFullTextThreshold')
     expect(switchComponent?.defaultSelected).toBe(false)
     expect(thresholdComponent).toMatchObject({
@@ -317,13 +318,13 @@ describe('plain title reply settings', () => {
     config.zhihu.sendContent = ['info']
     config.tieba.sendContent = ['info']
 
-    expect(findComponentByKey(BilibiliWeb(config as any), 'plainTitleReply:switch')?.isDisabled).toBe(false)
-    expect(findComponentByKey(DouyinWeb(config as any), 'plainTitleReply:switch')?.isDisabled).toBe(false)
-    expect(findComponentByKey(XiaohongshuWeb(config as any), 'plainTitleReply:switch')?.isDisabled).toBe(false)
-    expect(findComponentByKey(HeyboxWeb(config as any), 'plainTitleReply:switch')?.isDisabled).toBe(false)
-    expect(findComponentByKey(XWeb(config as any), 'plainTitleReply:switch')?.isDisabled).toBe(false)
-    expect(findComponentByKey(ZhihuWeb(config as any), 'plainTitleReply:switch')?.isDisabled).toBe(false)
-    expect(findComponentByKey(TiebaWeb(config as any), 'plainTitleReply:switch')?.isDisabled).toBe(false)
+    expect(findComponentByKey(BilibiliWeb(config as any), 'bilibili:plainTitleReply:switch')?.isDisabled).toBe(false)
+    expect(findComponentByKey(DouyinWeb(config as any), 'douyin:plainTitleReply:switch')?.isDisabled).toBe(false)
+    expect(findComponentByKey(XiaohongshuWeb(config as any), 'xiaohongshu:plainTitleReply:switch')?.isDisabled).toBe(false)
+    expect(findComponentByKey(HeyboxWeb(config as any), 'heybox:plainTitleReply:switch')?.isDisabled).toBe(false)
+    expect(findComponentByKey(XWeb(config as any), 'x:plainTitleReply:switch')?.isDisabled).toBe(false)
+    expect(findComponentByKey(ZhihuWeb(config as any), 'zhihu:plainTitleReply:switch')?.isDisabled).toBe(false)
+    expect(findComponentByKey(TiebaWeb(config as any), 'tieba:plainTitleReply:switch')?.isDisabled).toBe(false)
     expect(findComponentByKey(BilibiliWeb(config as any), 'plainTitleReply:types')?.isDisabled).toBe(false)
     expect(findComponentByKey(DouyinWeb(config as any), 'plainTitleReply:types')?.isDisabled).toBe(false)
     expect(findComponentByKey(XiaohongshuWeb(config as any), 'plainTitleReply:types')?.isDisabled).toBe(false)

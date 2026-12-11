@@ -136,9 +136,20 @@ export const readInstalledVersion = async (runtimeDir, packageName = DEFAULT_PAC
   return parsed.version.trim()
 }
 
+const resolveSpawnInvocation = (command, args) => {
+  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)) {
+    return {
+      file: process.env.ComSpec || 'cmd.exe',
+      args: ['/d', '/s', '/c', command, ...args]
+    }
+  }
+  return { file: command, args }
+}
+
 const defaultExecCommand = (command, args, options) => {
   return new Promise((resolve) => {
-    const child = spawn(command, args, {
+    const invocation = resolveSpawnInvocation(command, args)
+    const child = spawn(invocation.file, invocation.args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
       stdio: ['ignore', 'pipe', 'pipe']

@@ -1,10 +1,9 @@
-import { common, type ElementTypes, type Message, segment } from 'node-karin'
+import { type ElementTypes, type Message, segment } from 'node-karin'
 
 import { Config } from '@/module/utils/Config'
 import {
   initLongTaskCompletionNotify,
-  recordLongTaskCompletionAnchor,
-  sendForwardAndRecordLongTaskCompletionAnchor
+  recordLongTaskCompletionAnchor
 } from '@/module/utils/LongTaskCompletionNotify'
 
 import { extractSummaryResolvedLinks, extractSummaryTrigger, stripResolvedLinksFromMessage } from '../summaryParse/link'
@@ -17,6 +16,12 @@ import {
   logSummaryProgress,
   startSummaryProgressTimer
 } from '../summaryParse/progress'
+import {
+  buildTextCollectionElements,
+  readReplySourceMessage,
+  type ReplySourceEvent,
+  sendAiWorkflowCollection
+} from '../summaryParse/sharedRuntime'
 import type { SummaryInput } from '../summaryParse/types'
 import { resolveSummaryInputWithAsr } from '../summaryParse/workflow'
 import {
@@ -30,10 +35,6 @@ import type {
 } from './types'
 
 const TRANSCRIPT_ORIGINAL_BUSINESS_NAME = '转写原文'
-const TRANSCRIPT_ORIGINAL_FORWARD_TEXT_MAX_LENGTH = 1200
-
-type TranscriptOriginalReplySourceEvent = Pick<Message, 'msg' | 'replyId' | 'bot' | 'contact'>
-
 type TranscriptOriginalProcessedItem = {
   input: SummaryInput
   finalText: string
@@ -43,196 +44,6 @@ type TranscriptOriginalProcessedItem = {
 
 const filterTranscriptOriginalLinks = (links: ReturnType<typeof extractSummaryResolvedLinks>) => {
   return links.filter(link => link.platform !== 'github')
-}
-
-const splitTranscriptOriginalForwardText = (
-  text: string,
-  maxLength = TRANSCRIPT_ORIGINAL_FORWARD_TEXT_MAX_LENGTH
-): string[] => {
-  const normalizedText = String(text ?? '').trim()
-  if (!normalizedText) return []
-
-  const paragraphs = normalizedText
-    .split(/\n{2,}/)
-    .map(paragraph => paragraph.trim())
-    .filter(Boolean)
-
-  const chunks: string[] = []
-  let currentChunk = ''
-
-  const pushLongParagraph = (paragraph: string): void => {
-    for (let index = 0; index < paragraph.length; index += maxLength) {
-      chunks.push(paragraph.slice(index, index + maxLength))
-    }
-  }
-
-  for (const paragraph of paragraphs) {
-    const nextChunk = currentChunk ? `${currentChunk}\n\n${paragraph}` : paragraph
-    if (nextChunk.length <= maxLength) {
-      currentChunk = nextChunk
-      continue
-    }
-
-    if (currentChunk) {
-      chunks.push(currentChunk)
-      currentChunk = ''
-    }
-
-    if (paragraph.length <= maxLength) {
-      currentChunk = paragraph
-      continue
-    }
-
-    pushLongParagraph(paragraph)
-  }
-
-  if (currentChunk) {
-    chunks.push(currentChunk)
-  }
-
-  return chunks
-}
-
-const buildTranscriptOriginalTextCollectionElements = (text: string): ElementTypes[] => {
-  const chunks = splitTranscriptOriginalForwardText(text)
-  if (chunks.length === 0) {
-    return [segment.text(text)]
-  }
-  return chunks.map(chunk => segment.text(chunk))
-}
-
-const getTranscriptOriginalForwardIdentity = (event: Message): { id: string | number, name: string } => {
-  if (Config.app.fakeForward && event.sender?.userId && event.sender?.nick) {
-    return {
-      id: event.sender.userId,
-      name: event.sender.nick
-    }
-  }
-
-  return {
-    id: event.bot.account.selfId,
-    name: event.bot.account.name
-  }
-}
-
-const sendTranscriptOriginalCollection = async (event: Message, elements: ElementTypes[]): Promise<void> => {
-  const identity = getTranscriptOriginalForwardIdentity(event)
-  const forwardMsg = common.makeForward(elements, String(identity.id), identity.name)
-  await sendForwardAndRecordLongTaskCompletionAnchor(event, forwardMsg, {
-    source: '转写原文合集',
-    summary: `查看${elements.length}条转写原文消息`,
-    prompt: '转写原文',
-    news: [{ text: '点击查看转写原文' }]
-  })
-}
-
-const tryParseStructuredString = (value: string): unknown => {
-  const source = value.trim()
-  if (!source) return value
-
-  try {
-    return JSON.parse(source)
-  } catch {
-    return value
-  }
-}
-
-const collectReplySourceStrings = (value: unknown, depth = 0): string[] => {
-  if (depth > 5 || value === null || value === undefined) return []
-
-  if (typeof value === 'string') {
-    const trimmed = value.trim()
-    return trimmed ? [trimmed] : []
-  }
-
-  if (typeof value === 'number' || typeof value === 'boolean') {
-    return [String(value)]
-  }
-
-  if (Array.isArray(value)) {
-    return value.flatMap(item => collectReplySourceStrings(item, depth + 1))
-  }
-
-  if (typeof value === 'object') {
-    return Object.values(value as Record<string, unknown>)
-      .flatMap(item => collectReplySourceStrings(item, depth + 1))
-  }
-
-  return []
-}
-
-const extractReplyElementSourceStrings = (element: unknown): string[] => {
-  if (!element || typeof element !== 'object') return []
-
-  const payload = element as Record<string, unknown>
-  const type = String(payload.type ?? '').trim()
-
-  if (type === 'text') {
-    const text = String(payload.text ?? '').trim()
-    if (!text) return []
-
-    const parsed = tryParseStructuredString(text)
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      (parsed as Record<string, unknown>).type === 'markdown'
-    ) {
-      return collectReplySourceStrings((parsed as { data?: { content?: unknown } }).data?.content)
-    }
-
-    return collectReplySourceStrings(parsed)
-  }
-
-  if (type === 'json') {
-    return collectReplySourceStrings(tryParseStructuredString(String(payload.data ?? '').trim()))
-  }
-
-  if (type === 'markdown') {
-    return collectReplySourceStrings(payload.data)
-  }
-
-  return collectReplySourceStrings(payload)
-}
-
-const dedupeReplySourceStrings = (values: string[]): string[] => {
-  const seen = new Set<string>()
-  const result: string[] = []
-
-  for (const value of values) {
-    const normalized = value.trim()
-    if (!normalized || seen.has(normalized)) continue
-    seen.add(normalized)
-    result.push(normalized)
-  }
-
-  return result
-}
-
-const readReplySourceMessage = async (event: TranscriptOriginalReplySourceEvent): Promise<string> => {
-  if (!event.replyId || !event.bot?.getMsg) return ''
-
-  try {
-    const reply = await event.bot.getMsg(event.contact, event.replyId)
-    const elements = Array.isArray((reply as { elements?: unknown[] }).elements)
-      ? (reply as { elements: unknown[] }).elements
-      : []
-
-    const sourceStrings = dedupeReplySourceStrings(
-      elements.flatMap(element => extractReplyElementSourceStrings(element))
-    )
-
-    if (sourceStrings.length > 0) {
-      return sourceStrings.join('\n')
-    }
-
-    return dedupeReplySourceStrings(collectReplySourceStrings(reply)).join('\n')
-  } catch (error) {
-    logSummaryMessage(`获取被回复消息失败，已忽略：${error instanceof Error ? error.message : String(error)}`, {
-      level: 'warn',
-      businessName: TRANSCRIPT_ORIGINAL_BUSINESS_NAME
-    })
-    return ''
-  }
 }
 
 const buildTranscriptOriginalReplyHeader = (input: SummaryInput, model: string): string => {
@@ -296,7 +107,7 @@ const replyTranscriptOriginal = async (
   const directFallbackElements: Array<string | ElementTypes | ElementTypes[]> = []
 
   for (const item of items) {
-    let itemElements = buildTranscriptOriginalTextCollectionElements(item.finalText)
+    let itemElements = buildTextCollectionElements(item.finalText)
     let itemFallback: string | ElementTypes | ElementTypes[] = item.directFallbackText
 
     if (config.markdownRender?.enabled && item.markdownText) {
@@ -309,7 +120,7 @@ const replyTranscriptOriginal = async (
         })
         const imageSegments = imageFiles.map(file => segment.image(file))
         const textSegments = config.markdownRender.sendTextVersion
-          ? buildTranscriptOriginalTextCollectionElements(item.finalText)
+          ? buildTextCollectionElements(item.finalText)
           : []
         itemElements = [...imageSegments, ...textSegments]
         itemFallback = config.markdownRender.sendTextVersion
@@ -328,7 +139,12 @@ const replyTranscriptOriginal = async (
   }
 
   try {
-    await sendTranscriptOriginalCollection(event, collectionElements)
+    await sendAiWorkflowCollection(event, collectionElements, {
+      source: '转写原文合集',
+      summary: `查看${collectionElements.length}条转写原文消息`,
+      prompt: '转写原文',
+      news: [{ text: '点击查看转写原文' }]
+    })
     return 'collection'
   } catch (error) {
     logSummaryMessage(`转写原文合集发送失败，已回退直接发送：${error instanceof Error ? error.message : String(error)}`, {
@@ -378,7 +194,7 @@ export const shouldTriggerTranscriptOriginal = (message: string): TranscriptOrig
 }
 
 export const resolveTranscriptOriginalContext = async (
-  event: TranscriptOriginalReplySourceEvent
+  event: ReplySourceEvent
 ): Promise<TranscriptOriginalRuntimeContext | null> => {
   const config = getTranscriptOriginalConfig()
   if (!config.switch) return null
@@ -396,7 +212,7 @@ export const resolveTranscriptOriginalContext = async (
     }
   }
 
-  const replySourceMessage = await readReplySourceMessage(event)
+  const replySourceMessage = await readReplySourceMessage(event, TRANSCRIPT_ORIGINAL_BUSINESS_NAME)
   if (!replySourceMessage) return null
 
   const replyResolvedLinks = extractSummaryResolvedLinks(replySourceMessage)
@@ -448,7 +264,13 @@ export const runTranscriptOriginal = async (
         })
 
         const enrichedInput = await resolveSummaryInputWithAsr({
-          config,
+          config: {
+            ...config,
+            asr: {
+              ...config.asr,
+              videoFrames: config.asr.videoFrames && { ...config.asr.videoFrames, enabled: false }
+            }
+          },
           link,
           shareContext: context.shareContext,
           taskProgress,

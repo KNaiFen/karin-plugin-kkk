@@ -2,7 +2,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { logger as karinLogger, mkdirSync } from 'node-karin'
-import axios from 'node-karin/axios'
 import { karinPathBase } from 'node-karin/root'
 
 import { Root } from '../../root'
@@ -19,8 +18,6 @@ import {
   type GuestCookieAuditEvent,
   GuestCookieAuditLogger,
   summarizeCookieHeader } from './GuestCookieAuditLogger'
-import { baseHeaders } from './Networks'
-import { buildConfiguredRequestOptions } from './RequestConfig'
 
 export type { GuestCookieAuditEvent } from './GuestCookieAuditLogger'
 
@@ -107,6 +104,7 @@ export type GuestCookieManagerOptions = {
   setCookie: (platform: GuestCookiePlatform, cookie: string) => void
   fetchPageCookies: (platform: GuestCookiePlatform) => Promise<string[]>
   getConfig?: () => GuestCookieRuntimeConfig
+  isPlatformActive?: (platform: GuestCookiePlatform) => boolean
   auditLogger?: {
     record: (event: GuestCookieAuditEvent) => void
   }
@@ -180,13 +178,6 @@ const DEFAULT_GUEST_COOKIE_CONFIG: guestCookieConfig = {
 
 const getGuestCookieProxy = (platform: GuestCookiePlatform) => {
   return platform === 'tiktok' ? Config.tiktok?.proxy : Config.request.proxy
-}
-
-const getGuestCookieRequestConfig = (platform: GuestCookiePlatform) => {
-  return {
-    ...Config.request,
-    proxy: getGuestCookieProxy(platform)
-  }
 }
 
 const dataDir = () => path.join(karinPathBase, Root.pluginName, 'data')
@@ -362,15 +353,6 @@ const normalizeSetCookie = (setCookie: unknown): string[] => {
   return []
 }
 
-const getGuestCookieReferer = (platform: GuestCookiePlatform): string => {
-  if (platform === 'douyin') return 'https://www.douyin.com/'
-  if (platform === 'tiktok') return 'https://www.tiktok.com/'
-  if (platform === 'heybox') return 'https://www.xiaoheihe.cn/'
-  if (platform === 'zhihu') return 'https://www.zhihu.com/'
-  if (platform === 'weibo') return 'https://m.weibo.cn/'
-  return 'https://www.xiaohongshu.com/'
-}
-
 export const extractCookieHeader = (setCookie: string[] | string | undefined): string => {
   return normalizeSetCookie(setCookie)
     .map(item => item.split(';')[0]?.trim() ?? '')
@@ -484,114 +466,10 @@ export const saveGuestCookieState = (state: GuestCookieState) => {
   }
 }
 
-const fetchGuestPageCookies = async (platform: GuestCookiePlatform): Promise<string[]> => {
-  const config = getGuestCookieRuntimeConfig()
-  const platformConfig = config.platform[platform]
-  const validationNames = getAutoRefreshValidationCookieNames(platform, platformConfig.requiredCookies)
-  const browserCookies = await fetchGuestPageBrowserCookies(platform, config)
-  const browserCookieHeader = extractCookieHeader(browserCookies)
-  if (isUsableGuestCookie(browserCookieHeader, validationNames)) {
-    return browserCookies
-  }
-  if (browserCookieHeader) {
-    recordGuestCookieAudit({
-      level: 'warn',
-      event: 'fetch.browser.incomplete',
-      platform,
-      source: 'browser',
-      cookieSummary: summarizeCookieHeader(browserCookieHeader, validationNames)
-    })
-  }
-
-  const startedAt = Date.now()
-  recordGuestCookieAudit({
-    level: 'info',
-    event: 'fetch.http.start',
-    platform,
-    source: 'http'
-  })
-
-  const url = platformConfig.pageUrl
-  let response: any
-  try {
-    const requestOptions = buildConfiguredRequestOptions(getGuestCookieRequestConfig(platform), {
-      maxRedirects: 5,
-      userAgentFallback: baseHeaders?.['User-Agent']
-    })
-    response = await axios.get(url, {
-      ...requestOptions,
-      timeout: config.httpTimeoutMs,
-      validateStatus: status => status >= 200 && status < 500,
-      headers: {
-        ...baseHeaders,
-        ...requestOptions.headers,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-        'Cache-Control': 'no-cache',
-        Pragma: 'no-cache',
-        Referer: getGuestCookieReferer(platform),
-        'Sec-Fetch-Dest': 'document',
-        'Sec-Fetch-Mode': 'navigate',
-        'Sec-Fetch-Site': 'same-origin',
-        'Sec-Fetch-User': '?1',
-        'Upgrade-Insecure-Requests': '1'
-      }
-    })
-  } catch (error) {
-    recordGuestCookieAudit({
-      level: 'warn',
-      event: 'fetch.http.failure',
-      platform,
-      source: 'http',
-      durationMs: Date.now() - startedAt,
-      error: toAuditError(error)
-    })
-    throw error
-  }
-
-  if (response.status >= 400) {
-    recordGuestCookieAudit({
-      level: 'warn',
-      event: 'fetch.http.failure',
-      platform,
-      source: 'http',
-      status: response.status,
-      durationMs: Date.now() - startedAt
-    })
-    throw new Error(`${platform} guest page returned HTTP ${response.status}`)
-  }
-
-  const data = typeof response.data === 'string' ? response.data : ''
-  if (VERIFY_PAGE_PATTERN.test(data)) {
-    karinLogger.warn(`[GuestCookie] ${platform} 游客页面疑似出现验证内容，本次不会更新 Cookie`)
-    recordGuestCookieAudit({
-      level: 'warn',
-      event: 'fetch.http.verify_page',
-      platform,
-      source: 'http',
-      status: response.status,
-      durationMs: Date.now() - startedAt
-    })
-    return []
-  }
-
-  const cookies = normalizeSetCookie(response.headers['set-cookie'])
-  const cookieHeader = extractCookieHeader(cookies)
-  recordGuestCookieAudit({
-    level: isUsableGuestCookie(cookieHeader, validationNames) ? 'info' : 'warn',
-    event: isUsableGuestCookie(cookieHeader, validationNames) ? 'fetch.http.success' : 'fetch.http.incomplete',
-    platform,
-    source: 'http',
-    status: response.status,
-    durationMs: Date.now() - startedAt,
-    cookieSummary: summarizeCookieHeader(cookieHeader, validationNames)
-  })
-  return cookies
-}
-
 const fetchGuestPageBrowserCookies = async (
-  platform: GuestCookiePlatform,
-  config: GuestCookieRuntimeConfig = getGuestCookieRuntimeConfig()
+  platform: GuestCookiePlatform
 ): Promise<string[]> => {
+  const config = getGuestCookieRuntimeConfig()
   let puppeteer: Awaited<ReturnType<typeof import('@snapka/puppeteer')['snapka']['launch']>> | undefined
   const startedAt = Date.now()
 
@@ -648,20 +526,20 @@ const fetchGuestPageBrowserCookies = async (
       getBrowserIdentity(platform, page)
     ])
     const cookieHeaderList = cookiesToCookieHeaderList(cookies, platform, identity)
+    const cookieHeader = extractCookieHeader(cookieHeaderList)
+    const validationNames = getAutoRefreshValidationCookieNames(platform, platformConfig.requiredCookies)
+    const usable = isUsableGuestCookie(cookieHeader, validationNames)
     recordGuestCookieAudit({
-      level: 'info',
-      event: 'fetch.browser.success',
+      level: usable ? 'info' : 'warn',
+      event: usable ? 'fetch.browser.success' : 'fetch.browser.incomplete',
       platform,
       source: 'browser',
       durationMs: Date.now() - startedAt,
-      cookieSummary: summarizeCookieHeader(
-        extractCookieHeader(cookieHeaderList),
-        getAutoRefreshValidationCookieNames(platform, platformConfig.requiredCookies)
-      )
+      cookieSummary: summarizeCookieHeader(cookieHeader, validationNames)
     })
     return cookieHeaderList
   } catch (error) {
-    karinLogger.warn(`[GuestCookie] ${platform} 浏览器游客 Cookie 获取失败，回退 HTTP: ${error instanceof Error ? error.message : String(error)}`)
+    karinLogger.warn(`[GuestCookie] ${platform} 浏览器游客 Cookie 获取失败: ${error instanceof Error ? error.message : String(error)}`)
     recordGuestCookieAudit({
       level: 'warn',
       event: 'fetch.browser.failure',
@@ -757,6 +635,14 @@ export class GuestCookieManager {
     this.state = options.loadState()
   }
 
+  getLastRefreshAt (platform: GuestCookiePlatform): number {
+    return this.state[platform]?.updatedAt ?? 0
+  }
+
+  private isPlatformActive (platform: GuestCookiePlatform): boolean {
+    return this.options.isPlatformActive?.(platform) ?? true
+  }
+
   private getConfig () {
     return this.options.getConfig?.() ?? getGuestCookieRuntimeConfig()
   }
@@ -783,6 +669,13 @@ export class GuestCookieManager {
   async refreshAll (reason: GuestCookieRefreshReason): Promise<boolean> {
     const results: boolean[] = []
     for (const platform of GUEST_COOKIE_PLATFORMS) {
+      if (reason === 'scheduled') {
+        if (!this.isPlatformActive(platform)) continue
+        if (!this.pendingReload.has(platform)) {
+          const { usable, stale } = this.getCookieFreshness(platform, this.getConfig())
+          if (usable && !stale) continue
+        }
+      }
       results.push(await this.refreshPlatform(platform, reason))
     }
 
@@ -794,13 +687,7 @@ export class GuestCookieManager {
     const platformConfig = config.platform[platform]
     if (!config.switch || !platformConfig.switch) return false
 
-    const currentCookie = this.options.getCookie(platform)?.trim() ?? ''
-    const updatedAt = this.state[platform]?.updatedAt ?? 0
-    const stale = !updatedAt || this.options.now() - updatedAt > config.minRefreshAgeMs
-    const usable = isUsableGuestCookie(
-      currentCookie,
-      getCurrentCookieValidationNames(platform, platformConfig.requiredCookies, currentCookie, this.state[platform])
-    )
+    const { usable, stale } = this.getCookieFreshness(platform, config)
 
     if (!usable) {
       return this.refreshPlatform(platform, 'ensure')
@@ -821,24 +708,25 @@ export class GuestCookieManager {
     return false
   }
 
+  private getCookieFreshness (platform: GuestCookiePlatform, config: GuestCookieRuntimeConfig) {
+    const currentCookie = this.options.getCookie(platform)?.trim() ?? ''
+    const updatedAt = this.getLastRefreshAt(platform)
+    const stale = !updatedAt || this.options.now() - updatedAt > config.minRefreshAgeMs
+    const usable = isUsableGuestCookie(
+      currentCookie,
+      getCurrentCookieValidationNames(platform, config.platform[platform].requiredCookies, currentCookie, this.state[platform])
+    )
+    return { usable, stale }
+  }
+
   private async ensureFreshCookiesInOrder (): Promise<boolean> {
     const results: boolean[] = []
     for (const platform of GUEST_COOKIE_PLATFORMS) {
+      if (!this.isPlatformActive(platform)) continue
       const config = this.getConfig()
-      const platformConfig = config.platform[platform]
-      if (!config.switch || !platformConfig.switch) {
-        results.push(false)
-        continue
-      }
+      if (!config.switch || !config.platform[platform].switch) continue
 
-      const currentCookie = this.options.getCookie(platform)?.trim() ?? ''
-      const updatedAt = this.state[platform]?.updatedAt ?? 0
-      const stale = !updatedAt || this.options.now() - updatedAt > config.minRefreshAgeMs
-      const usable = isUsableGuestCookie(
-        currentCookie,
-        getCurrentCookieValidationNames(platform, platformConfig.requiredCookies, currentCookie, this.state[platform])
-      )
-
+      const { usable, stale } = this.getCookieFreshness(platform, config)
       results.push(!usable || stale ? await this.refreshPlatform(platform, 'startup') : false)
     }
 
@@ -1047,7 +935,9 @@ export const guestCookieManager = new GuestCookieManager({
   setCookie: (platform, cookie) => {
     Config.Modify('cookies', platform, cookie)
   },
-  fetchPageCookies: fetchGuestPageCookies,
+  fetchPageCookies: fetchGuestPageBrowserCookies,
+  isPlatformActive: platform => Boolean(Config[platform]?.switch) ||
+    (platform === 'douyin' && Boolean(Config.douyin?.push?.switch)),
   getConfig: getGuestCookieRuntimeConfig,
   auditLogger: {
     record: recordGuestCookieAudit

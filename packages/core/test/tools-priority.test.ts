@@ -1,10 +1,16 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   commands: [] as Array<{ reg: RegExp, handler: (...args: any[]) => unknown, options: { name: string, priority?: number } }>,
   config: {
     app: {
+      errorLogSendTo: ['trigger'],
       videoTool: false,
+      priority: undefined as unknown,
       summaryParse: {
         switch: true,
         keywords: ['总结'],
@@ -157,6 +163,10 @@ const state = vi.hoisted(() => ({
       }
     }
   },
+  traceRoot: '',
+  getReplyMessage: vi.fn(),
+  downloadVideo: vi.fn(),
+  render: vi.fn(),
   ensureFreshCookie: vi.fn(),
   getDouyinID: vi.fn(),
   douyinHandler: vi.fn(),
@@ -199,18 +209,20 @@ vi.mock('node-karin', () => ({
       return { options }
     }
   },
+  mkdirSync: (dir: string) => fs.mkdirSync(dir, { recursive: true }),
   logger: {
     debug: vi.fn(),
     error: vi.fn(),
     info: vi.fn(),
     mark: vi.fn(),
-    warn: vi.fn()
+    warn: vi.fn(),
+    runContext: (fn: () => unknown) => ({ run: fn, logs: () => [] })
   }
 }))
 
 vi.mock('@/module', () => ({
   Common: {
-    getReplyMessage: vi.fn()
+    getReplyMessage: state.getReplyMessage
   },
   createPlainVideoTitleContext: (enabled: boolean, platformLabel: string, types: string[] = ['video', 'image', 'article', 'live', 'text']) => ({
     enabled,
@@ -222,7 +234,10 @@ vi.mock('@/module', () => ({
     if (typeof config === 'boolean') return { switch: config, types: defaultTypes }
     return { switch: config?.switch !== false, types: config?.types ?? defaultTypes }
   },
-  downloadVideo: vi.fn(),
+  downloadVideo: state.downloadVideo,
+  getBuildMetadata: () => ({}),
+  Render: state.render,
+  Root: { pluginVersion: 'test' },
   resolveSummaryParseContext: (...args: unknown[]) => state.resolveSummaryParseContext(...args),
   resolveDetailedSummaryParseContext: (...args: unknown[]) => state.resolveDetailedSummaryParseContext(...args),
   resolveTranscriptOriginalContext: (...args: unknown[]) => state.resolveTranscriptOriginalContext(...args),
@@ -246,8 +261,23 @@ vi.mock('@/module/utils/Config', () => ({
   Config: state.config
 }))
 
-vi.mock('@/module/utils/ErrorHandler', () => ({
-  wrapWithErrorHandler: (handler: unknown) => handler
+vi.mock('@/module/utils/ErrorHandler', async () => {
+  const { wrapWithErrorHandler } = await import('../src/module/utils/ErrorHandler/handler')
+  return { wrapWithErrorHandler }
+})
+
+vi.mock('@/module/utils/bot', () => ({}))
+
+vi.mock('@/module/utils/master', () => ({
+  getNonConsoleMasters: () => []
+}))
+
+vi.mock('node-karin/root', () => ({
+  get karinPathBase () { return state.traceRoot }
+}))
+
+vi.mock('@/root', () => ({
+  Root: { pluginName: 'test-plugin', pluginVersion: 'test' }
 }))
 
 vi.mock('@/module/utils/GuestCookieManager', () => ({
@@ -385,6 +415,7 @@ describe('video parse command priority', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     state.config.app.videoTool = false
+    state.config.app.priority = undefined
     state.config.app.summaryParse.keywords = ['总结']
     state.config.app.summaryParse.sendParsedContent = false
     state.config.app.detailedSummaryParse.keywords = ['详细总结']
@@ -444,6 +475,9 @@ describe('video parse command priority', () => {
     })
     state.githubHandler.mockResolvedValue(true)
     state.githubConstructArgs.length = 0
+    state.getReplyMessage.mockResolvedValue('')
+    state.downloadVideo.mockResolvedValue(true)
+    state.render.mockResolvedValue([{ type: 'image', file: 'rendered' }])
     state.runSummaryParse.mockResolvedValue({
       inputs: [],
       summaryText: '总结结果',
@@ -454,6 +488,39 @@ describe('video parse command priority', () => {
     state.resolveSummaryParseContext.mockResolvedValue(null)
     state.shouldTriggerTranscriptOriginal.mockReturnValue(null)
     state.resolveTranscriptOriginalContext.mockResolvedValue(null)
+  })
+
+  it.each([
+    { stage: 'platform', business: 'GitHub 解析' },
+    { stage: 'read', business: '引用解析' },
+    { stage: 'cdn', business: '引用解析' }
+  ])('reports a quoted $stage failure once', async ({ stage, business }) => {
+    const error = new Error('模拟处理失败')
+    const cdnUrl = 'https://aweme.snssdk.com/aweme/v1/play/?video_id=test'
+    if (stage === 'read') state.getReplyMessage.mockRejectedValueOnce(error)
+    else state.getReplyMessage.mockResolvedValueOnce(stage === 'cdn' ? cdnUrl : 'https://github.com/openai/openai-node')
+    if (stage === 'platform') state.githubHandler.mockRejectedValueOnce(error)
+    if (stage === 'cdn') state.downloadVideo.mockRejectedValueOnce(error)
+
+    const traceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kkk-quote-test-'))
+    state.traceRoot = traceRoot
+    try {
+      await loadTools()
+      const event = { msg: '#解析', reply: vi.fn() }
+      await expect(commandHandler('kkk-视频功能-引用解析')(event)).rejects.toBe(error)
+
+      expect(event.reply).toHaveBeenCalledExactlyOnceWith([{ type: 'image', file: 'rendered' }])
+      expect(state.githubHandler).toHaveBeenCalledTimes(stage === 'platform' ? 1 : 0)
+      expect(state.downloadVideo).toHaveBeenCalledTimes(stage === 'cdn' ? 1 : 0)
+      const traceDir = path.join(traceRoot, 'test-plugin', 'data', 'error-traces')
+      const traces = fs.readdirSync(traceDir).filter(file => file.endsWith('.json'))
+      expect(traces).toHaveLength(1)
+      const trace = JSON.parse(fs.readFileSync(path.join(traceDir, traces[0]), 'utf8'))
+      expect(trace).toMatchObject({ businessName: business, error: { message: error.message } })
+    } finally {
+      fs.rmSync(traceRoot, { force: true, recursive: true })
+      state.traceRoot = ''
+    }
   })
 
   it('lets TikTok use its own default-parse switch when global default parsing is off', async () => {
@@ -470,6 +537,18 @@ describe('video parse command priority', () => {
     expect(priorityOf('kkk-视频功能-微信公众号')).toBe(800)
     expect(priorityOf('kkk-视频功能-微博')).toBe(800)
   })
+
+  it.each([[650, 650], ['720', 720], ['', 800], [null, 800], [Infinity, 800]])(
+    'uses app.priority %s as %s when global default parsing is off',
+    async (value, expected) => {
+      state.config.app.priority = value
+      await loadTools()
+
+      expect(priorityOf('kkk-视频功能-抖音')).toBe(expected)
+      expect(priorityOf('kkk-视频功能-B站')).toBe(expected)
+      expect(priorityOf('kkk-视频功能-TikTok')).toBe(-Infinity)
+    }
+  )
 
   it('waits for stale douyin guest cookies before parsing share links', async () => {
     await loadTools()

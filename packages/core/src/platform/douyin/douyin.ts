@@ -177,7 +177,7 @@ export class DouYin extends Base {
   }
 
   private async sendGraphicBgm (awemeId: string, title: string, bgmUrl: string, bgmBackupUrls: string[] = []) {
-    if (!bgmUrl) return
+    if (Config.douyin.sendGraphicBgm === false || !bgmUrl) return
 
     if (Config.app.removeCache === false) {
       try {
@@ -297,7 +297,7 @@ export class DouYin extends Base {
             if (success) {
               const filePath = Common.tempDri.video + `tmp_${Date.now()}.mp4`
               fs.renameSync(outputPath, filePath)
-              logger.mark(`视频文件重命名完成: ${outputPath.split('/').pop()} -> ${filePath.split('/').pop()}`)
+              logger.debug(`视频文件重命名完成: ${outputPath.split('/').pop()} -> ${filePath.split('/').pop()}`)
               temp.push({ filepath: filePath, totalBytes: 0 })
               const videoPath = Config.upload.videoSendMode === 'base64'
                 ? `base64://${(fs.readFileSync(filePath)).toString('base64')}`
@@ -323,7 +323,7 @@ export class DouYin extends Base {
             }
           }
         } finally {
-          logger.mark('正在尝试删除缓存文件')
+          logger.debug('正在尝试删除缓存文件')
           await Common.removeFile(liveimg.filepath, true)
         }
       }

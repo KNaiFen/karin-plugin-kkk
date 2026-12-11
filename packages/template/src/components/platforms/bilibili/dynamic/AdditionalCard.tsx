@@ -195,7 +195,7 @@ export const BilibiliAdditionalCard: React.FC<{
     <div className={cn(
       gap && 'px-20 pb-20',
       className
-    )}>
+    )} data-page-avoid-split>
       {additional.type === 'ADDITIONAL_TYPE_RESERVE' && additional.reserve && (
         <BilibiliReserveCard reserve={additional.reserve} />
       )}

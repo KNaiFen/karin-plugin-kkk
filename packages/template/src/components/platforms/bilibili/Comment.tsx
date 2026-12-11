@@ -260,7 +260,7 @@ const QRCodeSection: React.FC<{ qrCodeDataUrl?: string }> = ({
  */
 const VideoInfoHeader: React.FC<Omit<BilibiliCommentProps['data'], 'CommentsData'> & { qrCodeDataUrl: string }> = (props) => {
   return (
-    <div className='max-w-350 mx-auto px-10 py-8'>
+    <div className='max-w-350 mx-auto px-10 py-8' data-page-avoid-split>
       <div className='flex gap-16 justify-between items-start'>
         {/* 左侧信息区域 */}
         <div className='flex flex-col flex-1'>
@@ -334,7 +334,7 @@ const CommentItemComponent: React.FC<BilibiliCommentProps['data']['CommentsData'
     <div className={cn(
       'flex relative px-10 py-10 max-w-full',
       { 'pb-0': isLast }
-    )}>
+    )} data-page-block data-page-avoid-split={props.replies?.length ? undefined : true}>
       {/* 用户头像区域 */}
       <div className='relative mr-[33.75px] shrink-0 w-50 h-50 flex items-center justify-center'>
         {/* 主头像 */}
@@ -370,156 +370,158 @@ const CommentItemComponent: React.FC<BilibiliCommentProps['data']['CommentsData'
 
       {/* 评论内容区域 */}
       <div className='flex-1 min-w-0'>
-        {/* 用户信息 */}
-        <div className='flex items-start gap-2.5 mb-3.75 text-[50px] relative'>
-          {/* 用户名区域  */}
-          <div className='shrink-0 flex items-center gap-6 leading-[1.2] text-foreground/80 font-bold select-text'>
-            {renderBilibiliUserName(props.uname, props.unameColor, props.vipstatus)}
+        <div data-page-avoid-split>
+          {/* 用户信息 */}
+          <div className='flex items-start gap-2.5 mb-3.75 text-[50px] relative'>
+            {/* 用户名区域  */}
+            <div className='shrink-0 flex items-center gap-6 leading-[1.2] text-foreground/80 font-bold select-text'>
+              {renderBilibiliUserName(props.uname, props.unameColor, props.vipstatus)}
 
-            {/* 等级图标 */}
-            {props.level !== undefined && props.level >= 0 && props.level <= 7 && (
-              <img
-                src={`/image/bilibili/level/lv${props.level}.svg`}
-                alt={`等级${props.level}`}
-                className='inline-block shrink-0 w-24 h-24 align-middle'
-              />
+              {/* 等级图标 */}
+              {props.level !== undefined && props.level >= 0 && props.level <= 7 && (
+                <img
+                  src={`/image/bilibili/level/lv${props.level}.svg`}
+                  alt={`等级${props.level}`}
+                  className='inline-block shrink-0 w-24 h-24 align-middle'
+                />
+              )}
+              {/* UP主标签 */}
+              {props.isUP && (
+                <img
+                  src='/image/bilibili/up_pb.svg'
+                  alt='UP主标签'
+                  className='inline-block shrink-0 align-middle w-23 h-23'
+                />
+              )}
+              {/* 粉丝勋章 */}
+              {props.fansDetail && (
+                <FansMedal detail={props.fansDetail} />
+              )}
+            </div>
+
+            {/* 粉丝卡片 - 绝对定位在右侧，不会被挤出 */}
+            {props.fanCard && props.fanCard.image && (
+              <div className='absolute -top-10 right-0 h-45 z-10 pointer-events-none'>
+                <div className='inline-block relative h-full'>
+                  <img
+                    src={props.fanCard.image}
+                    alt='粉丝卡片'
+                    className='block object-contain w-auto h-full'
+                    referrerPolicy='no-referrer'
+                    crossOrigin='anonymous'
+                  />
+                  <div className='absolute bottom-15 right-8 w-[14%] h-full flex flex-col items-start justify-end leading-10 font-[bilifont]'>
+                    <span
+                      className='text-4xl font-bold whitespace-nowrap'
+                      style={{
+                        backgroundImage: props.fanCard.gradientStyle,
+                        WebkitTextFillColor: 'transparent',
+                        backgroundClip: 'text',
+                        WebkitBackgroundClip: 'text'
+                      }}
+                    >
+                      {props.fanCard.numPrefix}
+                    </span>
+                    <span
+                      className='text-4xl font-bold whitespace-nowrap font-bilifont'
+                      style={{
+                        backgroundImage: props.fanCard.gradientStyle,
+                        WebkitTextFillColor: 'transparent',
+                        backgroundClip: 'text',
+                        WebkitBackgroundClip: 'text'
+                      }}
+                    >
+                      {props.fanCard.numDesc}
+                    </span>
+                  </div>
+                </div>
+              </div>
             )}
-            {/* UP主标签 */}
-            {props.isUP && (
-              <img
-                src='/image/bilibili/up_pb.svg'
-                alt='UP主标签'
-                className='inline-block shrink-0 align-middle w-23 h-23'
-              />
+
+            {/* 作者标签 */}
+            {props.label_type === 1 && (
+              <div className='inline-block px-5 py-0.5 rounded-[10px] text-[45px] bg-danger text-danger-foreground shrink-0 self-center select-text'>
+                作者
+              </div>
             )}
-            {/* 粉丝勋章 */}
-            {props.fansDetail && (
-              <FansMedal detail={props.fansDetail} />
+
+            {/* 状态标签 */}
+            {props.status_label && (
+              <div className='inline-block px-5 py-0.5 rounded-[10px] text-[45px] bg-surface-secondary text-foreground/70 shrink-0 self-center select-text'>
+                {props.status_label}
+              </div>
             )}
           </div>
 
-          {/* 粉丝卡片 - 绝对定位在右侧，不会被挤出 */}
-          {props.fanCard && props.fanCard.image && (
-            <div className='absolute -top-10 right-0 h-45 z-10 pointer-events-none'>
-              <div className='inline-block relative h-full'>
-                <img
-                  src={props.fanCard.image}
-                  alt='粉丝卡片'
-                  className='block object-contain w-auto h-full'
-                  referrerPolicy='no-referrer'
-                  crossOrigin='anonymous'
-                />
-                <div className='absolute bottom-15 right-8 w-[14%] h-full flex flex-col items-start justify-end leading-10 font-[bilifont]'>
-                  <span
-                    className='text-4xl font-bold whitespace-nowrap'
-                    style={{
-                      backgroundImage: props.fanCard.gradientStyle,
-                      WebkitTextFillColor: 'transparent',
-                      backgroundClip: 'text',
-                      WebkitBackgroundClip: 'text'
-                    }}
-                  >
-                    {props.fanCard.numPrefix}
-                  </span>
-                  <span
-                    className='text-4xl font-bold whitespace-nowrap font-bilifont'
-                    style={{
-                      backgroundImage: props.fanCard.gradientStyle,
-                      WebkitTextFillColor: 'transparent',
-                      backgroundClip: 'text',
-                      WebkitBackgroundClip: 'text'
-                    }}
-                  >
-                    {props.fanCard.numDesc}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* 评论文本 */}
+          <div
+            className='items-center whitespace-pre-wrap text-6xl tracking-[0.5px] leading-[1.6] text-foreground'
+          >
+            {props.isTop && <TopBadge />}
+            {renderBilibiliCommentRichText(props.message)}
+          </div>
 
-          {/* 作者标签 */}
-          {props.label_type === 1 && (
-            <div className='inline-block px-5 py-0.5 rounded-[10px] text-[45px] bg-danger text-danger-foreground shrink-0 self-center select-text'>
-              作者
-            </div>
-          )}
-
-          {/* 状态标签 */}
-          {props.status_label && (
-            <div className='inline-block px-5 py-0.5 rounded-[10px] text-[45px] bg-surface-secondary text-foreground/70 shrink-0 self-center select-text'>
-              {props.status_label}
-            </div>
-          )}
-        </div>
-
-        {/* 评论文本 */}
-        <div
-          className='items-center whitespace-pre-wrap text-6xl tracking-[0.5px] leading-[1.6] text-foreground'
-        >
-          {props.isTop && <TopBadge />}
-          {renderBilibiliCommentRichText(props.message)}
-        </div>
-
-        {/* 评论图片 */}
-        {props.pictures && props.pictures.length > 0 && (
-          <div className='flex gap-5 my-5 w-[95%]'>
-            {props.pictures.length === 1 ? (
-              // 只有一张图片时，完整显示
-              <div className='overflow-hidden rounded-[25px] shadow-large w-full'>
-                <ImageWithSkeleton
-                  src={props.pictures[0]}
-                  alt='评论图片'
-                  className='rounded-[25px] object-contain w-full h-full'
-                  placeholder='评论图片'
-                />
-              </div>
-            ) : (
-              // 多张图片时，显示两张正方形缩略图
-              props.pictures.slice(0, 2).map((picUrl, idx) => (
-                <div key={idx} className='relative overflow-hidden rounded-[25px] shadow-large flex-1 aspect-square'>
+          {/* 评论图片 */}
+          {props.pictures && props.pictures.length > 0 && (
+            <div className='flex gap-5 my-5 w-[95%]' data-page-avoid-split>
+              {props.pictures.length === 1 ? (
+                // 只有一张图片时，完整显示
+                <div className='overflow-hidden rounded-[25px] shadow-large w-full'>
                   <ImageWithSkeleton
-                    src={picUrl}
-                    alt={`评论图片${idx + 1}`}
-                    className='rounded-[25px] object-cover w-full h-full'
+                    src={props.pictures[0]}
+                    alt='评论图片'
+                    className='rounded-[25px] object-contain w-full h-full'
                     placeholder='评论图片'
                   />
-                  {/* 如果是第二张图且总数超过2张，显示+x标志 */}
-                  {idx === 1 && props.pictures.length > 2 && (
-                    <div className='absolute bottom-3 right-3'>
-                      {/* 悬浮按钮背景 */}
-                      <div className='flex items-center justify-center bg-black px-4 py-3 rounded-2xl opacity-80 backdrop-blur-sm'>
-                        {/* +x 文字 */}
-                        <span className='text-white text-4xl font-bold leading-none'>+ {props.pictures.length - 2}</span>
-                      </div>
-                    </div>
-                  )}
                 </div>
-              ))
-            )}
-          </div>
-        )}
-
-        {/* 点赞区域 */}
-        <div className='flex items-center justify-between mt-[37.5px] whitespace-nowrap text-muted'>
-          <div className='flex flex-1 items-center'>
-            <div className='text-[45px] tracking-[2px] select-text'>
-              {formatBilibiliCommentTime(props.ctime)} · {props.location}
-              {props.replylength > 0
-                ? (
-                  <span className='text-muted tracking-[3px] ml-4'>
-                    {props.replylength}回复
-                  </span>
-                )
-                : (
-                  <span className='ml-4 text-foreground/70'>回复</span>
-                )}
+              ) : (
+                // 多张图片时，显示两张正方形缩略图
+                props.pictures.slice(0, 2).map((picUrl, idx) => (
+                  <div key={idx} className='relative overflow-hidden rounded-[25px] shadow-large flex-1 aspect-square'>
+                    <ImageWithSkeleton
+                      src={picUrl}
+                      alt={`评论图片${idx + 1}`}
+                      className='rounded-[25px] object-cover w-full h-full'
+                      placeholder='评论图片'
+                    />
+                    {/* 如果是第二张图且总数超过2张，显示+x标志 */}
+                    {idx === 1 && props.pictures.length > 2 && (
+                      <div className='absolute bottom-3 right-3'>
+                        {/* 悬浮按钮背景 */}
+                        <div className='flex items-center justify-center bg-black px-4 py-3 rounded-2xl opacity-80 backdrop-blur-sm'>
+                          {/* +x 文字 */}
+                          <span className='text-white text-4xl font-bold leading-none'>+ {props.pictures.length - 2}</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
-          </div>
+          )}
 
-          <div className='flex items-center gap-18.75 ml-auto'>
-            <div className='flex items-center gap-3.75'>
-              <ThumbUpIcon variant="line" className='w-15 h-15 text-muted' />
-              <span className='text-[45px] text-muted select-text'>{formatBilibiliLikeCount(props.like)}</span>
+          {/* 点赞区域 */}
+          <div className='flex items-center justify-between mt-[37.5px] whitespace-nowrap text-muted'>
+            <div className='flex flex-1 items-center'>
+              <div className='text-[45px] tracking-[2px] select-text'>
+                {formatBilibiliCommentTime(props.ctime)} · {props.location}
+                {props.replylength > 0
+                  ? (
+                    <span className='text-muted tracking-[3px] ml-4'>
+                      {props.replylength}回复
+                    </span>
+                  )
+                  : (
+                    <span className='ml-4 text-foreground/70'>回复</span>
+                  )}
+              </div>
+            </div>
+
+            <div className='flex items-center gap-18.75 ml-auto'>
+              <div className='flex items-center gap-3.75'>
+                <ThumbUpIcon variant="line" className='w-15 h-15 text-muted' />
+                <span className='text-[45px] text-muted select-text'>{formatBilibiliLikeCount(props.like)}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -528,7 +530,7 @@ const CommentItemComponent: React.FC<BilibiliCommentProps['data']['CommentsData'
         {props.replies && props.replies.length > 0 && (
           <div className='mt-10'>
             {props.replies.map((subReply, index) => (
-              <div key={index}>
+              <div key={index} data-page-avoid-split>
                 <div className='flex items-start space-x-4'>
                   {/* 二级评论头像区域 */}
                   <div className='relative mr-[33.75px] shrink-0 w-40 h-40 flex items-center justify-center'>
@@ -636,7 +638,7 @@ const CommentItemComponent: React.FC<BilibiliCommentProps['data']['CommentsData'
 
                     {/* 二级评论图片 */}
                     {subReply.pictures && subReply.pictures.length > 0 && (
-                      <div className='flex gap-5 my-5 w-[95%]'>
+                      <div className='flex gap-5 my-5 w-[95%]' data-page-avoid-split>
                         {subReply.pictures.length === 1 ? (
                           // 只有一张图片时，完整显示
                           <div className='overflow-hidden rounded-[25px] shadow-large w-full'>

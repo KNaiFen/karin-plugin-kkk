@@ -5,7 +5,7 @@ import type { Message } from 'node-karin'
 import { common } from 'node-karin'
 
 import { Common, Render } from '@/module/utils'
-import { bilibiliFetcher } from '@/module/utils/amagiClient'
+import { bilibiliFetcher, reloadAmagiConfig } from '@/module/utils/amagiClient'
 import { Config } from '@/module/utils/Config'
 
 /** B站登录 */
@@ -51,6 +51,7 @@ export const bilibiliLogin = async (e: Message) => {
     }
 
     Config.Modify('cookies', 'bilibili', cookieString)
+    reloadAmagiConfig()
     await e.reply('登录成功！用户登录凭证已保存至cookies.yaml', { reply: true })
     await recallMessages()
   }

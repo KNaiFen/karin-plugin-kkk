@@ -158,7 +158,7 @@ describe('push jitter settings', () => {
 
   it('renders jitterSeconds in Bilibili and Douyin web config pages', () => {
     expect(collectComponentKeys(BilibiliWeb(baseConfig as any))).toContain('push:jitterSeconds')
-    expect(collectComponentKeys(BilibiliWeb(baseConfig as any))).toContain('push:riskCooldownEnabled')
+    expect(collectComponentKeys(BilibiliWeb(baseConfig as any))).toContain('bilibili:push:riskCooldownEnabled')
     expect(collectComponentKeys(BilibiliWeb(baseConfig as any))).toContain('push:riskCooldownMs')
     expect(collectComponentKeys(DouyinWeb(baseConfig as any))).toContain('push:jitterSeconds')
   })
@@ -169,7 +169,7 @@ describe('push jitter settings', () => {
     config.douyin.push.switch = false
 
     expect(findComponentByKey(BilibiliWeb(config as any), 'push:jitterSeconds')?.isDisabled).toBe(true)
-    expect(findComponentByKey(BilibiliWeb(config as any), 'push:riskCooldownEnabled')?.isDisabled).toBe(true)
+    expect(findComponentByKey(BilibiliWeb(config as any), 'bilibili:push:riskCooldownEnabled')?.isDisabled).toBe(true)
     expect(findComponentByKey(BilibiliWeb(config as any), 'push:riskCooldownMs')?.isDisabled).toBe(true)
     expect(findComponentByKey(DouyinWeb(config as any), 'push:jitterSeconds')?.isDisabled).toBe(true)
   })

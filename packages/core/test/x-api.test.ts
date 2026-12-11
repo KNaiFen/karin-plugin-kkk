@@ -189,7 +189,13 @@ describe('X API parsing', () => {
                                       media: [
                                         {
                                           type: 'photo',
+                                          id_str: 'photo-1',
                                           media_url_https: 'https://pbs.twimg.com/media/quoted.jpg'
+                                        },
+                                        {
+                                          type: 'photo',
+                                          id_str: 'photo-1',
+                                          media_url_https: 'https://pbs.twimg.com/media/alternate.jpg'
                                         }
                                       ]
                                     }

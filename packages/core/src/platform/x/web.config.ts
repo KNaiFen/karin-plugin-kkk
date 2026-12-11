@@ -9,14 +9,16 @@ export const XWeb = (all: ConfigType) => {
 
   return [
     components.accordion.create('x', {
-      label: 'X 相关',
+      label: 'X / Twitter',
+      selectionMode: 'multiple',
+      showDivider: true,
       children: [
-        components.accordion.createItem('cfg:x', {
-          title: 'X 相关',
+        components.accordion.createItem('cfg:x:basic', {
+          title: '基础解析与渲染卡片',
           className: 'ml-4 mr-4',
-          subtitle: '此处为 X / Twitter 内容解析设置',
+          subtitle: '常用 · 解析开关、返回内容、渲染图模式与纯链接补发标题',
           children: [
-            components.switch.create('switch', {
+            components.switch.create('x:switch', {
               label: '解析开关',
               description: 'X 解析开关，此开关为单独开关',
               defaultSelected: all.x.switch
@@ -42,19 +44,27 @@ export const XWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.switch.create('renderCard:enable', {
+            components.divider.create('divider-x-render-card', {
+              description: '渲染图卡片',
+              descPosition: 20
+            }),
+            components.switch.create('x:renderCard:enable', {
               label: '启用渲染图发送',
               description: '开启后 info 走渲染图；关闭后改为文字摘要 + 单独图片',
               defaultSelected: all.x.renderCard.enable,
               isDisabled: !all.x.switch || !all.x.sendContent.includes('info')
             }),
-            components.switch.create('renderCard:includeImages', {
+            components.switch.create('x:renderCard:includeImages', {
               label: '原图并入渲染图合集',
               description: '仅在渲染图发送模式下生效，开启后会把解析出的原图并入同一个图片合集',
               defaultSelected: all.x.renderCard.includeImages,
               isDisabled: !all.x.switch || !all.x.sendContent.includes('info') || !all.x.renderCard.enable
             }),
-            components.switch.create('plainTitleReply:switch', {
+            components.divider.create('divider-x-plain-title', {
+              description: '纯链接补发标题',
+              descPosition: 20
+            }),
+            components.switch.create('x:plainTitleReply:switch', {
               label: '纯链接补发标题',
               description: '消息内容只有 X 链接时，解析成功后额外发送「【X】作者：标题」',
               defaultSelected: plainTitleReply.switch,
@@ -80,12 +90,15 @@ export const XWeb = (all: ConfigType) => {
                   value: 'text'
                 })
               ]
-            }),
-            components.divider.create('divider-x-proxy', {
-              description: 'X 专用代理配置（可选）',
-              descPosition: 20
-            }),
-            components.switch.create('proxy:switch', {
+            })
+          ]
+        }),
+        components.accordion.createItem('cfg:x:proxy', {
+          title: 'X 专用代理（可选）',
+          className: 'ml-4 mr-4',
+          subtitle: '按需 · 仅影响 X 解析、重定向展开与视频下载，不影响全局代理',
+          children: [
+            components.switch.create('x:proxy:switch', {
               label: '代理开关',
               description: '只影响 X 解析、重定向展开和视频下载，不影响全局请求代理',
               defaultSelected: proxy?.switch ?? false

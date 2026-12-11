@@ -1,4 +1,10 @@
+import fs from 'node:fs'
+
+import YAML from 'node-karin/yaml'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { getConfigSchema } from '../src/module/config'
+import type { ConfigType } from '../src/types'
 
 const state = vi.hoisted(() => ({
   allConfig: {
@@ -197,6 +203,7 @@ const state = vi.hoisted(() => ({
       bilibili: []
     }
   },
+  renderedConfig: undefined as unknown,
   modifyPro: vi.fn(),
   reloadAmagiConfig: vi.fn(),
   syncConfigToDatabase: vi.fn()
@@ -214,6 +221,13 @@ vi.mock('node-karin', () => ({
       create: component('accordion'),
       createItem: component('accordionItem')
     },
+    accordionPro: {
+      create: (key: string, data: unknown[], props: Record<string, unknown>) => ({ kind: 'accordionPro', key, data, ...props })
+    },
+    checkbox: {
+      create: component('checkbox'),
+      group: component('checkboxGroup')
+    },
     button: {
       create: component('button')
     },
@@ -224,6 +238,7 @@ vi.mock('node-karin', () => ({
       create: component('divider')
     },
     input: {
+      group: component('inputGroup'),
       number: component('numberInput'),
       string: component('stringInput')
     },
@@ -253,22 +268,75 @@ vi.mock('@/module/utils/amagiClient', () => ({
 
 vi.mock('@/module/utils/Config', () => ({
   Config: {
-    All: () => state.allConfig,
+    All: () => state.renderedConfig ?? state.allConfig,
     ModifyPro: (...args: unknown[]) => state.modifyPro(...args),
     syncConfigToDatabase: () => state.syncConfigToDatabase()
   }
 }))
 
-vi.mock('@/module/utils/guestCookieWebConfig', () => ({
-  createGuestCookieWebConfig: () => [],
-  normalizeGuestCookieFrontendConfig: vi.fn()
-}))
-
 const { webConfig } = await import('../src/web.config')
+
+interface SettingsComponent {
+  kind: string
+  key: string
+  children?: SettingsComponent | SettingsComponent[]
+  template?: { key: string }
+  radio?: Array<{ key: string; value: string }>
+  defaultValue?: unknown
+  defaultSelected?: boolean
+  rules?: Array<{ min?: number; max?: number; error?: string }>
+  data?: unknown
+  isDisabled?: boolean
+}
+
+const loadDefaults = () => {
+  const directory = new URL('../config/default_config/', import.meta.url)
+  return Object.fromEntries(fs.readdirSync(directory)
+    .filter(file => file.endsWith('.yaml'))
+    .map(file => [file.slice(0, -5), YAML.parse(fs.readFileSync(new URL(file, directory), 'utf8'))])) as ConfigType
+}
+
+const getSettingsComponents = async () => await webConfig.components() as unknown as SettingsComponent[]
+
+const panelControls = (panel: SettingsComponent) => Array.isArray(panel.children) ? panel.children : []
+
+// Karin 在初始化时按面板保留字段值，保存时仅去掉每个值的类型包装。
+const getComponentValue = (sections: SettingsComponent[]) => Object.fromEntries(sections
+  .filter(section => section.kind !== 'divider')
+  .map(section => {
+    const initValue = (control: SettingsComponent, stored?: unknown) => ({
+      key: control.kind,
+      value: stored ?? (control.kind === 'switch'
+        ? control.defaultSelected ?? false
+        : control.kind === 'inputGroup'
+          ? control.data ?? []
+          : control.defaultValue ?? '')
+    })
+    if (Array.isArray(section.children)) {
+      return [section.key, section.children.map(panel => Object.fromEntries(panelControls(panel)
+        .filter(control => control.kind !== 'divider')
+        .map(control => [control.key, initValue(control)])))]
+    }
+    const controls = panelControls(section.children!)
+    const rows = section.data as Record<string, unknown>[]
+    return [section.key, rows.map(row => Object.fromEntries(Object.entries(row)
+      .filter(([key]) => key !== 'title' && key !== 'subtitle')
+      .map(([key, value]) => [key, initValue(controls.find(control => control.key === key)!, value)])))]
+  }))
+
+const getComponentResult = (values: ReturnType<typeof getComponentValue>) => Object.fromEntries(Object.entries(values)
+  .map(([key, panels]) => [key, panels.map(panel => Object.fromEntries(Object.entries(panel)
+    .map(([field, entry]) => [field, entry.value])))]))
+
+const configLeafPaths = (value: unknown, prefix = ''): string[] =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.entries(value).flatMap(([key, entry]) => configLeafPaths(entry, prefix ? prefix + '.' + key : key))
+    : [prefix]
 
 describe('web config save normalization', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    state.renderedConfig = undefined
     state.allConfig.pushlist = {
       douyin: [],
       bilibili: []
@@ -580,6 +648,254 @@ describe('web config save normalization', () => {
 
     expect(result.formatCfg.app.longTaskCompletionNotify).toBe(false)
     expect(result.formatCfg.app.longTaskCompletionNotifyThresholdMs).toBe(420000)
+  })
+
+  it('orders the seven sections and gives every ordinary switch and stored field a unique key', async () => {
+    state.renderedConfig = loadDefaults()
+    const sections = await getSettingsComponents()
+    expect(sections.map(section => section.key)).toEqual([
+      'divider-section-core', 'app',
+      'divider-section-auth', 'cookies', 'guestCookie',
+      'divider-section-core-platforms', 'douyin', 'bilibili', 'xiaohongshu', 'kuaishou', 'tiktok',
+      'divider-section-external-platforms', 'weibo', 'wechat', 'zhihu', 'tieba', 'heybox', 'x', 'github',
+      'divider-section-ai', 'summaryParse', 'detailedSummaryParse', 'transcriptOriginal',
+      'divider-section-network', 'upload', 'request',
+      'divider-section-pushlist', 'pushlist:douyin', 'pushlist:bilibili'
+    ])
+    expect(getConfigSchema().modules.map(module => module.key)).toEqual(sections
+      .filter(section => section.kind === 'accordion' && section.key !== 'guestCookie')
+      .map(section => section.key))
+    expect(sections.filter(section => section.kind === 'divider')).toEqual([
+      '一、全局基础设置',
+      '二、账号与 Cookie 凭证',
+      '三、核心视频与图文平台',
+      '四、社区资讯与外链平台',
+      '五、AI 总结与转写工作流',
+      '六、媒体传输与网络代理',
+      '七、定时订阅推送列表'
+    ].map(description => expect.objectContaining({ description, descPosition: 50 })))
+    const switches: string[] = []
+    for (const section of sections) {
+      if (!Array.isArray(section.children)) continue
+      if (section.children.length > 1) {
+        expect(section).toMatchObject({ selectionMode: 'multiple', showDivider: true })
+        expect(section).not.toHaveProperty('defaultSelectedKeys')
+      }
+      const controls = section.children.flatMap(panelControls)
+      const paths = controls.filter(control => control.kind !== 'divider').map(control =>
+        control.key.replace(new RegExp('^' + section.key + ':'), '').replaceAll(':', '.'))
+      expect(new Set(paths).size, section.key).toBe(paths.length)
+      for (const c of controls) {
+        if (c.kind === 'switch') switches.push(c.key)
+        if (c.kind === 'divider') expect(c).toMatchObject({ descPosition: 20 })
+      }
+    }
+    expect(new Set(switches).size).toBe(switches.length)
+
+    for (const platform of ['douyin', 'bilibili']) {
+      const editor = sections.find(section => section.key === 'pushlist:' + platform)!.children as SettingsComponent
+      const controls = panelControls(editor)
+      const prefix = 'push:' + platform + ':'
+      expect(controls.find(control => control.key === 'filterMode')?.radio?.map(option => option.key))
+        .toEqual([prefix + 'filterMode.radio-1', prefix + 'filterMode.radio-2'])
+      expect(controls.find(control => control.key === 'Keywords')?.template?.key).toBe(prefix + 'filterKeywords')
+      expect(controls.find(control => control.key === 'Tags')?.template?.key).toBe(prefix + 'filterTags')
+    }
+  })
+
+  it('round-trips every editable default field and saves changes across panels without losing existing values', async () => {
+    const defaults = loadDefaults()
+    defaults.app.multiPageRender = false
+    defaults.app.multiPageTriggerAspectRatio = 4.2
+    defaults.pushlist.douyin.push({
+      switch: false,
+      short_id: '123',
+      sec_uid: 'abc',
+      group_id: ['100:200'],
+      remark: '抖音订阅',
+      pushTypes: ['post'],
+      filterMode: 'blacklist',
+      Keywords: ['广告'],
+      Tags: ['日常']
+    })
+    defaults.pushlist.bilibili.push({
+      switch: true,
+      host_mid: 12345,
+      group_id: ['100:200'],
+      remark: 'B站订阅',
+      pushTypes: ['video'],
+      filterMode: 'whitelist',
+      Keywords: [],
+      Tags: ['技术']
+    })
+    state.renderedConfig = defaults
+    const sections = await getSettingsComponents()
+    const values = getComponentValue(sections)
+    expect(panelControls((sections.find(section => section.key === 'app')!.children as SettingsComponent[])[1])
+      .find(control => control.key === 'multiPageTriggerAspectRatio')?.isDisabled).toBe(true)
+    values.app[0].EmojiReply.value = false
+    values.app[3].sharedCacheTtlHours.value = '36'
+    values.douyin[0]['douyin:sendGraphicBgm'].value = false
+    values.douyin[2]['douyin:burnDanmaku'].value = true
+    values.douyin[3]['push:jitterSeconds'].value = '90'
+    values.guestCookie[1]['guestCookie:douyin:switch'].value = false
+    values.summaryParse[0]['summaryParse:keywords'].value = []
+    values.summaryParse[1]['summaryParse:llm:reasoningEnabled'].value = false
+    values.summaryParse[2]['summaryParse:asr:cloud:timeoutMs'].value = '56000'
+    values.summaryParse[3]['summaryParse:asr:videoFrames:maxImages'].value = '9'
+    values['pushlist:bilibili'][0].host_mid.value = '12345'
+    const result = await webConfig.save(getComponentResult(values))
+
+    const expected = structuredClone(defaults)
+    // Karin 把 YAML 中未填写的 Cookie 初始化为空字符串。
+    expected.cookies = Object.fromEntries(Object.keys(defaults.cookies).map(key => [key, ''])) as ConfigType['cookies']
+    expected.app.EmojiReply = false
+    expected.app.sharedCacheTtlHours = 36
+    expected.douyin.sendGraphicBgm = false
+    expected.douyin.burnDanmaku = true
+    expected.douyin.push.jitterSeconds = 90
+    expected.guestCookie.douyin.switch = false
+    expected.app.summaryParse.keywords = []
+    expected.app.summaryParse.llm.reasoningEnabled = false
+    expected.app.summaryParse.asr.cloud.timeoutMs = 56000
+    expected.app.summaryParse.asr.videoFrames.maxImages = 9
+
+    const editablePaths = configLeafPaths(expected).filter(path => !/^guestCookie\.[^.]+\.requiredCookies$/.test(path))
+    expect(configLeafPaths(result.formatCfg).sort()).toEqual(editablePaths.sort())
+    expect(result.formatCfg.app).toEqual(expected.app)
+    expect(result.formatCfg.douyin).toEqual(expected.douyin)
+    expect(result.formatCfg.pushlist).toEqual(expected.pushlist)
+    expect(result.mergeCfg).toEqual(expected)
+    expect(result.success).toBe(true)
+    expect(state.modifyPro.mock.calls).toEqual([
+      ['app', expected.app],
+      ['cookies', expected.cookies],
+      ['douyin', expected.douyin],
+      ['guestCookie', expected.guestCookie]
+    ])
+    expect(state.syncConfigToDatabase).toHaveBeenCalledTimes(1)
+  })
+
+  it('accepts legacy module objects and multiple panels with prefixed fields and later values', async () => {
+    const result = await webConfig.save({
+      douyin: [
+        { 'douyin:switch': true, 'douyin:sendGraphicBgm': true },
+        null,
+        { numcomment: '10' },
+        ['ignored'],
+        { 'douyin:burnDanmaku': true, 'douyin:sendGraphicBgm': false },
+        {},
+        { 'douyin:push:switch': false }
+      ],
+      x: [{ switch: true }, { 'x:proxy:switch': true, 'x:proxy:auth:password': '12345' }]
+    })
+    expect(result.formatCfg).toEqual({
+      douyin: { switch: true, sendGraphicBgm: false, numcomment: 10, burnDanmaku: true, push: { switch: false } },
+      x: { switch: true, proxy: { switch: true, auth: { password: '12345' } } }
+    })
+    const legacy = { switch: true, sendGraphicBgm: false }
+    expect((await webConfig.save({ douyin: legacy })).formatCfg.douyin).toEqual(legacy)
+    expect((await webConfig.save({ douyin: [legacy] })).formatCfg.douyin).toEqual(legacy)
+  })
+
+  it('preserves the complete key order, nested options and defaults of every AI accordion', async () => {
+    const defaults = loadDefaults()
+    state.renderedConfig = defaults
+    let sections: SettingsComponent[]
+    try {
+      sections = await getSettingsComponents()
+    } finally {
+      state.renderedConfig = undefined
+    }
+
+    const specs = [
+      ['summaryParse', 'summary-parse', '60000', 600],
+      ['detailedSummaryParse', 'detailed-summary-parse', '90000', 600],
+      ['transcriptOriginal', 'transcript-original', '90000', 3600]
+    ] as const
+    expect(sections.filter(section => specs.some(([module]) => section.key === module)).map(section => section.key))
+      .toEqual(specs.map(([module]) => module))
+    for (const [module, slug, timeout, skipMax] of specs) {
+      const divider = `divider-${slug}`
+      const fieldsByPanel = {
+        basic: [
+          'switch', 'keywords', 'keywords:item', 'sendParsedContent',
+          ...(module === 'summaryParse' ? [] : [
+            divider + '-markdown', 'markdownRender:enabled', 'markdownRender:sendTextVersion', 'markdownRender:fontSizePx',
+            'markdownRender:multiPageEnabled', 'markdownRender:multiPageTriggerAspectRatio', 'markdownRender:multiPageMaxAspectRatio'
+          ])
+        ],
+        llm: [
+          'llm:baseUrl', 'llm:apiKey', 'llm:model', divider + '-llm-capabilities',
+          ...(module === 'transcriptOriginal' ? [] : ['llm:webSearchEnabled']),
+          'llm:reasoningEnabled', 'llm:reasoningEffort', 'llm:reasoningEffort-minimal',
+          'llm:reasoningEffort-low', 'llm:reasoningEffort-medium', 'llm:reasoningEffort-high', 'llm:reasoningEffort-xhigh',
+          divider + '-llm-retry', 'llm:timeoutMs', 'llm:retryCount', 'llm:retryDelayMs', divider + '-prompt-note'
+        ],
+        asr: [
+          'asr:mode', 'asr:mode-cloud', 'asr:mode-local', 'asr:language', divider + '-asr-cloud',
+          'asr:cloud:baseUrl', 'asr:cloud:apiKey', 'asr:cloud:model', 'asr:cloud:timeoutMs',
+          'asr:cloud:retryCount', 'asr:cloud:retryDelayMs',
+          divider + '-asr-local', 'asr:whisperCppPath', 'asr:modelPath', 'asr:threads',
+          divider + '-asr-audio', 'asr:ffmpegPath', 'asr:audioBitrateKbps', 'asr:maxSegmentMinutes'
+        ],
+        videoFrames: [
+          divider + '-video-frames', 'asr:videoFrames:enabled', 'asr:videoFrames:sourceMode',
+          'asr:videoFrames:sourceMode-auto', 'asr:videoFrames:sourceMode-summary-optimized',
+          'asr:videoFrames:sourceMode-parsed-content', 'asr:videoFrames:minIntervalSeconds',
+          'asr:videoFrames:maxImages', 'asr:videoFrames:skipStartSeconds', 'asr:videoFrames:skipEndSeconds'
+        ]
+      }
+      const section = sections.find(section => section.key === module)
+      const panels = Array.isArray(section?.children) ? section.children : []
+      expect(panels.map(item => item.key)).toEqual(Object.keys(fieldsByPanel).map(panel => 'cfg:' + module + ':' + panel))
+      for (const [index, fieldKeys] of Object.values(fieldsByPanel).entries()) {
+        expect(panelControls(panels[index]).flatMap(control => [
+          control.key,
+          ...(control.template ? [control.template.key] : []),
+          ...(control.radio?.map(option => option.key) ?? [])
+        ])).toEqual(fieldKeys.map(key => key.startsWith('divider-') ? key : module + ':' + key))
+      }
+      const controls = panels.flatMap(panelControls)
+      const get = (field: string) => controls.find(control => control.key === `${module}:${field}`)
+      for (const control of controls.filter(control => control.kind !== 'divider')) {
+        const field = control.key.slice(module.length + 1)
+        const value = field.split(':').reduce<unknown>((node, key) => (node as Record<string, unknown>)[key], defaults.app[module])
+        if (control.kind === 'switch') expect(control.defaultSelected, field).toBe(value)
+        else if (control.kind === 'inputGroup') expect(control.data, field).toEqual(value)
+        else if (control.kind === 'numberInput') expect(control.defaultValue, field).toBe(String(value))
+        else expect(control.defaultValue, field).toBe(value)
+      }
+      const numberRanges: Record<string, [number, number]> = {
+        'llm:timeoutMs': [1000, 300000],
+        'llm:retryCount': [0, 10],
+        'llm:retryDelayMs': [0, 60000],
+        'asr:cloud:timeoutMs': [1000, 300000],
+        'asr:cloud:retryCount': [0, 10],
+        'asr:cloud:retryDelayMs': [0, 60000],
+        'asr:threads': [1, 128],
+        'asr:audioBitrateKbps': [8, 320],
+        'asr:maxSegmentMinutes': [1, 60],
+        'asr:videoFrames:minIntervalSeconds': [1, 3600],
+        'asr:videoFrames:maxImages': [1, 60],
+        'asr:videoFrames:skipStartSeconds': [0, skipMax],
+        'asr:videoFrames:skipEndSeconds': [0, skipMax]
+      }
+      if (module !== 'summaryParse') {
+        numberRanges['markdownRender:fontSizePx'] = [12, 24]
+        numberRanges['markdownRender:multiPageTriggerAspectRatio'] = [1.2, 10]
+        numberRanges['markdownRender:multiPageMaxAspectRatio'] = [1.1, 10]
+      }
+      for (const [field, [min, max]] of Object.entries(numberRanges)) {
+        expect(get(field)?.rules, field).toEqual([{ min, max, error: `请输入一个范围在 ${min} 到 ${max} 之间的数字` }])
+      }
+      expect(get('llm:timeoutMs')?.defaultValue).toBe(timeout)
+      expect(get('llm:reasoningEffort')?.radio?.map(option => option.value)).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh'])
+      expect(get('asr:mode')?.radio?.map(option => option.value)).toEqual(['cloud', 'local'])
+      expect(get('asr:videoFrames:sourceMode')?.radio?.map(option => option.value)).toEqual(['auto', 'summary_optimized', 'parsed_content'])
+      expect(get('asr:videoFrames:skipStartSeconds')?.rules?.[0]?.max).toBe(skipMax)
+      expect(get('asr:videoFrames:skipEndSeconds')?.rules?.[0]?.max).toBe(skipMax)
+    }
   })
 
   it('normalizes summary parse settings with nested llm and asr fields', async () => {

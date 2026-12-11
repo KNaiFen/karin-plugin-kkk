@@ -138,6 +138,12 @@ describe('detailed summary markdown helpers', () => {
 
     expect(html).toContain('<article>这是 **内容** 和 *强调* 测试</article>')
     expect(html).toContain('font-weight: 700 !important;')
+    expect(html).toContain('padding: 36px 40px;')
+    expect(html).toContain('.markdown-body table { display: table; width: 100%; border-collapse: collapse;')
+    expect(html).toContain('overflow-wrap: anywhere !important;')
+    expect(html).toContain('.markdown-body .hljs .hljs-line')
+    expect(html).toContain('overflow-x: hidden !important;')
+    expect(html).toContain('.markdown-body img { max-width: 100%; height: auto; border-radius: 8px; }')
     expect(html).toContain('font-style: italic;')
   })
 })

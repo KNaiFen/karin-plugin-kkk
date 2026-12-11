@@ -78,20 +78,12 @@ export const hasVisualTranscriptOriginalContent = (inputs: SummaryInput[]): bool
 }
 
 export const getTranscriptOriginalSystemPrompt = (
-  inputs: SummaryInput[],
+  _inputs: SummaryInput[],
   options?: {
     markdownOutput?: boolean
   }
 ): string => {
-  const hasVisual = hasVisualTranscriptOriginalContent(inputs)
-
-  if (options?.markdownOutput) {
-    return hasVisual
-      ? MULTIMODAL_TRANSCRIPT_ORIGINAL_MARKDOWN_SYSTEM_PROMPT
-      : TEXT_ONLY_TRANSCRIPT_ORIGINAL_MARKDOWN_SYSTEM_PROMPT
-  }
-
-  return hasVisual
-    ? MULTIMODAL_TRANSCRIPT_ORIGINAL_SYSTEM_PROMPT
+  return options?.markdownOutput
+    ? TEXT_ONLY_TRANSCRIPT_ORIGINAL_MARKDOWN_SYSTEM_PROMPT
     : TEXT_ONLY_TRANSCRIPT_ORIGINAL_SYSTEM_PROMPT
 }

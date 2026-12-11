@@ -5,17 +5,15 @@ import type { guestCookieConfig } from '../../types/config/guestCookie'
 export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
   return components.accordion.create('guestCookie', {
     label: '游客 Cookie 自动获取',
+    selectionMode: 'multiple',
+    showDivider: true,
     children: [
-      components.accordion.createItem('cfg:guestCookie', {
-        title: '游客 Cookie 自动获取',
+      components.accordion.createItem('cfg:guestCookie:global', {
+        title: '全局开关与刷新策略',
         className: 'ml-4 mr-4',
-        subtitle: '自动访问抖音、小红书、TikTok、微博等游客页面获取可用 Cookie，测试链接仅用于手动验证，不会自动定时请求',
+        subtitle: '常用 · 启用自动获取游客态凭证并控制定时刷新频率',
         children: [
-          components.divider.create('divider-guest-cookie-global', {
-            description: '全局策略',
-            descPosition: 20
-          }),
-          components.switch.create('switch', {
+          components.switch.create('guestCookie:switch', {
             label: '自动获取',
             description: '开启后会自动获取并写入抖音/小红书/TikTok/微博等游客 Cookie',
             defaultSelected: guestCookie.switch
@@ -40,8 +38,190 @@ export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
             defaultValue: guestCookie.minRefreshAgeHours.toString(),
             isDisabled: !guestCookie.switch,
             rules: [{ min: 0, max: 336, error: '请输入一个范围在 0 到 336 之间的数字' }]
+          })
+        ]
+      }),
+      components.accordion.createItem('cfg:guestCookie:platforms', {
+        title: '分平台开关与页面地址',
+        className: 'ml-4 mr-4',
+        subtitle: '按需 · 按平台启停游客获取，可自定义游客页与手动验证链接',
+        children: [
+          components.divider.create('divider-guestCookie-douyin', {
+            description: '抖音',
+            descPosition: 20
           }),
-          components.divider.create('divider-guest-cookie-runtime', {
+          components.switch.create('guestCookie:douyin:switch', {
+            label: '抖音自动获取',
+            description: '开启后自动访问抖音游客页面获取 Cookie',
+            defaultSelected: guestCookie.douyin.switch,
+            isDisabled: !guestCookie.switch
+          }),
+          components.input.string('douyin:pageUrl', {
+            label: '抖音游客页',
+            type: 'text',
+            description: '用于获取抖音游客 Cookie 的页面地址',
+            defaultValue: guestCookie.douyin.pageUrl,
+            placeholder: 'https://www.douyin.com/jingxuan?enter=guide',
+            isRequired: true,
+            isDisabled: !guestCookie.switch || !guestCookie.douyin.switch
+          }),
+          components.input.string('douyin:testUrl', {
+            label: '抖音测试链接',
+            type: 'text',
+            description: '用于手动解析验证的链接，不会自动定时请求',
+            defaultValue: guestCookie.douyin.testUrl,
+            placeholder: 'https://v.douyin.com/pGDQzKiWtBM/',
+            isRequired: false,
+            isDisabled: !guestCookie.switch || !guestCookie.douyin.switch
+          }),
+          components.divider.create('divider-guestCookie-xiaohongshu', {
+            description: '小红书',
+            descPosition: 20
+          }),
+          components.switch.create('guestCookie:xiaohongshu:switch', {
+            label: '小红书自动获取',
+            description: '开启后自动访问小红书游客页面获取 Cookie',
+            defaultSelected: guestCookie.xiaohongshu.switch,
+            isDisabled: !guestCookie.switch
+          }),
+          components.input.string('xiaohongshu:pageUrl', {
+            label: '小红书游客页',
+            type: 'text',
+            description: '用于获取小红书游客 Cookie 的页面地址',
+            defaultValue: guestCookie.xiaohongshu.pageUrl,
+            placeholder: 'https://www.xiaohongshu.com/explore',
+            isRequired: true,
+            isDisabled: !guestCookie.switch || !guestCookie.xiaohongshu.switch
+          }),
+          components.input.string('xiaohongshu:testUrl', {
+            label: '小红书测试链接',
+            type: 'text',
+            description: '用于手动解析验证的链接，不会自动定时请求',
+            defaultValue: guestCookie.xiaohongshu.testUrl,
+            placeholder: 'http://xhslink.cn/o/1wPOQ9a9RyI',
+            isRequired: false,
+            isDisabled: !guestCookie.switch || !guestCookie.xiaohongshu.switch
+          }),
+          components.divider.create('divider-guestCookie-tiktok', {
+            description: 'TikTok',
+            descPosition: 20
+          }),
+          components.switch.create('guestCookie:tiktok:switch', {
+            label: 'TikTok 自动获取',
+            description: '开启后自动访问 TikTok 游客页面获取 Cookie',
+            defaultSelected: guestCookie.tiktok.switch,
+            isDisabled: !guestCookie.switch
+          }),
+          components.input.string('tiktok:pageUrl', {
+            label: 'TikTok 游客页',
+            type: 'text',
+            description: '用于获取 TikTok 游客 Cookie 的页面地址',
+            defaultValue: guestCookie.tiktok.pageUrl,
+            placeholder: 'https://www.tiktok.com/',
+            isRequired: true,
+            isDisabled: !guestCookie.switch || !guestCookie.tiktok.switch
+          }),
+          components.input.string('tiktok:testUrl', {
+            label: 'TikTok 测试链接',
+            type: 'text',
+            description: '用于手动解析验证的链接，不会自动定时请求',
+            defaultValue: guestCookie.tiktok.testUrl,
+            placeholder: 'https://vt.tiktok.com/ZSxVY1Gos/',
+            isRequired: false,
+            isDisabled: !guestCookie.switch || !guestCookie.tiktok.switch
+          }),
+          components.divider.create('divider-guestCookie-weibo', {
+            description: '微博',
+            descPosition: 20
+          }),
+          components.switch.create('guestCookie:weibo:switch', {
+            label: '微博自动获取',
+            description: '开启后自动访问微博游客页面获取 Cookie',
+            defaultSelected: guestCookie.weibo.switch,
+            isDisabled: !guestCookie.switch
+          }),
+          components.input.string('weibo:pageUrl', {
+            label: '微博游客页',
+            type: 'text',
+            description: '用于获取微博游客 Cookie 的页面地址',
+            defaultValue: guestCookie.weibo.pageUrl,
+            placeholder: 'https://m.weibo.cn/',
+            isRequired: true,
+            isDisabled: !guestCookie.switch || !guestCookie.weibo.switch
+          }),
+          components.input.string('weibo:testUrl', {
+            label: '微博测试链接',
+            type: 'text',
+            description: '用于手动解析验证的链接，不会自动定时请求',
+            defaultValue: guestCookie.weibo.testUrl,
+            placeholder: 'https://weibo.com/5955106173/R2YQog7Pb',
+            isRequired: false,
+            isDisabled: !guestCookie.switch || !guestCookie.weibo.switch
+          }),
+          components.divider.create('divider-guestCookie-zhihu', {
+            description: '知乎',
+            descPosition: 20
+          }),
+          components.switch.create('guestCookie:zhihu:switch', {
+            label: '知乎自动获取',
+            description: '开启后自动访问知乎游客页面获取 Cookie',
+            defaultSelected: guestCookie.zhihu.switch,
+            isDisabled: !guestCookie.switch
+          }),
+          components.input.string('zhihu:pageUrl', {
+            label: '知乎游客页',
+            type: 'text',
+            description: '用于获取知乎游客 Cookie 的页面地址',
+            defaultValue: guestCookie.zhihu.pageUrl,
+            placeholder: 'https://www.zhihu.com/',
+            isRequired: true,
+            isDisabled: !guestCookie.switch || !guestCookie.zhihu.switch
+          }),
+          components.input.string('zhihu:testUrl', {
+            label: '知乎测试链接',
+            type: 'text',
+            description: '用于手动解析验证的链接，不会自动定时请求',
+            defaultValue: guestCookie.zhihu.testUrl,
+            placeholder: 'https://www.zhihu.com/question/19550283/answer/122329247',
+            isRequired: false,
+            isDisabled: !guestCookie.switch || !guestCookie.zhihu.switch
+          }),
+          components.divider.create('divider-guestCookie-heybox', {
+            description: '小黑盒',
+            descPosition: 20
+          }),
+          components.switch.create('guestCookie:heybox:switch', {
+            label: '小黑盒自动获取',
+            description: '开启后自动访问小黑盒页面获取游客 Token',
+            defaultSelected: guestCookie.heybox.switch,
+            isDisabled: !guestCookie.switch
+          }),
+          components.input.string('heybox:pageUrl', {
+            label: '小黑盒游客页',
+            type: 'text',
+            description: '用于获取小黑盒游客 Token 的页面地址',
+            defaultValue: guestCookie.heybox.pageUrl,
+            placeholder: 'https://www.xiaoheihe.cn/',
+            isRequired: true,
+            isDisabled: !guestCookie.switch || !guestCookie.heybox.switch
+          }),
+          components.input.string('heybox:testUrl', {
+            label: '小黑盒测试链接',
+            type: 'text',
+            description: '用于手动解析验证的链接，不会自动定时请求',
+            defaultValue: guestCookie.heybox.testUrl,
+            placeholder: 'https://www.xiaoheihe.cn/app/bbs/link/4a9471857e40',
+            isRequired: false,
+            isDisabled: !guestCookie.switch || !guestCookie.heybox.switch
+          })
+        ]
+      }),
+      components.accordion.createItem('cfg:guestCookie:advanced', {
+        title: '浏览器抓取参数与诊断日志',
+        className: 'ml-4 mr-4',
+        subtitle: '进阶 · 抓取超时、资源拦截与本地脱敏日志',
+        children: [
+          components.divider.create('divider-guestCookie-runtime', {
             description: '获取行为',
             descPosition: 20
           }),
@@ -66,23 +246,23 @@ export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
             isDisabled: !guestCookie.switch,
             rules: [{ min: 0, max: 30, error: '请输入一个范围在 0 到 30 之间的数字' }]
           }),
-          components.switch.create('blockMedia', {
+          components.switch.create('guestCookie:blockMedia', {
             label: '拦截媒体资源',
             description: '浏览器获取时拦截视频/音频资源，减少加载开销',
             defaultSelected: guestCookie.blockMedia,
             isDisabled: !guestCookie.switch
           }),
-          components.switch.create('blockFont', {
+          components.switch.create('guestCookie:blockFont', {
             label: '拦截字体资源',
             description: '浏览器获取时拦截字体资源，减少加载开销',
             defaultSelected: guestCookie.blockFont,
             isDisabled: !guestCookie.switch
           }),
-          components.divider.create('divider-guest-cookie-logging', {
+          components.divider.create('divider-guestCookie-logging', {
             description: '持久化日志',
             descPosition: 20
           }),
-          components.switch.create('logging:switch', {
+          components.switch.create('guestCookie:logging:switch', {
             label: '持久化日志',
             description: '开启后会将游客 Cookie 自动获取的诊断事件写入本地 JSONL 文件，Cookie 值会脱敏',
             defaultSelected: guestCookie.logging.switch,
@@ -101,174 +281,6 @@ export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
             defaultValue: guestCookie.logging.maxFileSizeMB.toString(),
             isDisabled: !guestCookie.switch || !guestCookie.logging.switch,
             rules: [{ min: 1, max: 200, error: '请输入一个范围在 1 到 200 之间的数字' }]
-          }),
-          components.divider.create('divider-guest-cookie-douyin', {
-            description: '抖音',
-            descPosition: 20
-          }),
-          components.switch.create('douyin:switch', {
-            label: '抖音自动获取',
-            description: '开启后自动访问抖音游客页面获取 Cookie',
-            defaultSelected: guestCookie.douyin.switch,
-            isDisabled: !guestCookie.switch
-          }),
-          components.input.string('douyin:pageUrl', {
-            label: '抖音游客页',
-            type: 'text',
-            description: '用于获取抖音游客 Cookie 的页面地址',
-            defaultValue: guestCookie.douyin.pageUrl,
-            placeholder: 'https://www.douyin.com/jingxuan?enter=guide',
-            isRequired: true,
-            isDisabled: !guestCookie.switch || !guestCookie.douyin.switch
-          }),
-          components.input.string('douyin:testUrl', {
-            label: '抖音测试链接',
-            type: 'text',
-            description: '用于手动解析验证的链接，不会自动定时请求',
-            defaultValue: guestCookie.douyin.testUrl,
-            placeholder: 'https://v.douyin.com/pGDQzKiWtBM/',
-            isRequired: false,
-            isDisabled: !guestCookie.switch || !guestCookie.douyin.switch
-          }),
-          components.divider.create('divider-guest-cookie-xhs', {
-            description: '小红书',
-            descPosition: 20
-          }),
-          components.switch.create('xiaohongshu:switch', {
-            label: '小红书自动获取',
-            description: '开启后自动访问小红书游客页面获取 Cookie',
-            defaultSelected: guestCookie.xiaohongshu.switch,
-            isDisabled: !guestCookie.switch
-          }),
-          components.input.string('xiaohongshu:pageUrl', {
-            label: '小红书游客页',
-            type: 'text',
-            description: '用于获取小红书游客 Cookie 的页面地址',
-            defaultValue: guestCookie.xiaohongshu.pageUrl,
-            placeholder: 'https://www.xiaohongshu.com/explore',
-            isRequired: true,
-            isDisabled: !guestCookie.switch || !guestCookie.xiaohongshu.switch
-          }),
-          components.input.string('xiaohongshu:testUrl', {
-            label: '小红书测试链接',
-            type: 'text',
-            description: '用于手动解析验证的链接，不会自动定时请求',
-            defaultValue: guestCookie.xiaohongshu.testUrl,
-            placeholder: 'http://xhslink.cn/o/1wPOQ9a9RyI',
-            isRequired: false,
-            isDisabled: !guestCookie.switch || !guestCookie.xiaohongshu.switch
-          }),
-          components.divider.create('divider-guest-cookie-tiktok', {
-            description: 'TikTok',
-            descPosition: 20
-          }),
-          components.switch.create('tiktok:switch', {
-            label: 'TikTok 自动获取',
-            description: '开启后自动访问 TikTok 游客页面获取 Cookie',
-            defaultSelected: guestCookie.tiktok.switch,
-            isDisabled: !guestCookie.switch
-          }),
-          components.input.string('tiktok:pageUrl', {
-            label: 'TikTok 游客页',
-            type: 'text',
-            description: '用于获取 TikTok 游客 Cookie 的页面地址',
-            defaultValue: guestCookie.tiktok.pageUrl,
-            placeholder: 'https://www.tiktok.com/',
-            isRequired: true,
-            isDisabled: !guestCookie.switch || !guestCookie.tiktok.switch
-          }),
-          components.input.string('tiktok:testUrl', {
-            label: 'TikTok 测试链接',
-            type: 'text',
-            description: '用于手动解析验证的链接，不会自动定时请求',
-            defaultValue: guestCookie.tiktok.testUrl,
-            placeholder: 'https://vt.tiktok.com/ZSxVY1Gos/',
-            isRequired: false,
-            isDisabled: !guestCookie.switch || !guestCookie.tiktok.switch
-          }),
-          components.divider.create('divider-guest-cookie-heybox', {
-            description: '小黑盒',
-            descPosition: 20
-          }),
-          components.switch.create('heybox:switch', {
-            label: '小黑盒自动获取',
-            description: '开启后自动访问小黑盒页面获取游客 Token',
-            defaultSelected: guestCookie.heybox.switch,
-            isDisabled: !guestCookie.switch
-          }),
-          components.input.string('heybox:pageUrl', {
-            label: '小黑盒游客页',
-            type: 'text',
-            description: '用于获取小黑盒游客 Token 的页面地址',
-            defaultValue: guestCookie.heybox.pageUrl,
-            placeholder: 'https://www.xiaoheihe.cn/',
-            isRequired: true,
-            isDisabled: !guestCookie.switch || !guestCookie.heybox.switch
-          }),
-          components.input.string('heybox:testUrl', {
-            label: '小黑盒测试链接',
-            type: 'text',
-            description: '用于手动解析验证的链接，不会自动定时请求',
-            defaultValue: guestCookie.heybox.testUrl,
-            placeholder: 'https://www.xiaoheihe.cn/app/bbs/link/4a9471857e40',
-            isRequired: false,
-            isDisabled: !guestCookie.switch || !guestCookie.heybox.switch
-          }),
-          components.divider.create('divider-guest-cookie-zhihu', {
-            description: '知乎',
-            descPosition: 20
-          }),
-          components.switch.create('zhihu:switch', {
-            label: '知乎自动获取',
-            description: '开启后自动访问知乎游客页面获取 Cookie',
-            defaultSelected: guestCookie.zhihu.switch,
-            isDisabled: !guestCookie.switch
-          }),
-          components.input.string('zhihu:pageUrl', {
-            label: '知乎游客页',
-            type: 'text',
-            description: '用于获取知乎游客 Cookie 的页面地址',
-            defaultValue: guestCookie.zhihu.pageUrl,
-            placeholder: 'https://www.zhihu.com/',
-            isRequired: true,
-            isDisabled: !guestCookie.switch || !guestCookie.zhihu.switch
-          }),
-          components.input.string('zhihu:testUrl', {
-            label: '知乎测试链接',
-            type: 'text',
-            description: '用于手动解析验证的链接，不会自动定时请求',
-            defaultValue: guestCookie.zhihu.testUrl,
-            placeholder: 'https://www.zhihu.com/question/19550283/answer/122329247',
-            isRequired: false,
-            isDisabled: !guestCookie.switch || !guestCookie.zhihu.switch
-          }),
-          components.divider.create('divider-guest-cookie-weibo', {
-            description: '微博',
-            descPosition: 20
-          }),
-          components.switch.create('weibo:switch', {
-            label: '微博自动获取',
-            description: '开启后自动访问微博游客页面获取 Cookie',
-            defaultSelected: guestCookie.weibo.switch,
-            isDisabled: !guestCookie.switch
-          }),
-          components.input.string('weibo:pageUrl', {
-            label: '微博游客页',
-            type: 'text',
-            description: '用于获取微博游客 Cookie 的页面地址',
-            defaultValue: guestCookie.weibo.pageUrl,
-            placeholder: 'https://m.weibo.cn/',
-            isRequired: true,
-            isDisabled: !guestCookie.switch || !guestCookie.weibo.switch
-          }),
-          components.input.string('weibo:testUrl', {
-            label: '微博测试链接',
-            type: 'text',
-            description: '用于手动解析验证的链接，不会自动定时请求',
-            defaultValue: guestCookie.weibo.testUrl,
-            placeholder: 'https://weibo.com/5955106173/R2YQog7Pb',
-            isRequired: false,
-            isDisabled: !guestCookie.switch || !guestCookie.weibo.switch
           })
         ]
       })

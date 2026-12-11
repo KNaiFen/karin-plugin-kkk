@@ -42,13 +42,15 @@ vi.mock('@/module/utils/Config', () => ({
   }
 }))
 
+const normalizeMockPath = (filePath: string): string => filePath.replace(/\\/g, '/')
+
 vi.mock('node:fs', () => ({
   default: {
-    existsSync: (filePath: string) => state.files.has(filePath),
+    existsSync: (filePath: string) => state.files.has(normalizeMockPath(filePath)),
     mkdirSync: vi.fn(),
-    readFileSync: (filePath: string) => state.files.get(filePath) ?? '',
+    readFileSync: (filePath: string) => state.files.get(normalizeMockPath(filePath)) ?? '',
     writeFileSync: (filePath: string, content: string) => {
-      state.files.set(filePath, String(content))
+      state.files.set(normalizeMockPath(filePath), String(content))
     },
     readdirSync: vi.fn(() => []),
     statSync: vi.fn(() => ({ isDirectory: () => false, birthtimeMs: Date.now(), mtimeMs: Date.now() })),
@@ -224,14 +226,20 @@ describe('bilibili shared work bundle cache', () => {
 
   it('merges missing one_video fields into the same bundle without refetching existing detail', async () => {
     const idData = {
-      type: 'one_video',
       bvid: 'BVbundle123',
-      p: 1
-    } as any
+      p: 2
+    }
 
     const first = await fetchBilibiliOneVideoBundle(idData, {
-      infoData: true
+      infoData: true,
+      playUrlData: true,
+      subtitles: false
     })
+    expect(first).not.toHaveProperty('subtitles')
+    expect(state.fetchBilibiliSubtitleReferences).not.toHaveBeenCalled()
+    expect([...state.files.values()].some(file => file.includes('"playUrlData"'))).toBe(true)
+    expect([...state.files.values()].some(file => file.includes('"subtitles"'))).toBe(false)
+
     const second = await fetchBilibiliOneVideoBundle(idData, {
       infoData: true,
       playUrlData: true,
@@ -244,6 +252,7 @@ describe('bilibili shared work bundle cache', () => {
     })
 
     expect(first.infoData?.data?.data?.bvid).toBe('BVbundle123')
+    expect(second.selectedCid).toBe(202)
     expect(second.playUrlData?.data?.data?.dash?.video?.[0]?.base_url).toBe('https://cdn.example.com/video.m4s')
     expect(second.subtitles).toHaveLength(1)
     expect(third).toEqual(second)

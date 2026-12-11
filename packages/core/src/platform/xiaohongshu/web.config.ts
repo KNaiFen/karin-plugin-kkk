@@ -12,14 +12,14 @@ export const XiaohongshuWeb = (all: ConfigType) => {
 
   return [
     components.accordion.create('xiaohongshu', {
-      label: '小红书相关',
+      label: '小红书',
       children: [
         components.accordion.createItem('cfg:xiaohongshu', {
-          title: '小红书相关',
+          title: '小红书解析设置',
           className: 'ml-4 mr-4',
-          subtitle: '此处为小红书相关的用户偏好设置',
+          subtitle: '常用 · 内容输出、补发标题、画质与评论',
           children: [
-            components.switch.create('switch', {
+            components.switch.create('xiaohongshu:switch', {
               label: '解析开关',
               description: '小红书解析开关，此开关为单独开关',
               defaultSelected: all.xiaohongshu.switch
@@ -50,7 +50,11 @@ export const XiaohongshuWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.switch.create('plainTitleReply:switch', {
+            components.divider.create('divider-xiaohongshu-plain-title', {
+              description: '纯链接补发标题',
+              descPosition: 20
+            }),
+            components.switch.create('xiaohongshu:plainTitleReply:switch', {
               label: '纯链接补发标题',
               description: '消息内容只有小红书链接时，解析成功后额外发送「【小红书】作者：标题」',
               defaultSelected: plainTitleReply.switch,
@@ -73,14 +77,8 @@ export const XiaohongshuWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.input.number('numcomment', {
-              label: '评论解析数量',
-              defaultValue: all.xiaohongshu.numcomment.toString(),
-              rules: [{ min: 1 }],
-              isDisabled: !all.xiaohongshu.sendContent.some(content => content === 'comment') || !all.xiaohongshu.switch
-            }),
-            components.divider.create('divider-xiaohongshu-render', {
-              description: '渲染与画质设置',
+            components.divider.create('divider-xiaohongshu-media', {
+              description: '画质与评论',
               descPosition: 20
             }),
             components.radio.group('videoQuality', {
@@ -123,6 +121,12 @@ export const XiaohongshuWeb = (all: ConfigType) => {
               defaultValue: all.xiaohongshu.maxAutoVideoSize.toString(),
               isDisabled: all.xiaohongshu.videoQuality !== 'adapt' || !all.xiaohongshu.switch,
               rules: [{ min: 1, max: 20000 }]
+            }),
+            components.input.number('numcomment', {
+              label: '评论解析数量',
+              defaultValue: all.xiaohongshu.numcomment.toString(),
+              rules: [{ min: 1 }],
+              isDisabled: !all.xiaohongshu.sendContent.some(content => content === 'comment') || !all.xiaohongshu.switch
             })
           ]
         })

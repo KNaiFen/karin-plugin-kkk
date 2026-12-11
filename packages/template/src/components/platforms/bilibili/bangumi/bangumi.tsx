@@ -63,7 +63,7 @@ const BangumiBilibiliHeader: React.FC<BangumiBilibiliHeaderProps> = (props) => {
   const actorList = props.actors ? props.actors.split(/[,，、\s]+/).filter(actor => actor.trim()) : []
   
   return (
-    <div className='overflow-hidden relative rounded-6xl'>
+    <div className='overflow-hidden relative rounded-6xl' data-page-avoid-split>
       <div className='flex relative z-10 gap-25 p-25'>
         <div className='flex flex-col shrink-0 gap-20'>
           {/* 封面 */}
@@ -325,7 +325,7 @@ const BangumiBilibiliEpisodes: React.FC<BangumiBilibiliData> = (props) => {
   return (
     <div className='px-10'>
       {/* 剧集标题 */}
-      <div className='flex gap-8 items-center mb-20 text-5xl font-bold select-text text-foreground'>
+      <div className='flex gap-8 items-center mb-20 text-5xl font-bold select-text text-foreground' data-page-keep-with-next>
         <Play size={46} />
         <span>剧集列表</span>
         <Chip 
@@ -347,14 +347,16 @@ const BangumiBilibiliEpisodes: React.FC<BangumiBilibiliData> = (props) => {
           const actualEpisodeNumber = sortedEpisodes.length - episodeNumber
 
           return (
-            <div key={episode.bvid} className='flex gap-15'>
+            <div key={episode.bvid} className='flex gap-15' data-page-avoid-split>
               <div className='flex flex-col shrink-0 items-center w-20'>
                 {isFirstOfDate ? (
                   // 日期节点
-                  <>  
-                    <div className='text-4xl select-text text-foreground'>{month}</div>
-                    <div className='flex justify-center items-center text-7xl font-bold select-text text-foreground'>
-                      {day}
+                  <>
+                    <div data-page-keep-with-next>
+                      <div className='text-4xl select-text text-foreground'>{month}</div>
+                      <div className='flex justify-center items-center text-7xl font-bold select-text text-foreground'>
+                        {day}
+                      </div>
                     </div>
                     {!isLastOfAll && (
                       <div className={cn(

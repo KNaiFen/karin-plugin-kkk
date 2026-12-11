@@ -6,7 +6,7 @@ import { $includes, $ne, $not, $or } from './schema'
 
 export const xiaohongshuConfigSchema: SectionSchema = {
   key: 'xiaohongshu',
-  title: '小红书相关',
+  title: '小红书解析设置',
   subtitle: '此处为小红书相关的用户偏好设置',
   fields: [
     {
@@ -14,13 +14,6 @@ export const xiaohongshuConfigSchema: SectionSchema = {
       type: 'switch',
       label: '解析开关',
       description: '小红书解析开关，此开关为单独开关'
-    },
-    {
-      key: 'tip',
-      type: 'switch',
-      label: '解析提示',
-      description: '小红书解析提示，发送提示信息："检测到小红书链接，开始解析"',
-      disabled: $not('switch')
     },
     {
       key: 'sendContent',
@@ -36,6 +29,7 @@ export const xiaohongshuConfigSchema: SectionSchema = {
         { label: '视频文件', value: 'video', description: '仅对视频笔记有效' }
       ]
     },
+    { type: 'divider', title: '纯链接补发标题' },
     {
       key: 'plainTitleReply.switch',
       type: 'switch',
@@ -55,15 +49,7 @@ export const xiaohongshuConfigSchema: SectionSchema = {
         { label: '图文笔记', value: 'image' }
       ]
     },
-    {
-      key: 'numcomment',
-      type: 'input',
-      inputType: 'number',
-      label: '评论解析数量',
-      disabled: $or($not('switch'), $not($includes('sendContent', 'comment'))),
-      rules: [{ min: 1 }]
-    },
-    { type: 'divider', title: '渲染与画质设置' },
+    { type: 'divider', title: '画质与评论' },
     {
       key: 'videoQuality',
       type: 'radio',
@@ -88,6 +74,14 @@ export const xiaohongshuConfigSchema: SectionSchema = {
       description: '根据该值自动选择分辨率进行下载。仅在「画质偏好」 为 "自动选择" 时生效',
       disabled: $or($not('switch'), $not($includes('sendContent', 'video')), $ne('videoQuality', 'adapt')),
       rules: [{ min: 1, max: 20000 }]
+    },
+    {
+      key: 'numcomment',
+      type: 'input',
+      inputType: 'number',
+      label: '评论解析数量',
+      disabled: $or($not('switch'), $not($includes('sendContent', 'comment'))),
+      rules: [{ min: 1 }]
     }
   ]
 }

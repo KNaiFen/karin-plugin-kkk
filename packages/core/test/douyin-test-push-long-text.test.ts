@@ -83,7 +83,6 @@ vi.mock('@/module/db', () => ({
 
 vi.mock('@/module/utils/amagiClient', () => ({
   bilibiliFetcher: {
-    fetchDynamicCard: vi.fn(),
     fetchUserCard: vi.fn()
   },
   douyinFetcher: {

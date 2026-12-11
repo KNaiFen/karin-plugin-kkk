@@ -21,28 +21,16 @@ const state = vi.hoisted(() => {
       appUses.push({ path, handler })
       return undefined
     }),
-    checkPort: vi.fn(() => Promise.resolve(true)),
-    logger: {
-      error: vi.fn()
-    },
     amagiClientFactory: vi.fn(),
     createBilibiliRoutes: vi.fn(),
-    createDouyinRoutes: vi.fn(),
-    serverFactory: vi.fn(() => ({
-      use: vi.fn(),
-      listen: vi.fn(() => ({
-        on: vi.fn()
-      }))
-    }))
+    createDouyinRoutes: vi.fn()
   }
 })
 
 vi.mock('node-karin', () => ({
   app: {
     use: (...args: unknown[]) => state.karinAppUse(...args)
-  },
-  checkPort: (...args: unknown[]) => state.checkPort(...args),
-  logger: state.logger
+  }
 }))
 
 vi.mock('@ikenxuan/amagi', () => ({
@@ -51,22 +39,12 @@ vi.mock('@ikenxuan/amagi', () => ({
   createDouyinRoutes: (...args: unknown[]) => state.createDouyinRoutes(...args)
 }))
 
-vi.mock('node-karin/express', () => {
-  const factory = (() => state.serverFactory()) as any
-  factory.Router = () => state.router
-  factory.json = vi.fn(() => 'json-middleware')
-  factory.urlencoded = vi.fn(() => 'urlencoded-middleware')
-  return {
-    default: factory
+vi.mock('node-karin/express', () => ({
+  default: {
+    Router: () => state.router,
+    json: vi.fn(() => 'json-middleware'),
+    urlencoded: vi.fn(() => 'urlencoded-middleware')
   }
-})
-
-vi.mock('cors', () => ({
-  default: vi.fn(() => 'cors-middleware')
-}))
-
-vi.mock('http-proxy-middleware', () => ({
-  createProxyMiddleware: vi.fn(() => 'proxy-middleware')
 }))
 
 vi.mock('../src/module/server/api', () => ({

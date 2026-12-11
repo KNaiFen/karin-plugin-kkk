@@ -75,12 +75,6 @@ livePhotoSystem: oppo
 # 可选值：'video_and_livephoto'（生成并发送仿 iPhone Live Photo 播放效果的视频（播放三次，性能开销大，2C2G 服务器约 20s/张）+ 对应系统的实况图）、'video_only'（仅生成并发送仿 iPhone Live Photo 播放效果的视频（播放三次，性能开销大，2C2G 服务器约 20s/张））、'livephoto_only'（仅生成并发送对应系统的实况图）
 livePhotoMode: video_and_livephoto
 
-# 扫码登录时使用的地址类型，可选值：'lan'（局域网IP）、'external'（外部地址）
-qrLoginAddrType: lan
-
-# 外部访问地址（当 qrLoginAddrType 为 'external' 时使用，可以是公网IP或域名）
-qrLoginExternalAddr: ''
-
 # 解析总结配置
 summaryParse:
   # 是否启用解析总结模式

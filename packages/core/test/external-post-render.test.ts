@@ -157,26 +157,12 @@ vi.mock('@/module/utils/sharedCache', () => ({
 }))
 
 vi.mock('@/module/summaryParse/parsedPostCache', async () => {
-  const { resolveParsedPostFromResolvedLink } = await vi.importActual<any>('@/platform/resolveParsedPost/registry')
-  const { createExternalPostContentFromHtml } = await vi.importActual<any>('@/platform/externalPostCard')
+  const { resolveParsedPostFromResolvedLink } = await vi.importActual<typeof import('@/platform/resolveParsedPost/registry')>('@/platform/resolveParsedPost/registry')
   return {
-    resolveParsedPostWithCache: async (link: { platform: string, url: string }) => {
-      const parsedPost = await resolveParsedPostFromResolvedLink(link)
-      if (link.platform !== 'zhihu') {
-        return { parsedPost, cacheHit: false }
-      }
-
-      const detail = parsedPost.raw.detail
-      const html = detail.type === 'article' ? detail.article.content : detail.answer.content
-      const contentBlocks = createExternalPostContentFromHtml(html, detail.richContent.images)
-        .map((block: any) => block.type === 'html'
-          ? { type: 'html', html: block.html }
-          : block)
-      return {
-        parsedPost: { ...parsedPost, contentBlocks },
-        cacheHit: false
-      }
-    }
+    resolveParsedPostWithCache: async (link: Parameters<typeof resolveParsedPostFromResolvedLink>[0]) => ({
+      parsedPost: await resolveParsedPostFromResolvedLink(link),
+      cacheHit: false
+    })
   }
 })
 
@@ -213,6 +199,7 @@ vi.mock('../src/platform/zhihu/api', () => ({
 }))
 
 const { Heybox } = await import('../src/platform/heybox/heybox')
+const { fetchGithubRepositoryCompositeDetail } = await import('../src/platform/github/api')
 const { Tieba } = await import('../src/platform/tieba/tieba')
 const { Weibo } = await import('../src/platform/weibo/weibo')
 const { Zhihu } = await import('../src/platform/zhihu/zhihu')
@@ -329,6 +316,26 @@ describe('external post render cards', () => {
     state.config.zhihu.renderCard = { enable: true, includeImages: false }
   })
 
+  it.each([true, false])('gets GitHub repo metadata and optional README from one page (has README: %s)', async hasReadme => {
+    const url = 'https://github.com/example/repo'
+    state.axiosGet.mockResolvedValueOnce({
+      data: '<title>example/repo</title><meta property="og:description" content="说明">' +
+        (hasReadme ? '<article class="markdown-body"><p>README 内容</p></article>' : '')
+    })
+
+    const result = await fetchGithubRepositoryCompositeDetail({ type: 'repository', owner: 'example', repo: 'repo', url })
+
+    expect(state.axiosGet).toHaveBeenCalledExactlyOnceWith(url)
+    expect(result.source).toBe('html')
+    expect(result.repository).toMatchObject({ fullName: 'example/repo', description: '说明' })
+    if (hasReadme) {
+      expect(result.readmeHtml).toContain('README 内容')
+      expect(result.readmeHtmlSource).toBe('page')
+    } else {
+      expect(result.readmeHtml).toBeUndefined()
+    }
+  })
+
   it('renders Zhihu rich text and inline images in source order when info card is enabled', async () => {
     state.fetchZhihuDetail.mockResolvedValue({
       type: 'article',
@@ -337,14 +344,14 @@ describe('external post render cards', () => {
         id: '1',
         title: '知乎标题',
         author: { name: '知乎作者', avatarUrl: 'https://example.com/zhihu-avatar.jpg' },
-        content: '<p><strong>重点</strong>知乎正文</p><figure><img src="https://example.com/zhihu-1.jpg" /></figure><p>下一段</p>',
+        content: '<p><strong>重点</strong>知乎正文</p><noscript><img src="https://pic.zhimg.com/v2-1_b.jpg"></noscript><figure><img src="https://pic.zhimg.com/v2-1_b.jpg" data-original="https://pic.zhimg.com/v2-1_r.jpg?expires=12&amp;signature=abc" /></figure><p>下一段</p><noscript><img src="https://pic.zhimg.com/v2-2_hd.jpg"></noscript>',
         voteupCount: 10,
         commentCount: 2,
         ipInfo: '北京'
       },
       richContent: {
         text: '重点知乎正文\n下一段',
-        images: ['https://example.com/zhihu-1.jpg'],
+        images: ['https://pic.zhimg.com/v2-1_b.jpg', 'https://pic.zhimg.com/v2-2_hd.jpg'],
         lensIds: [],
         videos: []
       }
@@ -356,17 +363,36 @@ describe('external post render cards', () => {
     expectExternalPostRenderCalledWith(event, {
       platform: expect.objectContaining({ label: '知乎' }),
       title: '知乎标题',
-      images: ['https://example.com/zhihu-1.jpg'],
+      images: ['https://pic.zhimg.com/v2-1_r.jpg?expires=12&signature=abc', 'https://pic.zhimg.com/v2-2_hd.jpg'],
       content: [
         expect.objectContaining({ type: 'html', html: expect.stringContaining('<strong>重点</strong>') }),
-        { type: 'image', url: 'https://example.com/zhihu-1.jpg' },
-        expect.objectContaining({ type: 'html', html: expect.stringContaining('下一段') })
+        { type: 'image', url: 'https://pic.zhimg.com/v2-1_r.jpg?expires=12&signature=abc' },
+        expect.objectContaining({ type: 'html', html: expect.stringContaining('下一段') }),
+        { type: 'image', url: 'https://pic.zhimg.com/v2-2_hd.jpg' }
       ]
     })
     expect(replies).toEqual([['rendered-card']])
   })
 
-  it('renders Tieba text and images in source order when info card is enabled', async () => {
+  it('does not send original images or fallback text after a card delivery receipt times out', async () => {
+    state.fetchZhihuDetail.mockResolvedValue({
+      type: 'article',
+      url: 'https://zhuanlan.zhihu.com/p/1',
+      article: { title: '带图文章', author: { name: '知乎用户' }, content: '<img src="https://pic.zhimg.com/v2-1_r.jpg">' },
+      richContent: { text: '正文', images: ['https://pic.zhimg.com/v2-1_r.jpg'], videos: [] }
+    })
+    const { event } = createEvent()
+    event.reply.mockRejectedValueOnce(new Error('sendApi', { cause: '请求超时' }))
+    await new Zhihu(event, { type: 'article', articleId: '1', url: 'https://zhuanlan.zhihu.com/p/1' } as const).ZhihuHandler()
+    expect(event.reply).toHaveBeenCalledExactlyOnceWith(['rendered-card'])
+  })
+
+  it.each([[false, false], [true, true], [true, false]])('sends Tieba floor comments in order from one fetch including pid (render fails: %s, includeImages: %s)', async (renderFails, includeImages) => {
+    state.config.tieba.sendContent = ['info', 'image', 'comment']
+    if (renderFails) {
+      state.config.tieba.renderCard.includeImages = includeImages
+      state.render.mockRejectedValueOnce(new Error('渲染失败'))
+    }
     state.fetchTiebaDetail.mockResolvedValue({
       tid: '10772909650',
       url: 'https://tieba.baidu.com/p/10772909650',
@@ -379,11 +405,13 @@ describe('external post render cards', () => {
         { type: 'image', url: 'https://example.com/tieba-1.jpg' },
         { type: 'text', text: '贴吧第二段' }
       ],
-      comments: []
+      comments: [{ floor: 3, author: { name: '楼主' }, content: [{ type: 'text', text: '楼层评论' }], stats: { like: 1 } }]
     })
     const { event, replies } = createEvent()
 
-    await new Tieba(event, { type: 'post', tid: '10772909650', url: 'https://tieba.baidu.com/p/10772909650' } as any).TiebaHandler({ type: 'post', tid: '10772909650' } as any)
+    const data = { type: 'post' as const, tid: '10772909650', pid: '321' }
+    await new Tieba(event, data).TiebaHandler(data)
+    expect(state.fetchTiebaDetail).toHaveBeenCalledExactlyOnceWith(data.tid, data.pid)
 
     expectExternalPostRenderCalledWith(event, {
       platform: expect.objectContaining({ label: '贴吧' }),
@@ -395,10 +423,15 @@ describe('external post render cards', () => {
         { type: 'text', text: '贴吧第二段' }
       ]
     })
-    expect(replies).toEqual([['rendered-card']])
+    const comments = '【贴吧评论】贴吧标题\n3楼 楼主 (1赞)：楼层评论'
+    expect(replies).toEqual(renderFails
+      ? [expect.stringContaining('贴吧标题'), comments, { type: 'image', url: 'https://example.com/tieba-1.jpg' }]
+      : [['rendered-card'], comments])
   })
 
-  it('renders Heybox text and images in source order when info card is enabled', async () => {
+  it.each([false, true])('sends Heybox images and comments in order from one fetch (render fails: %s)', async renderFails => {
+    state.config.heybox.sendContent = ['info', 'image', 'comment']
+    if (renderFails) state.render.mockRejectedValueOnce(new Error('渲染失败'))
     state.fetchHeyboxDetail.mockResolvedValue({
       linkId: '77f871fa97e9',
       url: 'https://www.xiaoheihe.cn/app/bbs/link/77f871fa97e9',
@@ -412,12 +445,15 @@ describe('external post render cards', () => {
       ],
       images: ['https://example.com/heybox-1.jpg'],
       stats: { view: 1, like: 2, comment: 3, share: 4, collect: 5 },
-      comments: [],
+      comments: [{ author: { name: '读者' }, content: [{ type: 'text', text: '热评' }], stats: { like: 3, reply: 1 } }],
       raw: {}
     })
     const { event, replies } = createEvent()
 
-    await new Heybox(event, { type: 'link', link_id: '77f871fa97e9' } as any).HeyboxHandler()
+    await new Heybox(event, { type: 'link', link_id: '77f871fa97e9' }).HeyboxHandler()
+    expect(state.fetchHeyboxDetail).toHaveBeenCalledExactlyOnceWith({
+      linkId: '77f871fa97e9', cookie: 'x_xhh_tokenid=token;'
+    })
 
     expectExternalPostRenderCalledWith(event, {
       platform: expect.objectContaining({ label: '小黑盒' }),
@@ -429,7 +465,10 @@ describe('external post render cards', () => {
         { type: 'text', text: '小黑盒第二段' }
       ]
     })
-    expect(replies).toEqual([['rendered-card']])
+    const comments = '小黑盒热评（1）\n1. 读者：热评（赞 3 / 回复 1）'
+    expect(replies).toEqual(renderFails
+      ? [expect.stringContaining('小黑盒标题'), { type: 'image', url: 'https://example.com/heybox-1.jpg' }, comments]
+      : [['rendered-card'], comments])
   })
 
   it('renders Weibo post and repost content when info card is enabled', async () => {

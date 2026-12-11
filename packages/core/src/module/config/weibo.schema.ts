@@ -6,7 +6,7 @@ import { $includes, $not, $or } from './schema'
 
 export const weiboConfigSchema: SectionSchema = {
   key: 'weibo',
-  title: '微博相关',
+  title: '微博解析设置',
   subtitle: '此处为微博相关的用户偏好设置',
   fields: [
     {
@@ -28,6 +28,7 @@ export const weiboConfigSchema: SectionSchema = {
         { label: '视频文件', value: 'video' }
       ]
     },
+    { type: 'divider', title: '渲染图卡片' },
     {
       key: 'renderCard.enable',
       type: 'switch',
@@ -42,6 +43,7 @@ export const weiboConfigSchema: SectionSchema = {
       description: '仅在渲染图发送模式下生效，开启后会把解析出的原图并入同一个图片合集',
       disabled: $or($not('switch'), $not($includes('sendContent', 'info')), $not('renderCard.enable'))
     },
+    { type: 'divider', title: '纯链接补发标题' },
     {
       key: 'plainTitleReply.switch',
       type: 'switch',

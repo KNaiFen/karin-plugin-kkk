@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import util from 'node:util'
 
 import Client, { type Result } from '@ikenxuan/amagi'
@@ -10,6 +11,11 @@ import { retryWithGuestCookieRecovery } from './GuestCookieRecovery'
 import { buildConfiguredRequestOptions } from './RequestConfig'
 
 type AmagiClient = ReturnType<typeof Client>
+
+const skipGuestCookieRecovery = new AsyncLocalStorage<boolean>()
+
+export const runWithoutGuestCookieRecovery = <T>(fn: () => Promise<T>): Promise<T> =>
+  skipGuestCookieRecovery.run(true, fn)
 
 const summarizeTraceValue = (value: unknown, depth = 0): unknown => {
   if (value === null || value === undefined) return value
@@ -234,7 +240,7 @@ export class AmagiBase {
               const platform = resolveGuestCookiePlatform(nextPath)
               const isFetcherMethod = nextPath[1] === 'fetcher' && typeof prop === 'string'
 
-              if (!platform || !isFetcherMethod) {
+              if (!platform || !isFetcherMethod || skipGuestCookieRecovery.getStore()) {
                 try {
                   return await invoke()
                 } catch (error) {
@@ -313,30 +319,10 @@ export const softFetch = async <T>(
   }
 }
 
-/** 获取已初始化的解析库实例（单例） */
-const createLiveProxy = <T extends object>(getter: () => T): T => {
-  return new Proxy({} as T, {
-    get (_target, prop: string | symbol) {
-      const current = getter()
-      const value = Reflect.get(current, prop)
-
-      if (typeof value === 'function') {
-        return value.bind(current)
-      }
-
-      if (value && typeof value === 'object') {
-        return createLiveProxy(() => Reflect.get(getter(), prop) as T)
-      }
-
-      return value
-    }
-  })
-}
-
 const amagiClientInstance = new AmagiBase()
 
 /** 导出 Amagi Client 实例 */
-export const amagiClient: AmagiClient = createLiveProxy(() => amagiClientInstance.amagi)
+export const amagiClient: AmagiClient = amagiClientInstance.amagi
 
 /**
  * 重载 Amagi 配置

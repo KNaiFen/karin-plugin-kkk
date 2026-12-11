@@ -7,7 +7,7 @@ import sqlite3, { sqlite3 as sqlite3Types } from 'node-karin/sqlite3'
 
 import { Root } from '@/module/utils'
 
-import { MigrationManager } from './migration'
+import { sqliteQueries } from './sqlite'
 
 /**
  * 解析统计接口 - 存储各平台解析统计数据
@@ -66,12 +66,11 @@ interface GlobalStatistics {
 /** 统计数据库操作类 */
 export class StatisticsDBBase {
   private db!: sqlite3Types['Database']
+  private queries!: ReturnType<typeof sqliteQueries>
   private dbPath: string
-  private migrationManager: MigrationManager
 
   constructor () {
     this.dbPath = path.join(`${karinPathBase}/${Root.pluginName}/data`, 'statistics.db')
-    this.migrationManager = new MigrationManager(this.dbPath)
   }
 
   /**
@@ -83,8 +82,9 @@ export class StatisticsDBBase {
       logger.debug('[StatisticsDB] 正在连接数据库...')
 
       // 创建数据库连接
-      fs.mkdirSync(path.dirname(this.dbPath), { recursive: true })
+      await fs.promises.mkdir(path.dirname(this.dbPath), { recursive: true })
       this.db = new sqlite3.Database(this.dbPath)
+      this.queries = sqliteQueries(this.db)
 
       // 创建表结构
       await this.createTables()
@@ -100,6 +100,7 @@ export class StatisticsDBBase {
       logger.debug(logger.green('--------------------------[StatisticsDB] 初始化数据库完成--------------------------'))
     } catch (error) {
       logger.error('[StatisticsDB] 数据库初始化失败:', error)
+      await this.close().catch(closeError => logger.error('[StatisticsDB] 关闭数据库失败:', closeError))
       throw error
     }
 
@@ -144,7 +145,7 @@ export class StatisticsDBBase {
     ]
 
     for (const query of queries) {
-      await this.runQuery(query)
+      await this.queries.runQuery(query)
     }
   }
 
@@ -154,62 +155,17 @@ export class StatisticsDBBase {
   private async initGlobalStatistics (): Promise<void> {
     const keys = ['totalGroups', 'totalParses']
     for (const key of keys) {
-      const exists = await this.getQuery<GlobalStatistics>(
+      const exists = await this.queries.getQuery<GlobalStatistics>(
         'SELECT * FROM GlobalStatistics WHERE key = ?',
         [key]
       )
       if (!exists) {
-        await this.runQuery(
+        await this.queries.runQuery(
           'INSERT INTO GlobalStatistics (key, value, updatedAt) VALUES (?, ?, ?)',
           [key, '0', new Date().toISOString()]
         )
       }
     }
-  }
-
-  /**
-   * 执行SQL查询
-   */
-  private runQuery (sql: string, params: any[] = []): Promise<any> {
-    return new Promise((resolve, reject) => {
-      this.db.run(sql, params, function (err) {
-        if (err) {
-          reject(err)
-        } else {
-          resolve({ lastID: this.lastID, changes: this.changes })
-        }
-      })
-    })
-  }
-
-  /**
-   * 执行SQL查询并获取单个结果
-   */
-  private getQuery<T>(sql: string, params: any[] = []): Promise<T | undefined> {
-    return new Promise((resolve, reject) => {
-      this.db.get(sql, params, (err, row) => {
-        if (err) {
-          reject(err)
-        } else {
-          resolve(row as T)
-        }
-      })
-    })
-  }
-
-  /**
-   * 执行SQL查询并获取所有结果
-   */
-  private allQuery<T>(sql: string, params: any[] = []): Promise<T[]> {
-    return new Promise((resolve, reject) => {
-      this.db.all(sql, params, (err, rows) => {
-        if (err) {
-          reject(err)
-        } else {
-          resolve(rows as T[])
-        }
-      })
-    })
   }
 
   /**
@@ -221,12 +177,12 @@ export class StatisticsDBBase {
   async recordParse (groupId: string, userId: string, platform: 'douyin' | 'bilibili' | 'kuaishou' | 'xiaohongshu'): Promise<void> {
     const now = new Date().toISOString()
     const today = new Date().toISOString().split('T')[0]
-    const groupHadStats = await this.getQuery<{ count: number }>(
+    const groupHadStats = await this.queries.getQuery<{ count: number }>(
       'SELECT COUNT(*) as count FROM ParseStatistics WHERE groupId = ? LIMIT 1',
       [groupId]
     )
 
-    await this.runQuery(
+    await this.queries.runQuery(
       `INSERT INTO ParseStatistics (groupId, userId, platform, parseCount, createdAt, updatedAt)
        VALUES (?, ?, ?, 1, ?, ?)
        ON CONFLICT(groupId, userId, platform)
@@ -254,7 +210,7 @@ export class StatisticsDBBase {
     const now = new Date().toISOString()
 
     try {
-      await this.runQuery(
+      await this.queries.runQuery(
         `INSERT INTO ParseHistory (date, totalParses, douyin, bilibili, kuaishou, xiaohongshu, createdAt)
          VALUES (?, 1, ?, ?, ?, ?, ?)
          ON CONFLICT(date)
@@ -276,7 +232,7 @@ export class StatisticsDBBase {
    * @param days 天数，默认30天
    */
   async getRecentHistory (days: number = 30): Promise<ParseHistory[]> {
-    return await this.allQuery<ParseHistory>(
+    return await this.queries.allQuery<ParseHistory>(
       'SELECT * FROM ParseHistory ORDER BY date DESC LIMIT ?',
       [days]
     )
@@ -288,7 +244,7 @@ export class StatisticsDBBase {
   async syncHistoryFromStats (): Promise<void> {
     try {
       // 检查 ParseHistory 表是否为空
-      const historyCount = await this.getQuery<{ count: number }>(
+      const historyCount = await this.queries.getQuery<{ count: number }>(
         'SELECT COUNT(*) as count FROM ParseHistory'
       )
 
@@ -328,7 +284,7 @@ export class StatisticsDBBase {
       for (const [date, platforms] of dateMap.entries()) {
         const totalParses = platforms.douyin + platforms.bilibili + platforms.kuaishou + platforms.xiaohongshu
         
-        await this.runQuery(
+        await this.queries.runQuery(
           'INSERT OR IGNORE INTO ParseHistory (date, totalParses, douyin, bilibili, kuaishou, xiaohongshu, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
           [date, totalParses, platforms.douyin, platforms.bilibili, platforms.kuaishou, platforms.xiaohongshu, new Date().toISOString()]
         )
@@ -345,7 +301,7 @@ export class StatisticsDBBase {
    * @param groupId 群组ID
    */
   async getGroupStatistics (groupId: string): Promise<ParseStatistics[]> {
-    return await this.allQuery<ParseStatistics>(
+    return await this.queries.allQuery<ParseStatistics>(
       'SELECT * FROM ParseStatistics WHERE groupId = ? ORDER BY platform, userId',
       [groupId]
     )
@@ -356,7 +312,7 @@ export class StatisticsDBBase {
    * @param groupId 群组ID
    */
   async getGroupUniqueUsers (groupId: string): Promise<number> {
-    const result = await this.getQuery<{ count: number }>(
+    const result = await this.queries.getQuery<{ count: number }>(
       'SELECT COUNT(DISTINCT userId) as count FROM ParseStatistics WHERE groupId = ?',
       [groupId]
     )
@@ -367,7 +323,7 @@ export class StatisticsDBBase {
    * 获取全局唯一用户数
    */
   async getTotalUniqueUsers (): Promise<number> {
-    const result = await this.getQuery<{ count: number }>(
+    const result = await this.queries.getQuery<{ count: number }>(
       'SELECT COUNT(DISTINCT userId) as count FROM ParseStatistics'
     )
     return result?.count || 0
@@ -377,7 +333,7 @@ export class StatisticsDBBase {
    * 获取所有群组的解析统计
    */
   async getAllStatistics (): Promise<ParseStatistics[]> {
-    return await this.allQuery<ParseStatistics>(
+    return await this.queries.allQuery<ParseStatistics>(
       'SELECT * FROM ParseStatistics ORDER BY groupId, platform'
     )
   }
@@ -387,7 +343,7 @@ export class StatisticsDBBase {
    * @param platform 平台类型
    */
   async getPlatformTotalParses (platform: 'douyin' | 'bilibili' | 'kuaishou' | 'xiaohongshu'): Promise<number> {
-    const result = await this.getQuery<{ total: number }>(
+    const result = await this.queries.getQuery<{ total: number }>(
       'SELECT SUM(parseCount) as total FROM ParseStatistics WHERE platform = ?',
       [platform]
     )
@@ -398,7 +354,7 @@ export class StatisticsDBBase {
    * 获取总群组数
    */
   async getTotalGroups (): Promise<number> {
-    const result = await this.getQuery<{ count: number }>(
+    const result = await this.queries.getQuery<{ count: number }>(
       'SELECT COUNT(DISTINCT groupId) as count FROM ParseStatistics'
     )
     return result?.count || 0
@@ -408,7 +364,7 @@ export class StatisticsDBBase {
    * 获取总解析次数
    */
   async getTotalParses (): Promise<number> {
-    const result = await this.getQuery<GlobalStatistics>(
+    const result = await this.queries.getQuery<GlobalStatistics>(
       'SELECT value FROM GlobalStatistics WHERE key = ?',
       ['totalParses']
     )
@@ -420,7 +376,7 @@ export class StatisticsDBBase {
    */
   private async incrementTotalGroups (): Promise<void> {
     const totalGroups = await this.getTotalGroups()
-    await this.runQuery(
+    await this.queries.runQuery(
       'UPDATE GlobalStatistics SET value = ?, updatedAt = ? WHERE key = ?',
       [totalGroups.toString(), new Date().toISOString(), 'totalGroups']
     )
@@ -430,7 +386,7 @@ export class StatisticsDBBase {
    * 增加总解析次数
    */
   private async incrementTotalParses (): Promise<void> {
-    await this.runQuery(
+    await this.queries.runQuery(
       'UPDATE GlobalStatistics SET value = value + 1, updatedAt = ? WHERE key = ?',
       [new Date().toISOString(), 'totalParses']
     )
@@ -464,5 +420,18 @@ export class StatisticsDBBase {
       totalParses,
       platformStats
     }
+  }
+
+  /**
+   * 关闭数据库连接
+   */
+  async close (): Promise<void> {
+    if (!this.db) return
+    await new Promise<void>((resolve, reject) => {
+      this.db.close((err) => {
+        if (err) reject(err)
+        else resolve()
+      })
+    })
   }
 }

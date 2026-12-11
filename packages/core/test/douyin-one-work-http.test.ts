@@ -1,14 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const DOUYIN_HTML_IOS_USER_AGENT = 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1 Edg/132.0.0.0'
 const DESKTOP_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'
 
 const state = vi.hoisted(() => ({
-  cacheRoot: `/tmp/douyin-one-work-http-${process.pid}-${Math.random().toString(16).slice(2)}`,
+  cacheRoot: '',
   douyinCookie: '',
   axiosGet: vi.fn(),
   fetchDouyinHtmlWorkByBrowser: vi.fn(),
   parseWork: vi.fn(),
+  runWithoutGuestCookieRecovery: vi.fn((fn: () => Promise<unknown>) => fn()),
+  resolveDouyinDownloadUrlCandidates: vi.fn(),
   logger: {
     warn: vi.fn(),
     info: vi.fn(),
@@ -18,6 +24,8 @@ const state = vi.hoisted(() => ({
   recordFailureTraceStep: vi.fn(),
   persistFailureTrace: vi.fn()
 }))
+
+state.cacheRoot = path.join(os.tmpdir(), `douyin-one-work-http-${process.pid}-${Math.random().toString(16).slice(2)}`)
 
 vi.mock('node-karin', () => ({
   logger: state.logger
@@ -49,12 +57,12 @@ vi.mock('@/module/utils/Common', () => ({
   Common: {
     tempDri: {
       cache: {
-        root: `${state.cacheRoot}/`,
-        parsedPost: `${state.cacheRoot}/parsed-post/`,
-        workBundle: `${state.cacheRoot}/work-bundle/`,
-        media: `${state.cacheRoot}/media/`,
-        renderAssets: `${state.cacheRoot}/render-assets/`,
-        derived: `${state.cacheRoot}/derived/`
+        get root () { return `${state.cacheRoot}/` },
+        get parsedPost () { return `${state.cacheRoot}/parsed-post/` },
+        get workBundle () { return `${state.cacheRoot}/work-bundle/` },
+        get media () { return `${state.cacheRoot}/media/` },
+        get renderAssets () { return `${state.cacheRoot}/render-assets/` },
+        get derived () { return `${state.cacheRoot}/derived/` }
       }
     }
   }
@@ -66,6 +74,7 @@ vi.mock('@/module/utils/ErrorTrace', () => ({
 }))
 
 vi.mock('@/module/utils/amagiClient', () => ({
+  runWithoutGuestCookieRecovery: state.runWithoutGuestCookieRecovery,
   amagiClient: {
     douyin: {
       fetcher: {
@@ -79,7 +88,13 @@ vi.mock('@/module/utils/DouyinBrowserFallback', () => ({
   fetchDouyinHtmlWorkByBrowser: (...args: unknown[]) => state.fetchDouyinHtmlWorkByBrowser(...args)
 }))
 
+vi.mock('../src/platform/douyin/downloadUrls', () => ({
+  resolveDouyinDownloadUrlCandidates: (...args: unknown[]) => state.resolveDouyinDownloadUrlCandidates(...args)
+}))
+
 const { fetchDouyinOneWork } = await import('../src/platform/douyin/oneWork')
+const { getDouyinPlayableVideoUrl } = await import('../src/platform/douyin/workType')
+const { parseDouyinHtmlWork } = await import('../src/platform/douyin/html')
 
 const html = `
   <script>
@@ -94,10 +109,15 @@ const incompleteHtml = `
 `
 
 describe('fetchDouyinOneWork HTTP html request', () => {
+  afterAll(() => {
+    fs.rmSync(state.cacheRoot, { recursive: true, force: true })
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     state.douyinCookie = ''
     state.parseWork.mockRejectedValue(new Error('skip enrichment'))
+    state.resolveDouyinDownloadUrlCandidates.mockResolvedValue({ videoUrl: '', backupUrls: [] })
     state.axiosGet.mockResolvedValue({
       data: html,
       request: {
@@ -139,7 +159,92 @@ describe('fetchDouyinOneWork HTTP html request', () => {
     expect(state.persistFailureTrace).not.toHaveBeenCalled()
   })
 
-  it('persists a recovered trace when html-first data is incomplete and enrichment fails', async () => {
+  it('replaces obsolete share-page wrappers with detail CDN sources before choosing download quality', async () => {
+    const awemeId = '7681623817793342771'
+    const mediaId = 'v02033g10000dad9obnog65v0t8thf60'
+    const wrapperUrl = `https://aweme.snssdk.com/aweme/v1/playwm/?video_id=${mediaId}&ratio=720p&line=0`
+    const directUrl = 'https://example.com/detail-video.mp4'
+    const video = {
+      duration: 19343,
+      width: 720,
+      height: 1280,
+      play_addr: { uri: mediaId, url_list: [wrapperUrl], width: 720, height: 1280 },
+      cover: { url_list: ['https://example.com/cover.jpg'] }
+    }
+    const item = {
+      aweme_id: awemeId,
+      aweme_type: 0,
+      desc: '分享页标题',
+      share_url: `https://m.douyin.com/share/video/${awemeId}`,
+      author: { nickname: '作者' },
+      statistics: { digg_count: 1 },
+      video
+    }
+    const detailVideo = {
+      ...video,
+      play_addr: { ...video.play_addr, url_list: [directUrl] },
+      bit_rate: [{
+        format: 'mp4',
+        FPS: 30,
+        gear_name: 'h264_720',
+        play_addr: { ...video.play_addr, url_list: [directUrl], data_size: 1234567 }
+      }]
+    }
+    state.axiosGet.mockResolvedValueOnce({
+      data: `<script>window._ROUTER_DATA = ${JSON.stringify({
+        loaderData: { 'video_(id)/page': { videoInfoRes: { item_list: [item] } } }
+      })}</script>`
+    })
+    state.parseWork.mockResolvedValueOnce({
+      data: { aweme_detail: { ...item, desc: '详情标题', video: detailVideo } }
+    })
+
+    const result = await fetchDouyinOneWork({
+      type: 'one_work', aweme_id: awemeId, typeHint: 'video'
+    })
+
+    expect(state.parseWork).toHaveBeenCalledTimes(1)
+    expect(state.fetchDouyinHtmlWorkByBrowser).not.toHaveBeenCalled()
+    expect(result.workData.data.aweme_detail.desc).toBe('分享页标题')
+    expect(result.workData.data.aweme_detail.video.bit_rate).toEqual(detailVideo.bit_rate)
+    expect(getDouyinPlayableVideoUrl(result.workData.data.aweme_detail.video)).toBe(directUrl)
+  })
+
+  it('recovers a working share-page wrapper when detail enrichment fails', async () => {
+    const awemeId = '7705782767266612453'
+    const wrapperUrl = 'https://aweme.snssdk.com/aweme/v1/playwm/?video_id=v2700fgi0000dbo6vgfog65sjmoqrr6g&ratio=720p&line=0'
+    const directUrl = 'https://example.com/recovered-video.mp4'
+    const item = {
+      aweme_id: awemeId, aweme_type: 4, desc: '视频标题',
+      author: { nickname: '作者' }, statistics: { digg_count: 1 },
+      video: {
+        duration: 13034, width: 2560, height: 1440, bit_rate: null,
+        play_addr: { uri: 'v2700fgi0000dbo6vgfog65sjmoqrr6g', url_list: [wrapperUrl] },
+        cover: { url_list: ['https://example.com/cover.jpg'] }
+      }
+    }
+    const page = `<script>window._ROUTER_DATA = ${JSON.stringify({
+      loaderData: { 'video_(id)/page': { videoInfoRes: { item_list: [item] } } }
+    })}</script>`
+    state.axiosGet.mockResolvedValueOnce({ data: page })
+    state.resolveDouyinDownloadUrlCandidates.mockResolvedValueOnce({
+      videoUrl: directUrl, backupUrls: [wrapperUrl]
+    })
+
+    const result = await fetchDouyinOneWork({ type: 'one_work', aweme_id: awemeId, typeHint: 'video' })
+
+    expect(state.parseWork).toHaveBeenCalledTimes(1)
+    expect(state.resolveDouyinDownloadUrlCandidates).toHaveBeenCalledWith(
+      expect.any(Object), expect.objectContaining({ networkOptions: { proxy: false } })
+    )
+    expect(state.fetchDouyinHtmlWorkByBrowser).not.toHaveBeenCalled()
+    expect(result.source).toBe('html')
+    expect(result.htmlWork.video?.playUrl).toBe(directUrl)
+    expect(getDouyinPlayableVideoUrl(result.workData.data.aweme_detail.video)).toBe(directUrl)
+    expect(result.workData.data.aweme_detail.video.bit_rate[0].play_addr.url_list[0]).toBe(directUrl)
+  })
+
+  it('recovers through the browser when html-first media is incomplete and enrichment fails', async () => {
     const awemeId = '7657916175708779686'
     state.axiosGet.mockResolvedValueOnce({
       data: incompleteHtml.replaceAll('7657916175708779685', awemeId),
@@ -149,8 +254,11 @@ describe('fetchDouyinOneWork HTTP html request', () => {
         }
       }
     })
+    state.fetchDouyinHtmlWorkByBrowser.mockResolvedValueOnce(parseDouyinHtmlWork(
+      html.replaceAll('7657916175708779685', awemeId)
+    ))
 
-    await fetchDouyinOneWork({
+    const result = await fetchDouyinOneWork({
       type: 'one_work',
       aweme_id: awemeId,
       typeHint: 'video',
@@ -162,11 +270,33 @@ describe('fetchDouyinOneWork HTTP html request', () => {
       extra: expect.objectContaining({
         platform: 'douyin',
         stage: 'one_work',
-        recoveryStage: 'html-enrichment-degraded',
+        recoveryStage: 'browser-html-fallback',
         awemeId
       })
     }))
     expect(state.parseWork).toHaveBeenCalledTimes(1)
+    expect(state.runWithoutGuestCookieRecovery).not.toHaveBeenCalled()
+    expect(state.fetchDouyinHtmlWorkByBrowser).toHaveBeenCalledTimes(1)
+    expect(result.source).toBe('browser')
+    expect(getDouyinPlayableVideoUrl(result.workData.data.aweme_detail.video)).toBe('https://example.com/video.mp4')
+  })
+
+  it('does not cache wrappers after failed detail enrichment and failed browser recovery', async () => {
+    const awemeId = '7681623817793342772'
+    const wrapperUrl = 'https://aweme.snssdk.com/aweme/v1/playwm/?video_id=v02033g10000dad9obnog65v0t8thf60&ratio=720p&line=0'
+    const wrapperHtml = html.replaceAll('7657916175708779685', awemeId)
+      .replace('https://example.com/video.mp4', wrapperUrl)
+    state.axiosGet.mockResolvedValue({ data: wrapperHtml })
+    state.resolveDouyinDownloadUrlCandidates.mockResolvedValue({ videoUrl: wrapperUrl, backupUrls: [] })
+    state.fetchDouyinHtmlWorkByBrowser.mockRejectedValue(new Error('等待 Douyin 浏览器页面 HTML 解析超时'))
+    const idData = { type: 'one_work', aweme_id: awemeId, typeHint: 'video' } as const
+
+    await expect(fetchDouyinOneWork(idData)).rejects.toThrow('等待 Douyin 浏览器页面 HTML 解析超时')
+    await expect(fetchDouyinOneWork(idData)).rejects.toThrow('等待 Douyin 浏览器页面 HTML 解析超时')
+
+    expect(state.axiosGet).toHaveBeenCalledTimes(2)
+    expect(state.parseWork).toHaveBeenCalledTimes(2)
+    expect(state.fetchDouyinHtmlWorkByBrowser).toHaveBeenCalledTimes(2)
   })
 
   it('uses the hidden page audio for note bgm without requesting detail enrichment', async () => {
@@ -392,8 +522,8 @@ describe('fetchDouyinOneWork HTTP html request', () => {
     }))
   })
 
-  it('enriches note works when html-first has music metadata but no playable bgm url', async () => {
-    const awemeId = '7658665604254507365'
+  it.each([false, true])('enriches notes missing a playable BGM (incomplete live image: %s)', async incompleteLiveImage => {
+    const awemeId = incompleteLiveImage ? '7658665604254507366' : '7658665604254507365'
     const routerData = {
       loaderData: {
         'note_(id)/page': {
@@ -427,7 +557,7 @@ describe('fetchDouyinOneWork HTTP html request', () => {
                 download_url_list: ['https://example.com/note-static-1.jpg'],
                 width: 1080,
                 height: 1440,
-                clip_type: 2
+                clip_type: incompleteLiveImage ? 5 : 2
               }, {
                 url_list: [
                   'https://example.com/note-static-2.jpg',
@@ -526,6 +656,7 @@ describe('fetchDouyinOneWork HTTP html request', () => {
     expect(result.source).toBe('html')
     expect(result.htmlWork.subtype).toBe('image')
     expect(state.parseWork).toHaveBeenCalledTimes(1)
+    expect(state.runWithoutGuestCookieRecovery).toHaveBeenCalledTimes(incompleteLiveImage ? 0 : 1)
     expect(state.parseWork).toHaveBeenCalledWith(expect.objectContaining({
       aweme_id: awemeId,
       typeMode: 'strict'

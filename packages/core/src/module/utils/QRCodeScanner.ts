@@ -277,14 +277,12 @@ export class QRCodeScanner {
     regionName: string
   ): string | null {
     const strategies = [
-      { name: '默认', enhance: false, binarize: false, sharpen: false, options: undefined },
-      { name: '二值化', enhance: false, binarize: true, sharpen: false, options: undefined },
-      { name: '锐化', enhance: false, binarize: false, sharpen: true, options: undefined },
-      { name: '增强对比度', enhance: true, binarize: false, sharpen: false, options: undefined },
-      { name: '增强+二值化', enhance: true, binarize: true, sharpen: false, options: undefined },
-      { name: '锐化+二值化', enhance: false, binarize: true, sharpen: true, options: undefined },
-      { name: 'attemptBoth', enhance: false, binarize: false, sharpen: false, options: { inversionAttempts: 'attemptBoth' as const } },
-      { name: '二值化+attemptBoth', enhance: false, binarize: true, sharpen: false, options: { inversionAttempts: 'attemptBoth' as const } }
+      { name: '默认', enhance: false, binarize: false, sharpen: false },
+      { name: '二值化', enhance: false, binarize: true, sharpen: false },
+      { name: '锐化', enhance: false, binarize: false, sharpen: true },
+      { name: '增强对比度', enhance: true, binarize: false, sharpen: false },
+      { name: '增强+二值化', enhance: true, binarize: true, sharpen: false },
+      { name: '锐化+二值化', enhance: false, binarize: true, sharpen: true }
     ]
 
     for (const strategy of strategies) {
@@ -303,7 +301,7 @@ export class QRCodeScanner {
           processedData = this.binarize(processedData)
         }
 
-        const code = jsQR(processedData.data, processedData.width, processedData.height, strategy.options)
+        const code = jsQR(processedData.data, processedData.width, processedData.height)
 
         if (code && code.data) {
           logger.debug(`✓ 成功识别二维码 [区域: ${regionName}] [策略: ${strategy.name}]`)
@@ -506,105 +504,19 @@ export class QRCodeScanner {
       const mediumBlock = Math.min(600, Math.floor(Math.min(width, height) * 0.5)) // 中块
       const largeBlock = Math.min(800, Math.floor(Math.max(width, height) * 0.6)) // 大块
 
-      // 1. 四个角 - 使用小块优先扫描（二维码最常出现的位置，且通常较小）
-      logger.debug('添加四角小块扫描区域（优先）')
-      // 左上角 - 小块
-      scanRegions.push({
-        name: '左上角-小',
-        x: 0,
-        y: 0,
-        w: Math.min(smallBlock, width),
-        h: Math.min(smallBlock, height)
-      })
-      // 右上角 - 小块（紧贴右边缘）
-      scanRegions.push({
-        name: '右上角-小',
-        x: Math.max(0, width - smallBlock),
-        y: 0,
-        w: Math.min(smallBlock, width),
-        h: Math.min(smallBlock, height)
-      })
-      // 左下角 - 小块
-      scanRegions.push({
-        name: '左下角-小',
-        x: 0,
-        y: Math.max(0, height - smallBlock),
-        w: Math.min(smallBlock, width),
-        h: Math.min(smallBlock, height)
-      })
-      // 右下角 - 小块
-      scanRegions.push({
-        name: '右下角-小',
-        x: Math.max(0, width - smallBlock),
-        y: Math.max(0, height - smallBlock),
-        w: Math.min(smallBlock, width),
-        h: Math.min(smallBlock, height)
-      })
-
-      // 2. 四个角 - 中等块
-      logger.debug('添加四角中块扫描区域')
-      scanRegions.push({
-        name: '左上角-中',
-        x: 0,
-        y: 0,
-        w: Math.min(mediumBlock, width),
-        h: Math.min(mediumBlock, height)
-      })
-      scanRegions.push({
-        name: '右上角-中',
-        x: Math.max(0, width - mediumBlock),
-        y: 0,
-        w: Math.min(mediumBlock, width),
-        h: Math.min(mediumBlock, height)
-      })
-      scanRegions.push({
-        name: '左下角-中',
-        x: 0,
-        y: Math.max(0, height - mediumBlock),
-        w: Math.min(mediumBlock, width),
-        h: Math.min(mediumBlock, height)
-      })
-      scanRegions.push({
-        name: '右下角-中',
-        x: Math.max(0, width - mediumBlock),
-        y: Math.max(0, height - mediumBlock),
-        w: Math.min(mediumBlock, width),
-        h: Math.min(mediumBlock, height)
-      })
-
-      // 3. 四个角 - 大块（作为后备）
-      logger.debug('添加四角大块扫描区域')
-      const blockW = Math.min(largeBlock, width)
-      const blockH = Math.min(largeBlock, height)
-
-      scanRegions.push({
-        name: '左上角-大',
-        x: 0,
-        y: 0,
-        w: blockW,
-        h: blockH
-      })
-      scanRegions.push({
-        name: '右上角-大',
-        x: Math.max(0, width - blockW),
-        y: 0,
-        w: blockW,
-        h: blockH
-      })
-      scanRegions.push({
-        name: '左下角-大',
-        x: 0,
-        y: Math.max(0, height - blockH),
-        w: blockW,
-        h: blockH
-      })
-      scanRegions.push({
-        name: '右下角-大',
-        x: Math.max(0, width - blockW),
-        y: Math.max(0, height - blockH),
-        w: blockW,
-        h: blockH
-      })
+      const corners = [
+        { name: '左上角', right: false, bottom: false },
+        { name: '右上角', right: true, bottom: false },
+        { name: '左下角', right: false, bottom: true },
+        { name: '右下角', right: true, bottom: true }
+      ]
+      for (const [size, block] of [['小', smallBlock], ['中', mediumBlock], ['大', largeBlock]] as const) {
+        const w = Math.min(block, width)
+        const h = Math.min(block, height)
+        for (const { name, right, bottom } of corners) {
+          scanRegions.push({ name: `${name}-${size}`, x: right ? width - w : 0, y: bottom ? height - h : 0, w, h })
+        }
+      }
 
       // 4. 顶部和底部中间
       if (width > mediumBlock * 1.5) {

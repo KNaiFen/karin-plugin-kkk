@@ -102,13 +102,31 @@ const resolvePlatformSlug = () => {
   throw new Error(`当前平台暂不支持自动下载 Chrome for Testing: ${os.platform()}_${os.arch()}`)
 }
 
-const resolveExtractedExecutablePath = (installDir, browser, platformSlug) => {
-  if (browser !== 'chrome-headless-shell') {
-    throw new Error('手动下载兜底只支持 chrome-headless-shell')
+const resolveManualBrowserTarget = (browser) => {
+  if (browser === 'chrome-headless-shell') {
+    return {
+      artifactName: 'chrome-headless-shell',
+      executableName: process.platform === 'win32' ? 'chrome-headless-shell.exe' : 'chrome-headless-shell'
+    }
   }
 
-  const executableName = process.platform === 'win32' ? 'chrome-headless-shell.exe' : 'chrome-headless-shell'
-  return path.join(installDir, `chrome-headless-shell-${platformSlug}`, executableName)
+  if (browser === 'chrome' || browser === 'chromium') {
+    return {
+      artifactName: 'chrome',
+      executableName: process.platform === 'win32'
+        ? 'chrome.exe'
+        : process.platform === 'darwin'
+          ? path.join('Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing')
+          : 'chrome'
+    }
+  }
+
+  throw new Error(`手动下载兜底暂不支持该浏览器类型: ${browser}`)
+}
+
+const resolveExtractedExecutablePath = (installDir, browser, platformSlug) => {
+  const target = resolveManualBrowserTarget(browser)
+  return path.join(installDir, `${target.artifactName}-${platformSlug}`, target.executableName)
 }
 
 const downloadWithCurl = async (url, targetPath) => {
@@ -160,7 +178,8 @@ const downloadFile = async (url, targetPath) => {
 const manualDownloadHeadlessBrowser = async (options, cacheDir, requireFromSnapka) => {
   const version = await resolveVersion(options.version)
   const platformSlug = resolvePlatformSlug()
-  const installDir = path.join(cacheDir, 'manual', 'chrome-headless-shell', version, platformSlug)
+  const target = resolveManualBrowserTarget(options.browser)
+  const installDir = path.join(cacheDir, 'manual', target.artifactName, version, platformSlug)
   const executablePath = resolveExtractedExecutablePath(installDir, options.browser, platformSlug)
 
   try {
@@ -170,7 +189,7 @@ const manualDownloadHeadlessBrowser = async (options, cacheDir, requireFromSnapk
 
   const extractZipPath = requireFromSnapka.resolve('extract-zip')
   const extractZip = (await import(pathToFileURL(extractZipPath).href)).default
-  const zipName = `chrome-headless-shell-${platformSlug}.zip`
+  const zipName = `${target.artifactName}-${platformSlug}.zip`
   const zipPath = path.join(cacheDir, 'downloads', version, zipName)
   const baseUrls = [
     CHROME_FOR_TESTING_BASE_URL,

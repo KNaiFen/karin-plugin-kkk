@@ -1,15 +1,17 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
+import { pathToFileURL } from 'node:url'
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { summaryParseConfig } from '../src/types/config/app'
 
 const state = vi.hoisted(() => ({
   fetch: vi.fn(),
   get: vi.fn(),
-  tempRoot: '/tmp/karin-plugin-kkk-test-root',
+  tempRoot: '',
   logger: {
     debug: vi.fn(),
     info: vi.fn(),
@@ -17,6 +19,8 @@ const state = vi.hoisted(() => ({
     warn: vi.fn()
   }
 }))
+
+state.tempRoot = path.join(os.tmpdir(), 'karin-plugin-kkk-test-root')
 
 const tempDirs: string[] = []
 
@@ -39,7 +43,7 @@ const createTempImageUrl = (filename: string, base64: string): string => {
 
   const filePath = path.join(tempDir, filename)
   fs.writeFileSync(filePath, Buffer.from(base64, 'base64'))
-  return `file://${filePath}`
+  return pathToFileURL(filePath).href
 }
 
 const getPostedPayload = (callIndex = 0) => {
@@ -139,14 +143,18 @@ vi.mock('node-karin', () => ({
 }))
 
 vi.mock('node-karin/root', () => ({
-  karinPathTemp: state.tempRoot
+  get karinPathTemp () {
+    return state.tempRoot
+  }
 }))
 
 vi.mock('@/root', () => ({
   Root: {
     pluginName: 'karin-plugin-kkk',
     pluginVersion: 'test',
-    pluginPath: state.tempRoot,
+    get pluginPath () {
+      return state.tempRoot
+    },
     karinVersion: 'test',
     pkg: { name: 'karin-plugin-kkk' }
   }
@@ -184,6 +192,10 @@ describe('summary parse llm payloads', () => {
     for (const tempDir of tempDirs.splice(0, tempDirs.length)) {
       fs.rmSync(tempDir, { recursive: true, force: true })
     }
+  })
+
+  afterAll(() => {
+    fs.rmSync(state.tempRoot, { recursive: true, force: true })
   })
 
   it('validates the configured Responses API base URL before sending requests', () => {
@@ -984,6 +996,22 @@ describe('summary parse llm payloads', () => {
 
     expect(state.fetch).toHaveBeenCalledTimes(2)
     expect(state.logger.warn).toHaveBeenCalledWith(expect.stringContaining('LLM 请求失败，准备重试'))
+  })
+
+  it('decodes Chinese characters split between UTF-8 byte chunks', async () => {
+    const frame = Buffer.from('data: {"type":"response.output_text.delta","delta":"跨块中文"}\n\n')
+    const split = frame.indexOf(Buffer.from('跨'))
+    state.fetch.mockResolvedValueOnce({
+      ...createSseResponse([]),
+      body: Readable.from([
+        frame.subarray(0, split + 1),
+        frame.subarray(split + 1, split + 2),
+        frame.subarray(split + 2)
+      ])
+    })
+
+    await expect(summarizeWithOpenAICompatible(createConfig(), [createTextSummaryInput()]))
+      .resolves.toBe('跨块中文')
   })
 
   it('parses multi-line data events and chunk-split frames', async () => {

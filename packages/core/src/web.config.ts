@@ -20,44 +20,6 @@ import { XWeb } from '@/platform/x/web.config'
 import { XiaohongshuWeb } from '@/platform/xiaohongshu/web.config'
 import { ZhihuWeb } from '@/platform/zhihu/web.config'
 import { type ConfigType } from '@/types'
-import type { detailedSummaryParseConfig, summaryParseConfig, transcriptOriginalConfig } from '@/types/config/app'
-
-/**
- * 获取本机局域网 IP 地址
- * 优先返回常见局域网网段的 IP（192.168.x.x, 10.x.x.x, 172.16-31.x.x）
- */
-function getLocalIP (): string {
-  const interfaces = os.networkInterfaces()
-  const candidates: string[] = []
-
-  for (const name of Object.keys(interfaces)) {
-    const netInterface = interfaces[name]
-    if (!netInterface) continue
-    for (const net of netInterface) {
-      if (net.family === 'IPv4' && !net.internal) {
-        candidates.push(net.address)
-      }
-    }
-  }
-
-  // 优先选择常见局域网网段
-  const preferredIP = candidates.find(ip => {
-    if (ip.startsWith('192.168.')) return true
-    if (ip.startsWith('10.')) return true
-    if (ip.startsWith('172.')) {
-      const second = parseInt(ip.split('.')[1], 10)
-      if (second >= 16 && second <= 31) return true
-    }
-    return false
-  })
-
-  return preferredIP || candidates[0] || '127.0.0.1'
-}
-
-/** 基础配置的类型 */
-type BaseConfigType = {
-  [key in keyof Omit<ConfigType, 'pushlist'>]: ConfigType[key]
-}
 
 /** 推送列表配置的类型，要单独处理 */
 type PushConfigType = {
@@ -65,14 +27,8 @@ type PushConfigType = {
   'pushlist:bilibili': ConfigType['pushlist']['bilibili']
 }
 
-type SummaryParseFrontendModule = {
-  summaryParse?: Array<Record<string, unknown>> | summaryParseConfig
-  detailedSummaryParse?: Array<Record<string, unknown>> | detailedSummaryParseConfig
-  transcriptOriginal?: Array<Record<string, unknown>> | transcriptOriginalConfig
-}
-
 type SummaryModuleKey = 'summaryParse' | 'detailedSummaryParse' | 'transcriptOriginal'
-type FrontendModuleKey = keyof BaseConfigType | SummaryModuleKey
+type FrontendModuleKey = keyof Omit<ConfigType, 'pushlist'> | SummaryModuleKey
 
 const summaryModuleKeys = new Set<SummaryModuleKey>(['summaryParse', 'detailedSummaryParse', 'transcriptOriginal'])
 
@@ -80,515 +36,190 @@ const isSummaryModuleKey = (key: string): key is SummaryModuleKey => {
   return summaryModuleKeys.has(key as SummaryModuleKey)
 }
 
-const normalizeSummaryModuleProp = (moduleKey: SummaryModuleKey, prop: string): string => {
+const normalizeModuleProp = (moduleKey: FrontendModuleKey, prop: string): string => {
   return prop.startsWith(`${moduleKey}:`) ? prop.slice(`${moduleKey}:`.length) : prop
 }
 
 /** 前端传回来新配置的类型 */
-type newConfigType = BaseConfigType & PushConfigType & SummaryParseFrontendModule
+type newConfigType = Partial<PushConfigType> & Partial<Record<FrontendModuleKey, unknown>>
 
-const createSummaryParseAccordion = (all: ConfigType) => {
-  const config = all.app.summaryParse
-  const switchEnabled = config?.switch ?? false
-  const reasoningEnabled = config?.llm?.reasoningEnabled ?? true
-
-  return components.accordion.create('summaryParse', {
-    label: '解析总结相关',
-    children: [
-      components.accordion.createItem('cfg:summaryParse', {
-        title: '解析总结相关',
-        className: 'ml-4 mr-4',
-        subtitle: '解析链接后调用 OpenAI Responses 生成总结的专用设置',
-        children: [
-          components.divider.create('divider-summary-parse', {
-            description: '解析总结配置',
-            descPosition: 20
-          }),
-          components.switch.create('summaryParse:switch', {
-            label: '启用解析总结',
-            description: '命中 `#关键词 ` 开头的消息后，先解析链接内容，再调用 OpenAI Responses 生成总结',
-            defaultSelected: config?.switch ?? false
-          }),
-          components.input.group('summaryParse:keywords', {
-            label: '触发关键词',
-            maxRows: 2,
-            itemsPerRow: 4,
-            data: config?.keywords ?? [],
-            description: '不带前导 `#`；例如配置 `总结` 后，使用 `#总结 待解析内容`',
-            template: components.input.string('summaryParse:keywords:item', {
-              placeholder: '例如：总结',
-              label: '',
-              color: 'warning'
-            })
-          }),
-          components.switch.create('summaryParse:sendParsedContent', {
-            label: '继续发送原解析内容',
-            description: '生成总结后，是否继续按原平台配置发送解析图文/视频等内容',
-            defaultSelected: config?.sendParsedContent ?? false,
-            isDisabled: !switchEnabled
-          }),
-          components.divider.create('divider-summary-parse-prompt-note', {
-            description: '提示词为插件内置固定内容，并会根据本次实际输入是否包含图片/视频抽帧，以及是否启用联网搜索，自动切换对应版本',
-            descPosition: 20
-          }),
-          components.input.string('summaryParse:llm:baseUrl', {
-            label: 'Responses Base URL',
-            type: 'text',
-            description: 'OpenAI Responses API 接口基础地址',
-            defaultValue: config?.llm?.baseUrl || '',
-            placeholder: 'https://api.openai.com/v1',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.string('summaryParse:llm:apiKey', {
-            label: 'Responses API Key',
-            type: 'password',
-            description: 'OpenAI Responses API 接口密钥',
-            defaultValue: config?.llm?.apiKey || '',
-            placeholder: '',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.string('summaryParse:llm:model', {
-            label: 'Responses Model',
-            type: 'text',
-            description: 'OpenAI Responses API 模型名',
-            defaultValue: config?.llm?.model || '',
-            placeholder: 'gpt-4o-mini',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.number('summaryParse:llm:timeoutMs', {
-            label: 'Responses 超时',
-            description: '单位：毫秒',
-            defaultValue: String(config?.llm?.timeoutMs ?? 60000),
-            rules: [
-              {
-                min: 1000,
-                max: 300000,
-                error: '请输入一个范围在 1000 到 300000 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.input.number('summaryParse:llm:retryCount', {
-            label: 'Responses 重试次数',
-            description: '仅对超时、断连等瞬时失败生效；0 表示不重试',
-            defaultValue: String(config?.llm?.retryCount ?? 1),
-            rules: [
-              {
-                min: 0,
-                max: 10,
-                error: '请输入一个范围在 0 到 10 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.input.number('summaryParse:llm:retryDelayMs', {
-            label: 'Responses 重试间隔',
-            description: '单位：毫秒，失败后等待多久再发起下一次尝试',
-            defaultValue: String(config?.llm?.retryDelayMs ?? 1500),
-            rules: [
-              {
-                min: 0,
-                max: 60000,
-                error: '请输入一个范围在 0 到 60000 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.switch.create('summaryParse:llm:webSearchEnabled', {
-            label: '启用联网搜索',
-            description: '使用 OpenAI Responses 的 web_search 工具获取外部资料',
-            defaultSelected: config?.llm?.webSearchEnabled ?? false,
-            isDisabled: !switchEnabled
-          }),
-          components.switch.create('summaryParse:llm:reasoningEnabled', {
-            label: '启用深度思考',
-            description: '为支持的 Responses 模型显式设置 reasoning 参数',
-            defaultSelected: config?.llm?.reasoningEnabled ?? true,
-            isDisabled: !switchEnabled
-          }),
-          components.radio.group('summaryParse:llm:reasoningEffort', {
-            label: '思考强度',
-            description: 'OpenAI Responses reasoning.effort 参数',
-            orientation: 'horizontal',
-            defaultValue: config?.llm?.reasoningEffort || 'high',
-            radio: [
-              components.radio.create('summaryParse:llm:reasoningEffort-minimal', {
-                label: 'Minimal',
-                value: 'minimal'
-              }),
-              components.radio.create('summaryParse:llm:reasoningEffort-low', {
-                label: 'Low',
-                value: 'low'
-              }),
-              components.radio.create('summaryParse:llm:reasoningEffort-medium', {
-                label: 'Medium',
-                value: 'medium'
-              }),
-              components.radio.create('summaryParse:llm:reasoningEffort-high', {
-                label: 'High',
-                value: 'high'
-              }),
-              components.radio.create('summaryParse:llm:reasoningEffort-xhigh', {
-                label: 'XHigh',
-                value: 'xhigh'
-              })
-            ],
-            isDisabled: !switchEnabled || !reasoningEnabled
-          }),
-          components.radio.group('summaryParse:asr:mode', {
-            label: 'ASR 优先模式',
-            description: '平台字幕不可用时，优先尝试云端还是本地 ASR',
-            orientation: 'horizontal',
-            defaultValue: config?.asr?.mode || 'cloud',
-            radio: [
-              components.radio.create('summaryParse:asr:mode-cloud', {
-                label: '云端优先',
-                value: 'cloud'
-              }),
-              components.radio.create('summaryParse:asr:mode-local', {
-                label: '本地优先',
-                value: 'local'
-              })
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.input.string('summaryParse:asr:whisperCppPath', {
-            label: 'whisper.cpp 路径',
-            type: 'text',
-            description: '本地 whisper.cpp CLI 可执行文件路径',
-            defaultValue: config?.asr?.whisperCppPath || '',
-            placeholder: 'whisper-cli',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.string('summaryParse:asr:modelPath', {
-            label: 'whisper.cpp 模型路径',
-            type: 'text',
-            description: 'whisper.cpp 使用的模型文件路径',
-            defaultValue: all.app.summaryParse?.asr?.modelPath || '',
-            placeholder: '/models/ggml-base.bin',
-            isRequired: false,
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.input.string('summaryParse:asr:language', {
-            label: 'ASR 语言',
-            type: 'text',
-            description: '例如 zh、en、ja',
-            defaultValue: all.app.summaryParse?.asr?.language || 'zh',
-            placeholder: 'zh',
-            isRequired: false,
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.input.number('summaryParse:asr:threads', {
-            label: 'ASR 线程数',
-            description: '调用 whisper.cpp 时使用的线程数',
-            defaultValue: String(all.app.summaryParse?.asr?.threads ?? 4),
-            rules: [
-              {
-                min: 1,
-                max: 128,
-                error: '请输入一个范围在 1 到 128 之间的数字'
-              }
-            ],
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.input.string('summaryParse:asr:ffmpegPath', {
-            label: 'ffmpeg 路径',
-            type: 'text',
-            description: '用于从视频抽取音频的 ffmpeg 可执行文件路径',
-            defaultValue: all.app.summaryParse?.asr?.ffmpegPath || '',
-            placeholder: 'ffmpeg',
-            isRequired: false,
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.input.number('summaryParse:asr:audioBitrateKbps', {
-            label: '抽音码率',
-            description: '单位：kbps，用于控制送 ASR 的音频体积',
-            defaultValue: String(all.app.summaryParse?.asr?.audioBitrateKbps ?? 24),
-            rules: [
-              {
-                min: 8,
-                max: 320,
-                error: '请输入一个范围在 8 到 320 之间的数字'
-              }
-            ],
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.input.number('summaryParse:asr:maxSegmentMinutes', {
-            label: '最长切片时长',
-            description: '单位：分钟，超出时会自动按段切分后再转写',
-            defaultValue: String(all.app.summaryParse?.asr?.maxSegmentMinutes ?? 30),
-            rules: [
-              {
-                min: 1,
-                max: 60,
-                error: '请输入一个范围在 1 到 60 之间的数字'
-              }
-            ],
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.input.string('summaryParse:asr:cloud:baseUrl', {
-            label: '云端 ASR Base URL',
-            type: 'text',
-            description: 'OpenAI-compatible 音频转写接口基础地址',
-            defaultValue: all.app.summaryParse?.asr?.cloud?.baseUrl || '',
-            placeholder: 'https://api.siliconflow.cn/v1',
-            isRequired: false,
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.input.string('summaryParse:asr:cloud:apiKey', {
-            label: '云端 ASR API Key',
-            type: 'password',
-            description: '云端音频转写接口密钥',
-            defaultValue: all.app.summaryParse?.asr?.cloud?.apiKey || '',
-            placeholder: '',
-            isRequired: false,
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.input.string('summaryParse:asr:cloud:model', {
-            label: '云端 ASR Model',
-            type: 'text',
-            description: '云端音频转写模型名',
-            defaultValue: all.app.summaryParse?.asr?.cloud?.model || '',
-            placeholder: 'FunAudioLLM/SenseVoiceSmall',
-            isRequired: false,
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.input.number('summaryParse:asr:cloud:timeoutMs', {
-            label: '云端 ASR 超时',
-            description: '单位：毫秒',
-            defaultValue: String(all.app.summaryParse?.asr?.cloud?.timeoutMs ?? 45000),
-            rules: [
-              {
-                min: 1000,
-                max: 300000,
-                error: '请输入一个范围在 1000 到 300000 之间的数字'
-              }
-            ],
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.input.number('summaryParse:asr:cloud:retryCount', {
-            label: '云端 ASR 重试次数',
-            description: '仅对云端音频转写的超时、断连等瞬时失败生效；0 表示不重试',
-            defaultValue: String(all.app.summaryParse?.asr?.cloud?.retryCount ?? 1),
-            rules: [
-              {
-                min: 0,
-                max: 10,
-                error: '请输入一个范围在 0 到 10 之间的数字'
-              }
-            ],
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.input.number('summaryParse:asr:cloud:retryDelayMs', {
-            label: '云端 ASR 重试间隔',
-            description: '单位：毫秒，失败后等待多久再发起下一次云端转写',
-            defaultValue: String(all.app.summaryParse?.asr?.cloud?.retryDelayMs ?? 1500),
-            rules: [
-              {
-                min: 0,
-                max: 60000,
-                error: '请输入一个范围在 0 到 60000 之间的数字'
-              }
-            ],
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.divider.create('divider-summary-parse-video-frames', {
-            description: '视频抽帧配置',
-            descPosition: 20
-          }),
-          components.switch.create('summaryParse:asr:videoFrames:enabled', {
-            label: '启用视频抽帧',
-            description: '从视频中按时间间隔导出画面，并作为多模态图片一起发给 LLM',
-            defaultSelected: all.app.summaryParse?.asr?.videoFrames?.enabled ?? false,
-            isDisabled: !(all.app.summaryParse?.switch ?? false)
-          }),
-          components.radio.group('summaryParse:asr:videoFrames:sourceMode', {
-            label: '抽帧视频源',
-            description: '自动：开启“继续发送原解析内容”时用正常解析质量，否则优先最小体积视频源',
-            orientation: 'horizontal',
-            defaultValue: all.app.summaryParse?.asr?.videoFrames?.sourceMode || 'auto',
-            radio: [
-              components.radio.create('summaryParse:asr:videoFrames:sourceMode-auto', {
-                label: '自动',
-                value: 'auto'
-              }),
-              components.radio.create('summaryParse:asr:videoFrames:sourceMode-summary-optimized', {
-                label: '最小体积',
-                value: 'summary_optimized'
-              }),
-              components.radio.create('summaryParse:asr:videoFrames:sourceMode-parsed-content', {
-                label: '正常解析质量',
-                value: 'parsed_content'
-              })
-            ],
-            isDisabled: !(all.app.summaryParse?.switch ?? false) || !(all.app.summaryParse?.asr?.videoFrames?.enabled ?? false)
-          }),
-          components.input.number('summaryParse:asr:videoFrames:minIntervalSeconds', {
-            label: '最低抽图间隔',
-            description: '单位：秒；短视频按该间隔抽图，长视频会自动拉大间隔以满足最大数量限制',
-            defaultValue: String(all.app.summaryParse?.asr?.videoFrames?.minIntervalSeconds ?? 30),
-            rules: [
-              {
-                min: 1,
-                max: 3600,
-                error: '请输入一个范围在 1 到 3600 之间的数字'
-              }
-            ],
-            isDisabled: !(all.app.summaryParse?.switch ?? false) || !(all.app.summaryParse?.asr?.videoFrames?.enabled ?? false)
-          }),
-          components.input.number('summaryParse:asr:videoFrames:maxImages', {
-            label: '最大抽图数量',
-            description: '长视频达到上限后会自动增大抽图间隔',
-            defaultValue: String(all.app.summaryParse?.asr?.videoFrames?.maxImages ?? 6),
-            rules: [
-              {
-                min: 1,
-                max: 60,
-                error: '请输入一个范围在 1 到 60 之间的数字'
-              }
-            ],
-            isDisabled: !(all.app.summaryParse?.switch ?? false) || !(all.app.summaryParse?.asr?.videoFrames?.enabled ?? false)
-          }),
-          components.input.number('summaryParse:asr:videoFrames:skipStartSeconds', {
-            label: '跳过片头秒数',
-            description: '抽图时避开视频开头若干秒，减少片头空镜或片头 logo 干扰',
-            defaultValue: String(all.app.summaryParse?.asr?.videoFrames?.skipStartSeconds ?? 3),
-            rules: [
-              {
-                min: 0,
-                max: 600,
-                error: '请输入一个范围在 0 到 600 之间的数字'
-              }
-            ],
-            isDisabled: !(all.app.summaryParse?.switch ?? false) || !(all.app.summaryParse?.asr?.videoFrames?.enabled ?? false)
-          }),
-          components.input.number('summaryParse:asr:videoFrames:skipEndSeconds', {
-            label: '跳过片尾秒数',
-            description: '抽图时避开视频结尾若干秒，减少片尾字幕、黑场或结束页干扰',
-            defaultValue: String(all.app.summaryParse?.asr?.videoFrames?.skipEndSeconds ?? 3),
-            rules: [
-              {
-                min: 0,
-                max: 600,
-                error: '请输入一个范围在 0 到 600 之间的数字'
-              }
-            ],
-            isDisabled: !(all.app.summaryParse?.switch ?? false) || !(all.app.summaryParse?.asr?.videoFrames?.enabled ?? false)
-          })
-        ]
-      })
-    ]
-  })
+type AiWorkflowAccordionSpec = {
+  key: SummaryModuleKey
+  slug: string
+  title: string
+  action: string
+  output: string
+  keyword: string
+  promptNote: string
+  modelPlaceholder: string
+  responsesTimeoutMs: number
+  webSearch?: { description: string; defaultEnabled: boolean }
+  cloudBaseUrlPlaceholder: string
+  cloudModelPlaceholder: string
 }
 
-const createDetailedSummaryParseAccordion = (all: ConfigType) => {
-  const config = all.app.detailedSummaryParse
+const aiWorkflowAccordionSpecs: AiWorkflowAccordionSpec[] = [
+  {
+    key: 'summaryParse',
+    slug: 'summary-parse',
+    title: '解析总结',
+    action: '生成总结',
+    output: '总结',
+    keyword: '总结',
+    promptNote: '提示词为插件内置固定内容，并会根据本次实际输入是否包含图片/视频抽帧，以及是否启用联网搜索，自动切换对应版本',
+    modelPlaceholder: 'gpt-4o-mini',
+    responsesTimeoutMs: 60000,
+    webSearch: { description: '使用 OpenAI Responses 的 web_search 工具获取外部资料', defaultEnabled: false },
+    cloudBaseUrlPlaceholder: 'https://api.siliconflow.cn/v1',
+    cloudModelPlaceholder: 'FunAudioLLM/SenseVoiceSmall'
+  },
+  {
+    key: 'detailedSummaryParse',
+    slug: 'detailed-summary-parse',
+    title: '详细解析总结',
+    action: '生成详细研报',
+    output: '详细研报',
+    keyword: '详细总结',
+    promptNote: '提示词为插件内置固定研报模板，并会根据 Markdown 开关和本次输入是否包含图片/视频抽帧自动切换纯文本版、多模态版或 Markdown 版',
+    modelPlaceholder: 'gpt-5',
+    responsesTimeoutMs: 90000,
+    webSearch: { description: '使用 OpenAI Responses 的 web_search 工具联网补充与交叉验证资料', defaultEnabled: true },
+    cloudBaseUrlPlaceholder: 'https://api.siliconflow.cn/v1',
+    cloudModelPlaceholder: 'gpt-4o-mini-transcribe'
+  },
+  {
+    key: 'transcriptOriginal',
+    slug: 'transcript-original',
+    title: '转写原文',
+    action: '整理字幕 / ASR 原文',
+    output: '转写原文',
+    keyword: '转写原文',
+    promptNote: '提示词为插件内置固定原文整理模板，并会根据 Markdown 开关自动切换纯文本版或 Markdown 版',
+    modelPlaceholder: 'gpt-5',
+    responsesTimeoutMs: 90000,
+    cloudBaseUrlPlaceholder: 'https://api.openai.com/v1',
+    cloudModelPlaceholder: 'gpt-4o-mini-transcribe'
+  }
+]
+
+const createAiWorkflowAccordion = (all: ConfigType, spec: AiWorkflowAccordionSpec) => {
+  const config = all.app[spec.key]
+  const isTranscript = spec.key === 'transcriptOriginal'
+  const skipMax = isTranscript ? 3600 : 600
   const switchEnabled = config?.switch ?? false
-  const markdownRenderEnabled = config?.markdownRender?.enabled ?? false
+  const markdown = config && 'markdownRender' in config ? config.markdownRender : undefined
+  const markdownRenderEnabled = markdown?.enabled ?? false
+  const webSearchEnabled = config?.llm && 'webSearchEnabled' in config.llm ? config.llm.webSearchEnabled : undefined
   const videoFramesEnabled = config?.asr?.videoFrames?.enabled ?? false
   const reasoningEnabled = config?.llm?.reasoningEnabled ?? true
 
-  return components.accordion.create('detailedSummaryParse', {
-    label: '详细解析总结相关',
+  const key = (field: string) => `${spec.key}:${field}`
+  const divider = `divider-${spec.slug}`
+
+  return components.accordion.create(spec.key, {
+    label: spec.title,
+    selectionMode: 'multiple',
+    showDivider: true,
     children: [
-      components.accordion.createItem('cfg:detailedSummaryParse', {
-        title: '详细解析总结相关',
+      components.accordion.createItem(`cfg:${spec.key}:basic`, {
+        title: '基础触发与输出',
         className: 'ml-4 mr-4',
-        subtitle: '解析链接后调用 OpenAI Responses 生成详细研报的专用设置',
+        subtitle: `常用 · 开关、触发关键词${spec.key !== 'summaryParse' ? '与 Markdown 渲染图输出' : '与原解析内容联动'}`,
         children: [
-          components.divider.create('divider-detailed-summary-parse', {
-            description: '详细解析总结配置',
-            descPosition: 20
-          }),
-          components.switch.create('detailedSummaryParse:switch', {
-            label: '启用详细解析总结',
-            description: '命中 `#关键词 ` 开头的消息后，先解析链接内容，再调用 OpenAI Responses 生成详细研报',
+          components.switch.create(key('switch'), {
+            label: `启用${spec.title}`,
+            description: `命中 \`#关键词 \` 开头的消息后，先解析链接内容，再调用 OpenAI Responses ${spec.action}`,
             defaultSelected: switchEnabled
           }),
-          components.input.group('detailedSummaryParse:keywords', {
+          components.input.group(key('keywords'), {
             label: '触发关键词',
             maxRows: 2,
             itemsPerRow: 4,
             data: config?.keywords ?? [],
-            description: '不带前导 `#`；例如配置 `详细总结` 后，使用 `#详细总结 待解析内容`',
-            template: components.input.string('detailedSummaryParse:keywords:item', {
-              placeholder: '例如：详细总结',
+            description: `不带前导 \`#\`；例如配置 \`${spec.keyword}\` 后，使用 \`#${spec.keyword} 待解析内容\``,
+            template: components.input.string(key('keywords:item'), {
+              placeholder: `例如：${spec.keyword}`,
               label: '',
               color: 'warning'
             })
           }),
-          components.switch.create('detailedSummaryParse:sendParsedContent', {
+          components.switch.create(key('sendParsedContent'), {
             label: '继续发送原解析内容',
-            description: '生成详细研报后，是否继续按原平台配置发送解析图文/视频等内容',
+            description: `生成${spec.output}后，是否继续按原平台配置发送解析图文${spec.key === 'transcriptOriginal' ? ' / ' : '/'}视频等内容`,
             defaultSelected: config?.sendParsedContent ?? false,
             isDisabled: !switchEnabled
           }),
-          components.switch.create('detailedSummaryParse:markdownRender:enabled', {
-            label: '启用 Markdown 渲染图',
-            description: '要求 LLM 输出原生 Markdown，并由插件内置渲染链路生成截图；失败时自动回退纯文本',
-            defaultSelected: markdownRenderEnabled,
-            isDisabled: !switchEnabled
-          }),
-          components.switch.create('detailedSummaryParse:markdownRender:sendTextVersion', {
-            label: '附带纯文字版',
-            description: '在截图合集后附带一份清洗过 Markdown 标记的纯文字版，便于复制和检索',
-            defaultSelected: config?.markdownRender?.sendTextVersion ?? false,
-            isDisabled: !switchEnabled || !markdownRenderEnabled
-          }),
-          components.input.number('detailedSummaryParse:markdownRender:fontSizePx', {
-            label: 'Markdown 字体大小',
-            description: '单位：px，仅对详细研报 Markdown 渲染图生效',
-            defaultValue: String(config?.markdownRender?.fontSizePx ?? 16),
-            rules: [
-              {
-                min: 12,
-                max: 24,
-                error: '请输入一个范围在 12 到 24 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled || !markdownRenderEnabled
-          }),
-          components.switch.create('detailedSummaryParse:markdownRender:multiPageEnabled', {
-            label: '启用 Markdown 独立分页',
-            description: '根据详细研报自身内容长度单独分页，不受全局渲染分页开关影响',
-            defaultSelected: config?.markdownRender?.multiPageEnabled ?? true,
-            isDisabled: !switchEnabled || !markdownRenderEnabled
-          }),
-          components.input.number('detailedSummaryParse:markdownRender:multiPageTriggerAspectRatio', {
-            label: 'Markdown 分页触发比例',
-            description: '当 Markdown 渲染图的高宽比超过该值时开始分页，默认 3',
-            defaultValue: String(config?.markdownRender?.multiPageTriggerAspectRatio ?? 3),
-            rules: [
-              {
-                min: 1.2,
-                max: 10,
-                error: '请输入一个范围在 1.2 到 10 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled || !markdownRenderEnabled || !(config?.markdownRender?.multiPageEnabled ?? true)
-          }),
-          components.input.number('detailedSummaryParse:markdownRender:multiPageMaxAspectRatio', {
-            label: 'Markdown 分页后单页比例',
-            description: '分页后每一页允许的最大高宽比，默认 2.2',
-            defaultValue: String(config?.markdownRender?.multiPageMaxAspectRatio ?? 2.2),
-            rules: [
-              {
-                min: 1.1,
-                max: 10,
-                error: '请输入一个范围在 1.1 到 10 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled || !markdownRenderEnabled || !(config?.markdownRender?.multiPageEnabled ?? true)
-          }),
-          components.divider.create('divider-detailed-summary-parse-prompt-note', {
-            description: '提示词为插件内置固定研报模板，并会根据 Markdown 开关和本次输入是否包含图片/视频抽帧自动切换纯文本版、多模态版或 Markdown 版',
-            descPosition: 20
-          }),
-          components.input.string('detailedSummaryParse:llm:baseUrl', {
+          ...(spec.key !== 'summaryParse' ? [
+            components.divider.create(`${divider}-markdown`, {
+              description: 'Markdown 渲染图输出',
+              descPosition: 20
+            }),
+            components.switch.create(key('markdownRender:enabled'), {
+              label: '启用 Markdown 渲染图',
+              description: `要求 LLM 输出原生 Markdown，并由插件内置渲染链路生成截图；失败时${isTranscript ? '会' : ''}自动回退纯文本`,
+              defaultSelected: markdownRenderEnabled,
+              isDisabled: !switchEnabled
+            }),
+            components.switch.create(key('markdownRender:sendTextVersion'), {
+              label: '附带纯文字版',
+              description: '在截图合集后附带一份清洗过 Markdown 标记的纯文字版，便于复制和检索',
+              defaultSelected: markdown?.sendTextVersion ?? false,
+              isDisabled: !switchEnabled || !markdownRenderEnabled
+            }),
+            components.input.number(key('markdownRender:fontSizePx'), {
+              label: 'Markdown 字体大小',
+              description: `单位：px，仅对${spec.output} Markdown 渲染图生效`,
+              defaultValue: String(markdown?.fontSizePx ?? 16),
+              rules: [
+                {
+                  min: 12,
+                  max: 24,
+                  error: '请输入一个范围在 12 到 24 之间的数字'
+                }
+              ],
+              isDisabled: !switchEnabled || !markdownRenderEnabled
+            }),
+            components.switch.create(key('markdownRender:multiPageEnabled'), {
+              label: '启用 Markdown 独立分页',
+              description: `根据${spec.output}自身内容长度单独分页，不受全局渲染分页开关影响`,
+              defaultSelected: markdown?.multiPageEnabled ?? true,
+              isDisabled: !switchEnabled || !markdownRenderEnabled
+            }),
+            components.input.number(key('markdownRender:multiPageTriggerAspectRatio'), {
+              label: 'Markdown 分页触发比例',
+              description: '当 Markdown 渲染图的高宽比超过该值时开始分页，默认 3',
+              defaultValue: String(markdown?.multiPageTriggerAspectRatio ?? 3),
+              rules: [
+                {
+                  min: 1.2,
+                  max: 10,
+                  error: '请输入一个范围在 1.2 到 10 之间的数字'
+                }
+              ],
+              isDisabled: !switchEnabled || !markdownRenderEnabled || !(markdown?.multiPageEnabled ?? true)
+            }),
+            components.input.number(key('markdownRender:multiPageMaxAspectRatio'), {
+              label: 'Markdown 分页后单页比例',
+              description: '分页后每一页允许的最大高宽比，默认 2.2',
+              defaultValue: String(markdown?.multiPageMaxAspectRatio ?? 2.2),
+              rules: [
+                {
+                  min: 1.1,
+                  max: 10,
+                  error: '请输入一个范围在 1.1 到 10 之间的数字'
+                }
+              ],
+              isDisabled: !switchEnabled || !markdownRenderEnabled || !(markdown?.multiPageEnabled ?? true)
+            })
+          ] : [])
+        ]
+      }),
+      components.accordion.createItem(`cfg:${spec.key}:llm`, {
+        title: '大模型配置（OpenAI Responses）',
+        className: 'ml-4 mr-4',
+        subtitle: '必填 · 接口地址、密钥、模型及能力与重试参数',
+        children: [
+          components.input.string(key('llm:baseUrl'), {
             label: 'Responses Base URL',
             type: 'text',
             description: 'OpenAI Responses API 接口基础地址',
@@ -597,7 +228,7 @@ const createDetailedSummaryParseAccordion = (all: ConfigType) => {
             isRequired: false,
             isDisabled: !switchEnabled
           }),
-          components.input.string('detailedSummaryParse:llm:apiKey', {
+          components.input.string(key('llm:apiKey'), {
             label: 'Responses API Key',
             type: 'password',
             description: 'OpenAI Responses API 接口密钥',
@@ -606,19 +237,70 @@ const createDetailedSummaryParseAccordion = (all: ConfigType) => {
             isRequired: false,
             isDisabled: !switchEnabled
           }),
-          components.input.string('detailedSummaryParse:llm:model', {
+          components.input.string(key('llm:model'), {
             label: 'Responses Model',
             type: 'text',
             description: 'OpenAI Responses API 模型名',
             defaultValue: config?.llm?.model || '',
-            placeholder: 'gpt-5',
+            placeholder: spec.modelPlaceholder,
             isRequired: false,
             isDisabled: !switchEnabled
           }),
-          components.input.number('detailedSummaryParse:llm:timeoutMs', {
+          components.divider.create(`${divider}-llm-capabilities`, {
+            description: '能力开关',
+            descPosition: 20
+          }),
+          ...(spec.webSearch ? [
+            components.switch.create(key('llm:webSearchEnabled'), {
+              label: '启用联网搜索',
+              description: spec.webSearch.description,
+              defaultSelected: webSearchEnabled ?? spec.webSearch.defaultEnabled,
+              isDisabled: !switchEnabled
+            })
+          ] : []),
+          components.switch.create(key('llm:reasoningEnabled'), {
+            label: '启用深度思考',
+            description: '为支持的 Responses 模型显式设置 reasoning 参数',
+            defaultSelected: config?.llm?.reasoningEnabled ?? true,
+            isDisabled: !switchEnabled
+          }),
+          components.radio.group(key('llm:reasoningEffort'), {
+            label: '思考强度',
+            description: 'OpenAI Responses reasoning.effort 参数',
+            orientation: 'horizontal',
+            defaultValue: config?.llm?.reasoningEffort || 'high',
+            radio: [
+              components.radio.create(key('llm:reasoningEffort-minimal'), {
+                label: 'Minimal',
+                value: 'minimal'
+              }),
+              components.radio.create(key('llm:reasoningEffort-low'), {
+                label: 'Low',
+                value: 'low'
+              }),
+              components.radio.create(key('llm:reasoningEffort-medium'), {
+                label: 'Medium',
+                value: 'medium'
+              }),
+              components.radio.create(key('llm:reasoningEffort-high'), {
+                label: 'High',
+                value: 'high'
+              }),
+              components.radio.create(key('llm:reasoningEffort-xhigh'), {
+                label: 'XHigh',
+                value: 'xhigh'
+              })
+            ],
+            isDisabled: !switchEnabled || !reasoningEnabled
+          }),
+          components.divider.create(`${divider}-llm-retry`, {
+            description: '超时与重试（进阶）',
+            descPosition: 20
+          }),
+          components.input.number(key('llm:timeoutMs'), {
             label: 'Responses 超时',
             description: '单位：毫秒',
-            defaultValue: String(config?.llm?.timeoutMs ?? 90000),
+            defaultValue: String(config?.llm?.timeoutMs ?? spec.responsesTimeoutMs),
             rules: [
               {
                 min: 1000,
@@ -628,7 +310,7 @@ const createDetailedSummaryParseAccordion = (all: ConfigType) => {
             ],
             isDisabled: !switchEnabled
           }),
-          components.input.number('detailedSummaryParse:llm:retryCount', {
+          components.input.number(key('llm:retryCount'), {
             label: 'Responses 重试次数',
             description: '仅对超时、断连等瞬时失败生效；0 表示不重试',
             defaultValue: String(config?.llm?.retryCount ?? 1),
@@ -641,7 +323,7 @@ const createDetailedSummaryParseAccordion = (all: ConfigType) => {
             ],
             isDisabled: !switchEnabled
           }),
-          components.input.number('detailedSummaryParse:llm:retryDelayMs', {
+          components.input.number(key('llm:retryDelayMs'), {
             label: 'Responses 重试间隔',
             description: '单位：毫秒，失败后等待多久再发起下一次尝试',
             defaultValue: String(config?.llm?.retryDelayMs ?? 1500),
@@ -654,83 +336,35 @@ const createDetailedSummaryParseAccordion = (all: ConfigType) => {
             ],
             isDisabled: !switchEnabled
           }),
-          components.switch.create('detailedSummaryParse:llm:webSearchEnabled', {
-            label: '启用联网搜索',
-            description: '使用 OpenAI Responses 的 web_search 工具联网补充与交叉验证资料',
-            defaultSelected: config?.llm?.webSearchEnabled ?? true,
-            isDisabled: !switchEnabled
-          }),
-          components.switch.create('detailedSummaryParse:llm:reasoningEnabled', {
-            label: '启用深度思考',
-            description: '为支持的 Responses 模型显式设置 reasoning 参数',
-            defaultSelected: config?.llm?.reasoningEnabled ?? true,
-            isDisabled: !switchEnabled
-          }),
-          components.radio.group('detailedSummaryParse:llm:reasoningEffort', {
-            label: '思考强度',
-            description: 'OpenAI Responses reasoning.effort 参数',
-            orientation: 'horizontal',
-            defaultValue: config?.llm?.reasoningEffort || 'high',
-            radio: [
-              components.radio.create('detailedSummaryParse:llm:reasoningEffort-minimal', {
-                label: 'Minimal',
-                value: 'minimal'
-              }),
-              components.radio.create('detailedSummaryParse:llm:reasoningEffort-low', {
-                label: 'Low',
-                value: 'low'
-              }),
-              components.radio.create('detailedSummaryParse:llm:reasoningEffort-medium', {
-                label: 'Medium',
-                value: 'medium'
-              }),
-              components.radio.create('detailedSummaryParse:llm:reasoningEffort-high', {
-                label: 'High',
-                value: 'high'
-              }),
-              components.radio.create('detailedSummaryParse:llm:reasoningEffort-xhigh', {
-                label: 'XHigh',
-                value: 'xhigh'
-              })
-            ],
-            isDisabled: !switchEnabled || !reasoningEnabled
-          }),
-          components.radio.group('detailedSummaryParse:asr:mode', {
+          components.divider.create(`${divider}-prompt-note`, {
+            description: spec.promptNote,
+            descPosition: 20
+          })
+        ]
+      }),
+      components.accordion.createItem(`cfg:${spec.key}:asr`, {
+        title: '语音转写配置（ASR）',
+        className: 'ml-4 mr-4',
+        subtitle: '按需 · 无平台字幕时使用的云端或本地语音转写服务',
+        children: [
+          components.radio.group(key('asr:mode'), {
             label: 'ASR 优先模式',
             description: '平台字幕不可用时，优先尝试云端还是本地 ASR',
             orientation: 'horizontal',
             defaultValue: config?.asr?.mode || 'cloud',
             radio: [
-              components.radio.create('detailedSummaryParse:asr:mode-cloud', {
+              components.radio.create(key('asr:mode-cloud'), {
                 label: '云端优先',
                 value: 'cloud'
               }),
-              components.radio.create('detailedSummaryParse:asr:mode-local', {
+              components.radio.create(key('asr:mode-local'), {
                 label: '本地优先',
                 value: 'local'
               })
             ],
             isDisabled: !switchEnabled
           }),
-          components.input.string('detailedSummaryParse:asr:whisperCppPath', {
-            label: 'whisper.cpp 路径',
-            type: 'text',
-            description: '本地 whisper.cpp CLI 可执行文件路径',
-            defaultValue: config?.asr?.whisperCppPath || '',
-            placeholder: 'whisper-cli',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.string('detailedSummaryParse:asr:modelPath', {
-            label: 'whisper.cpp 模型路径',
-            type: 'text',
-            description: 'whisper.cpp 使用的模型文件路径',
-            defaultValue: config?.asr?.modelPath || '',
-            placeholder: '/models/ggml-base.bin',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.string('detailedSummaryParse:asr:language', {
+          components.input.string(key('asr:language'), {
             label: 'ASR 语言',
             type: 'text',
             description: '例如 zh、en、ja',
@@ -739,64 +373,20 @@ const createDetailedSummaryParseAccordion = (all: ConfigType) => {
             isRequired: false,
             isDisabled: !switchEnabled
           }),
-          components.input.number('detailedSummaryParse:asr:threads', {
-            label: 'ASR 线程数',
-            description: '调用 whisper.cpp 时使用的线程数',
-            defaultValue: String(config?.asr?.threads ?? 4),
-            rules: [
-              {
-                min: 1,
-                max: 128,
-                error: '请输入一个范围在 1 到 128 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled
+          components.divider.create(`${divider}-asr-cloud`, {
+            description: '云端 ASR 接口',
+            descPosition: 20
           }),
-          components.input.string('detailedSummaryParse:asr:ffmpegPath', {
-            label: 'ffmpeg 路径',
-            type: 'text',
-            description: '用于从视频抽取音频的 ffmpeg 可执行文件路径',
-            defaultValue: config?.asr?.ffmpegPath || '',
-            placeholder: 'ffmpeg',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.number('detailedSummaryParse:asr:audioBitrateKbps', {
-            label: '抽音码率',
-            description: '单位：kbps，用于控制送 ASR 的音频体积',
-            defaultValue: String(config?.asr?.audioBitrateKbps ?? 24),
-            rules: [
-              {
-                min: 8,
-                max: 320,
-                error: '请输入一个范围在 8 到 320 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.input.number('detailedSummaryParse:asr:maxSegmentMinutes', {
-            label: '最长切片时长',
-            description: '单位：分钟，超出时会自动按段切分后再转写',
-            defaultValue: String(config?.asr?.maxSegmentMinutes ?? 30),
-            rules: [
-              {
-                min: 1,
-                max: 60,
-                error: '请输入一个范围在 1 到 60 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.input.string('detailedSummaryParse:asr:cloud:baseUrl', {
+          components.input.string(key('asr:cloud:baseUrl'), {
             label: '云端 ASR Base URL',
             type: 'text',
             description: 'OpenAI-compatible 音频转写接口基础地址',
             defaultValue: config?.asr?.cloud?.baseUrl || '',
-            placeholder: 'https://api.siliconflow.cn/v1',
+            placeholder: spec.cloudBaseUrlPlaceholder,
             isRequired: false,
             isDisabled: !switchEnabled
           }),
-          components.input.string('detailedSummaryParse:asr:cloud:apiKey', {
+          components.input.string(key('asr:cloud:apiKey'), {
             label: '云端 ASR API Key',
             type: 'password',
             description: '云端音频转写接口密钥',
@@ -805,16 +395,16 @@ const createDetailedSummaryParseAccordion = (all: ConfigType) => {
             isRequired: false,
             isDisabled: !switchEnabled
           }),
-          components.input.string('detailedSummaryParse:asr:cloud:model', {
+          components.input.string(key('asr:cloud:model'), {
             label: '云端 ASR Model',
             type: 'text',
             description: '云端音频转写模型名',
             defaultValue: config?.asr?.cloud?.model || '',
-            placeholder: 'gpt-4o-mini-transcribe',
+            placeholder: spec.cloudModelPlaceholder,
             isRequired: false,
             isDisabled: !switchEnabled
           }),
-          components.input.number('detailedSummaryParse:asr:cloud:timeoutMs', {
+          components.input.number(key('asr:cloud:timeoutMs'), {
             label: '云端 ASR 超时',
             description: '单位：毫秒',
             defaultValue: String(config?.asr?.cloud?.timeoutMs ?? 45000),
@@ -827,7 +417,7 @@ const createDetailedSummaryParseAccordion = (all: ConfigType) => {
             ],
             isDisabled: !switchEnabled
           }),
-          components.input.number('detailedSummaryParse:asr:cloud:retryCount', {
+          components.input.number(key('asr:cloud:retryCount'), {
             label: '云端 ASR 重试次数',
             description: '仅对云端音频转写的超时、断连等瞬时失败生效；0 表示不重试',
             defaultValue: String(config?.asr?.cloud?.retryCount ?? 1),
@@ -840,7 +430,7 @@ const createDetailedSummaryParseAccordion = (all: ConfigType) => {
             ],
             isDisabled: !switchEnabled
           }),
-          components.input.number('detailedSummaryParse:asr:cloud:retryDelayMs', {
+          components.input.number(key('asr:cloud:retryDelayMs'), {
             label: '云端 ASR 重试间隔',
             description: '单位：毫秒，失败后等待多久再发起下一次云端转写',
             defaultValue: String(config?.asr?.cloud?.retryDelayMs ?? 1500),
@@ -853,317 +443,11 @@ const createDetailedSummaryParseAccordion = (all: ConfigType) => {
             ],
             isDisabled: !switchEnabled
           }),
-          components.divider.create('divider-detailed-summary-parse-video-frames', {
-            description: '视频抽帧配置',
+          components.divider.create(`${divider}-asr-local`, {
+            description: '本地 whisper.cpp',
             descPosition: 20
           }),
-          components.switch.create('detailedSummaryParse:asr:videoFrames:enabled', {
-            label: '启用视频抽帧',
-            description: '从视频中按时间间隔导出画面，并作为多模态图片一起发给 LLM',
-            defaultSelected: videoFramesEnabled,
-            isDisabled: !switchEnabled
-          }),
-          components.radio.group('detailedSummaryParse:asr:videoFrames:sourceMode', {
-            label: '抽帧视频源',
-            description: '自动：开启“继续发送原解析内容”时用正常解析质量，否则优先最小体积视频源',
-            orientation: 'horizontal',
-            defaultValue: config?.asr?.videoFrames?.sourceMode || 'auto',
-            radio: [
-              components.radio.create('detailedSummaryParse:asr:videoFrames:sourceMode-auto', {
-                label: '自动',
-                value: 'auto'
-              }),
-              components.radio.create('detailedSummaryParse:asr:videoFrames:sourceMode-summary-optimized', {
-                label: '最小体积',
-                value: 'summary_optimized'
-              }),
-              components.radio.create('detailedSummaryParse:asr:videoFrames:sourceMode-parsed-content', {
-                label: '正常解析质量',
-                value: 'parsed_content'
-              })
-            ],
-            isDisabled: !switchEnabled || !videoFramesEnabled
-          }),
-          components.input.number('detailedSummaryParse:asr:videoFrames:minIntervalSeconds', {
-            label: '最低抽图间隔',
-            description: '单位：秒；短视频按该间隔抽图，长视频会自动拉大间隔以满足最大数量限制',
-            defaultValue: String(config?.asr?.videoFrames?.minIntervalSeconds ?? 30),
-            rules: [
-              {
-                min: 1,
-                max: 3600,
-                error: '请输入一个范围在 1 到 3600 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled || !videoFramesEnabled
-          }),
-          components.input.number('detailedSummaryParse:asr:videoFrames:maxImages', {
-            label: '最大抽图数量',
-            description: '长视频达到上限后会自动增大抽图间隔',
-            defaultValue: String(config?.asr?.videoFrames?.maxImages ?? 6),
-            rules: [
-              {
-                min: 1,
-                max: 60,
-                error: '请输入一个范围在 1 到 60 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled || !videoFramesEnabled
-          }),
-          components.input.number('detailedSummaryParse:asr:videoFrames:skipStartSeconds', {
-            label: '跳过片头秒数',
-            description: '抽图时避开视频开头若干秒，减少片头空镜或片头 logo 干扰',
-            defaultValue: String(config?.asr?.videoFrames?.skipStartSeconds ?? 3),
-            rules: [
-              {
-                min: 0,
-                max: 600,
-                error: '请输入一个范围在 0 到 600 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled || !videoFramesEnabled
-          }),
-          components.input.number('detailedSummaryParse:asr:videoFrames:skipEndSeconds', {
-            label: '跳过片尾秒数',
-            description: '抽图时避开视频结尾若干秒，减少片尾字幕、黑场或结束页干扰',
-            defaultValue: String(config?.asr?.videoFrames?.skipEndSeconds ?? 3),
-            rules: [
-              {
-                min: 0,
-                max: 600,
-                error: '请输入一个范围在 0 到 600 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled || !videoFramesEnabled
-          })
-        ]
-      })
-    ]
-  })
-}
-
-const createTranscriptOriginalAccordion = (all: ConfigType) => {
-  const config = all.app.transcriptOriginal
-  const switchEnabled = config?.switch ?? false
-  const markdownRenderEnabled = config?.markdownRender?.enabled ?? false
-  const videoFramesEnabled = config?.asr?.videoFrames?.enabled ?? false
-  const reasoningEnabled = config?.llm?.reasoningEnabled ?? true
-
-  return components.accordion.create('transcriptOriginal', {
-    label: '转写原文相关',
-    children: [
-      components.accordion.createItem('cfg:transcriptOriginal', {
-        title: '转写原文相关',
-        className: 'ml-4 mr-4',
-        subtitle: '解析链接后调用 OpenAI Responses 整理字幕 / ASR 原文',
-        children: [
-          components.divider.create('divider-transcript-original', {
-            description: '转写原文配置',
-            descPosition: 20
-          }),
-          components.switch.create('transcriptOriginal:switch', {
-            label: '启用转写原文',
-            description: '命中 `#关键词 ` 开头的消息后，先解析链接内容，再调用 OpenAI Responses 整理字幕 / ASR 原文',
-            defaultSelected: switchEnabled
-          }),
-          components.input.group('transcriptOriginal:keywords', {
-            label: '触发关键词',
-            maxRows: 2,
-            itemsPerRow: 4,
-            data: config?.keywords ?? [],
-            description: '不带前导 `#`；例如配置 `转写原文` 后，使用 `#转写原文 待解析内容`',
-            template: components.input.string('transcriptOriginal:keywords:item', {
-              placeholder: '例如：转写原文',
-              label: '',
-              color: 'warning'
-            })
-          }),
-          components.switch.create('transcriptOriginal:sendParsedContent', {
-            label: '继续发送原解析内容',
-            description: '生成转写原文后，是否继续按原平台配置发送解析图文 / 视频等内容',
-            defaultSelected: config?.sendParsedContent ?? false,
-            isDisabled: !switchEnabled
-          }),
-          components.switch.create('transcriptOriginal:markdownRender:enabled', {
-            label: '启用 Markdown 渲染图',
-            description: '要求 LLM 输出原生 Markdown，并由插件内置渲染链路生成截图；失败时会自动回退纯文本',
-            defaultSelected: markdownRenderEnabled,
-            isDisabled: !switchEnabled
-          }),
-          components.switch.create('transcriptOriginal:markdownRender:sendTextVersion', {
-            label: '附带纯文字版',
-            description: '在截图合集后附带一份清洗过 Markdown 标记的纯文字版，便于复制和检索',
-            defaultSelected: config?.markdownRender?.sendTextVersion ?? false,
-            isDisabled: !switchEnabled || !markdownRenderEnabled
-          }),
-          components.input.number('transcriptOriginal:markdownRender:fontSizePx', {
-            label: 'Markdown 字体大小',
-            description: '单位：px，仅对转写原文 Markdown 渲染图生效',
-            defaultValue: String(config?.markdownRender?.fontSizePx ?? 16),
-            rules: [
-              {
-                min: 12,
-                max: 24,
-                error: '请输入一个范围在 12 到 24 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled || !markdownRenderEnabled
-          }),
-          components.switch.create('transcriptOriginal:markdownRender:multiPageEnabled', {
-            label: '启用 Markdown 独立分页',
-            description: '根据转写原文自身内容长度单独分页，不受全局渲染分页开关影响',
-            defaultSelected: config?.markdownRender?.multiPageEnabled ?? true,
-            isDisabled: !switchEnabled || !markdownRenderEnabled
-          }),
-          components.input.number('transcriptOriginal:markdownRender:multiPageTriggerAspectRatio', {
-            label: 'Markdown 分页触发比例',
-            description: '当 Markdown 渲染图的高宽比超过该值时开始分页，默认 3',
-            defaultValue: String(config?.markdownRender?.multiPageTriggerAspectRatio ?? 3),
-            rules: [
-              {
-                min: 1.2,
-                max: 10,
-                error: '请输入一个范围在 1.2 到 10 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled || !markdownRenderEnabled || !(config?.markdownRender?.multiPageEnabled ?? true)
-          }),
-          components.input.number('transcriptOriginal:markdownRender:multiPageMaxAspectRatio', {
-            label: 'Markdown 分页后单页比例',
-            description: '分页后每一页允许的最大高宽比，默认 2.2',
-            defaultValue: String(config?.markdownRender?.multiPageMaxAspectRatio ?? 2.2),
-            rules: [
-              {
-                min: 1.1,
-                max: 10,
-                error: '请输入一个范围在 1.1 到 10 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled || !markdownRenderEnabled || !(config?.markdownRender?.multiPageEnabled ?? true)
-          }),
-          components.divider.create('divider-transcript-original-prompt-note', {
-            description: '提示词为插件内置固定原文整理模板，并会根据 Markdown 开关和本次输入是否包含图片 / 视频抽帧自动切换纯文本版、多模态版或 Markdown 版',
-            descPosition: 20
-          }),
-          components.input.string('transcriptOriginal:llm:baseUrl', {
-            label: 'Responses Base URL',
-            type: 'text',
-            description: 'OpenAI Responses API 接口基础地址',
-            defaultValue: config?.llm?.baseUrl || '',
-            placeholder: 'https://api.openai.com/v1',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.string('transcriptOriginal:llm:apiKey', {
-            label: 'Responses API Key',
-            type: 'password',
-            description: 'OpenAI Responses API 接口密钥',
-            defaultValue: config?.llm?.apiKey || '',
-            placeholder: '',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.string('transcriptOriginal:llm:model', {
-            label: 'Responses Model',
-            type: 'text',
-            description: 'OpenAI Responses API 模型名',
-            defaultValue: config?.llm?.model || '',
-            placeholder: 'gpt-5',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.number('transcriptOriginal:llm:timeoutMs', {
-            label: 'Responses 超时',
-            description: '单位：毫秒',
-            defaultValue: String(config?.llm?.timeoutMs ?? 90000),
-            rules: [
-              {
-                min: 1000,
-                max: 300000,
-                error: '请输入一个范围在 1000 到 300000 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.input.number('transcriptOriginal:llm:retryCount', {
-            label: 'Responses 重试次数',
-            description: '仅对超时、断连等瞬时失败生效；0 表示不重试',
-            defaultValue: String(config?.llm?.retryCount ?? 1),
-            rules: [
-              {
-                min: 0,
-                max: 10,
-                error: '请输入一个范围在 0 到 10 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.input.number('transcriptOriginal:llm:retryDelayMs', {
-            label: 'Responses 重试间隔',
-            description: '单位：毫秒，失败后等待多久再发起下一次尝试',
-            defaultValue: String(config?.llm?.retryDelayMs ?? 1500),
-            rules: [
-              {
-                min: 0,
-                max: 60000,
-                error: '请输入一个范围在 0 到 60000 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.switch.create('transcriptOriginal:llm:reasoningEnabled', {
-            label: '启用深度思考',
-            description: '为支持的 Responses 模型显式设置 reasoning 参数',
-            defaultSelected: config?.llm?.reasoningEnabled ?? true,
-            isDisabled: !switchEnabled
-          }),
-          components.radio.group('transcriptOriginal:llm:reasoningEffort', {
-            label: '思考强度',
-            description: 'OpenAI Responses reasoning.effort 参数',
-            orientation: 'horizontal',
-            defaultValue: config?.llm?.reasoningEffort || 'high',
-            radio: [
-              components.radio.create('transcriptOriginal:llm:reasoningEffort-minimal', {
-                label: 'Minimal',
-                value: 'minimal'
-              }),
-              components.radio.create('transcriptOriginal:llm:reasoningEffort-low', {
-                label: 'Low',
-                value: 'low'
-              }),
-              components.radio.create('transcriptOriginal:llm:reasoningEffort-medium', {
-                label: 'Medium',
-                value: 'medium'
-              }),
-              components.radio.create('transcriptOriginal:llm:reasoningEffort-high', {
-                label: 'High',
-                value: 'high'
-              }),
-              components.radio.create('transcriptOriginal:llm:reasoningEffort-xhigh', {
-                label: 'XHigh',
-                value: 'xhigh'
-              })
-            ],
-            isDisabled: !switchEnabled || !reasoningEnabled
-          }),
-          components.radio.group('transcriptOriginal:asr:mode', {
-            label: 'ASR 优先模式',
-            description: '平台字幕不可用时，优先尝试云端还是本地 ASR',
-            orientation: 'horizontal',
-            defaultValue: config?.asr?.mode || 'cloud',
-            radio: [
-              components.radio.create('transcriptOriginal:asr:mode-cloud', {
-                label: '云端优先',
-                value: 'cloud'
-              }),
-              components.radio.create('transcriptOriginal:asr:mode-local', {
-                label: '本地优先',
-                value: 'local'
-              })
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.input.string('transcriptOriginal:asr:whisperCppPath', {
+          components.input.string(key('asr:whisperCppPath'), {
             label: 'whisper.cpp 路径',
             type: 'text',
             description: '本地 whisper.cpp CLI 可执行文件路径',
@@ -1172,7 +456,7 @@ const createTranscriptOriginalAccordion = (all: ConfigType) => {
             isRequired: false,
             isDisabled: !switchEnabled
           }),
-          components.input.string('transcriptOriginal:asr:modelPath', {
+          components.input.string(key('asr:modelPath'), {
             label: 'whisper.cpp 模型路径',
             type: 'text',
             description: 'whisper.cpp 使用的模型文件路径',
@@ -1181,16 +465,7 @@ const createTranscriptOriginalAccordion = (all: ConfigType) => {
             isRequired: false,
             isDisabled: !switchEnabled
           }),
-          components.input.string('transcriptOriginal:asr:language', {
-            label: 'ASR 语言',
-            type: 'text',
-            description: '例如 zh、en、ja',
-            defaultValue: config?.asr?.language || 'zh',
-            placeholder: 'zh',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.number('transcriptOriginal:asr:threads', {
+          components.input.number(key('asr:threads'), {
             label: 'ASR 线程数',
             description: '调用 whisper.cpp 时使用的线程数',
             defaultValue: String(config?.asr?.threads ?? 4),
@@ -1203,7 +478,11 @@ const createTranscriptOriginalAccordion = (all: ConfigType) => {
             ],
             isDisabled: !switchEnabled
           }),
-          components.input.string('transcriptOriginal:asr:ffmpegPath', {
+          components.divider.create(`${divider}-asr-audio`, {
+            description: '音频抽取与切片（进阶）',
+            descPosition: 20
+          }),
+          components.input.string(key('asr:ffmpegPath'), {
             label: 'ffmpeg 路径',
             type: 'text',
             description: '用于从视频抽取音频的 ffmpeg 可执行文件路径',
@@ -1212,7 +491,7 @@ const createTranscriptOriginalAccordion = (all: ConfigType) => {
             isRequired: false,
             isDisabled: !switchEnabled
           }),
-          components.input.number('transcriptOriginal:asr:audioBitrateKbps', {
+          components.input.number(key('asr:audioBitrateKbps'), {
             label: '抽音码率',
             description: '单位：kbps，用于控制送 ASR 的音频体积',
             defaultValue: String(config?.asr?.audioBitrateKbps ?? 24),
@@ -1225,7 +504,7 @@ const createTranscriptOriginalAccordion = (all: ConfigType) => {
             ],
             isDisabled: !switchEnabled
           }),
-          components.input.number('transcriptOriginal:asr:maxSegmentMinutes', {
+          components.input.number(key('asr:maxSegmentMinutes'), {
             label: '最长切片时长',
             description: '单位：分钟，超出时会自动按段切分后再转写',
             defaultValue: String(config?.asr?.maxSegmentMinutes ?? 30),
@@ -1237,105 +516,50 @@ const createTranscriptOriginalAccordion = (all: ConfigType) => {
               }
             ],
             isDisabled: !switchEnabled
-          }),
-          components.input.string('transcriptOriginal:asr:cloud:baseUrl', {
-            label: '云端 ASR Base URL',
-            type: 'text',
-            description: 'OpenAI-compatible 音频转写接口基础地址',
-            defaultValue: config?.asr?.cloud?.baseUrl || '',
-            placeholder: 'https://api.openai.com/v1',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.string('transcriptOriginal:asr:cloud:apiKey', {
-            label: '云端 ASR API Key',
-            type: 'password',
-            description: '云端音频转写接口密钥',
-            defaultValue: config?.asr?.cloud?.apiKey || '',
-            placeholder: '',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.string('transcriptOriginal:asr:cloud:model', {
-            label: '云端 ASR Model',
-            type: 'text',
-            description: '云端音频转写模型名',
-            defaultValue: config?.asr?.cloud?.model || '',
-            placeholder: 'gpt-4o-mini-transcribe',
-            isRequired: false,
-            isDisabled: !switchEnabled
-          }),
-          components.input.number('transcriptOriginal:asr:cloud:timeoutMs', {
-            label: '云端 ASR 超时',
-            description: '单位：毫秒',
-            defaultValue: String(config?.asr?.cloud?.timeoutMs ?? 45000),
-            rules: [
-              {
-                min: 1000,
-                max: 300000,
-                error: '请输入一个范围在 1000 到 300000 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.input.number('transcriptOriginal:asr:cloud:retryCount', {
-            label: '云端 ASR 重试次数',
-            description: '仅对云端音频转写的超时、断连等瞬时失败生效；0 表示不重试',
-            defaultValue: String(config?.asr?.cloud?.retryCount ?? 1),
-            rules: [
-              {
-                min: 0,
-                max: 10,
-                error: '请输入一个范围在 0 到 10 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.input.number('transcriptOriginal:asr:cloud:retryDelayMs', {
-            label: '云端 ASR 重试间隔',
-            description: '单位：毫秒，失败后等待多久再发起下一次云端转写',
-            defaultValue: String(config?.asr?.cloud?.retryDelayMs ?? 1500),
-            rules: [
-              {
-                min: 0,
-                max: 60000,
-                error: '请输入一个范围在 0 到 60000 之间的数字'
-              }
-            ],
-            isDisabled: !switchEnabled
-          }),
-          components.divider.create('divider-transcript-original-video-frames', {
+          })
+        ]
+      }),
+      components.accordion.createItem(`cfg:${spec.key}:videoFrames`, {
+        title: '视频抽帧配置',
+        className: 'ml-4 mr-4',
+        subtitle: isTranscript
+          ? '兼容 · 保留旧配置，转写原文仅使用字幕或 ASR 文本'
+          : '按需 · 向支持多模态的大模型提供视频画面',
+        children: [
+          components.divider.create(`${divider}-video-frames`, {
             description: '视频抽帧配置',
             descPosition: 20
           }),
-          components.switch.create('transcriptOriginal:asr:videoFrames:enabled', {
+          components.switch.create(key('asr:videoFrames:enabled'), {
             label: '启用视频抽帧',
-            description: '从视频中按时间间隔导出画面，并作为多模态图片一起发给 LLM',
+            description: isTranscript
+              ? '为兼容旧配置保留；转写原文只使用字幕或 ASR 文本'
+              : '从视频中按时间间隔导出画面，并作为多模态图片一起发给 LLM',
             defaultSelected: videoFramesEnabled,
             isDisabled: !switchEnabled
           }),
-          components.radio.group('transcriptOriginal:asr:videoFrames:sourceMode', {
+          components.radio.group(key('asr:videoFrames:sourceMode'), {
             label: '抽帧视频源',
             description: '自动：开启“继续发送原解析内容”时用正常解析质量，否则优先最小体积视频源',
             orientation: 'horizontal',
             defaultValue: config?.asr?.videoFrames?.sourceMode || 'auto',
             radio: [
-              components.radio.create('transcriptOriginal:asr:videoFrames:sourceMode-auto', {
+              components.radio.create(key('asr:videoFrames:sourceMode-auto'), {
                 label: '自动',
                 value: 'auto'
               }),
-              components.radio.create('transcriptOriginal:asr:videoFrames:sourceMode-summary-optimized', {
+              components.radio.create(key('asr:videoFrames:sourceMode-summary-optimized'), {
                 label: '最小体积',
                 value: 'summary_optimized'
               }),
-              components.radio.create('transcriptOriginal:asr:videoFrames:sourceMode-parsed-content', {
+              components.radio.create(key('asr:videoFrames:sourceMode-parsed-content'), {
                 label: '正常解析质量',
                 value: 'parsed_content'
               })
             ],
             isDisabled: !switchEnabled || !videoFramesEnabled
           }),
-          components.input.number('transcriptOriginal:asr:videoFrames:minIntervalSeconds', {
+          components.input.number(key('asr:videoFrames:minIntervalSeconds'), {
             label: '最低抽图间隔',
             description: '单位：秒；短视频按该间隔抽图，长视频会自动拉大间隔以满足最大数量限制',
             defaultValue: String(config?.asr?.videoFrames?.minIntervalSeconds ?? 30),
@@ -1348,7 +572,7 @@ const createTranscriptOriginalAccordion = (all: ConfigType) => {
             ],
             isDisabled: !switchEnabled || !videoFramesEnabled
           }),
-          components.input.number('transcriptOriginal:asr:videoFrames:maxImages', {
+          components.input.number(key('asr:videoFrames:maxImages'), {
             label: '最大抽图数量',
             description: '长视频达到上限后会自动增大抽图间隔',
             defaultValue: String(config?.asr?.videoFrames?.maxImages ?? 6),
@@ -1361,28 +585,32 @@ const createTranscriptOriginalAccordion = (all: ConfigType) => {
             ],
             isDisabled: !switchEnabled || !videoFramesEnabled
           }),
-          components.input.number('transcriptOriginal:asr:videoFrames:skipStartSeconds', {
+          components.input.number(key('asr:videoFrames:skipStartSeconds'), {
             label: '跳过片头秒数',
-            description: '抽图时从视频开头跳过多少秒，避免封面、片头字幕过多',
+            description: isTranscript
+              ? '抽图时从视频开头跳过多少秒，避免封面、片头字幕过多'
+              : '抽图时避开视频开头若干秒，减少片头空镜或片头 logo 干扰',
             defaultValue: String(config?.asr?.videoFrames?.skipStartSeconds ?? 3),
             rules: [
               {
                 min: 0,
-                max: 3600,
-                error: '请输入一个范围在 0 到 3600 之间的数字'
+                max: skipMax,
+                error: `请输入一个范围在 0 到 ${skipMax} 之间的数字`
               }
             ],
             isDisabled: !switchEnabled || !videoFramesEnabled
           }),
-          components.input.number('transcriptOriginal:asr:videoFrames:skipEndSeconds', {
+          components.input.number(key('asr:videoFrames:skipEndSeconds'), {
             label: '跳过片尾秒数',
-            description: '抽图时从视频结尾跳过多少秒，避免片尾黑屏和片尾字幕',
+            description: isTranscript
+              ? '抽图时从视频结尾跳过多少秒，避免片尾黑屏和片尾字幕'
+              : '抽图时避开视频结尾若干秒，减少片尾字幕、黑场或结束页干扰',
             defaultValue: String(config?.asr?.videoFrames?.skipEndSeconds ?? 3),
             rules: [
               {
                 min: 0,
-                max: 3600,
-                error: '请输入一个范围在 0 到 3600 之间的数字'
+                max: skipMax,
+                error: `请输入一个范围在 0 到 ${skipMax} 之间的数字`
               }
             ],
             isDisabled: !switchEnabled || !videoFramesEnabled
@@ -1420,162 +648,84 @@ export const webConfig = defineConfig({
     const all = await Config.All()
 
     return [
-      components.accordion.create('cookies', {
-        label: 'Cookies 相关',
+      components.divider.create('divider-section-core', {
+        description: '一、全局基础设置',
+        descPosition: 50
+      }),
+      components.accordion.create('app', {
+        label: '插件全局设置',
+        selectionMode: 'multiple',
+        showDivider: true,
         children: [
-          components.accordion.createItem('cfg:cookies', {
-            title: 'Cookies 相关',
+          components.accordion.createItem('cfg:app:interaction', {
+            title: '交互与消息反馈',
             className: 'ml-4 mr-4',
-            subtitle: '建议配置，否则大部分功能无法使用',
+            subtitle: '常用 · 解析触发时的互动反馈、长任务提醒与错误日志',
             children: [
-              components.input.string('douyin', {
-                label: '抖音',
-                type: 'text',
-                description: '请输入你的抖音Cookies，不输入则无法使用抖音相关功能噢',
-                defaultValue: all.cookies.douyin,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
+              components.switch.create('EmojiReply', {
+                label: '表情回应',
+                description: '在解析任务开始时添加表情回应，若适配器不支持需要关闭',
+                defaultSelected: all.app.EmojiReply
               }),
-              components.input.string('bilibili', {
-                label: 'B站',
-                type: 'text',
-                description: '请输入你的B站Cookies，不输入部分功能将受限噢',
-                defaultValue: all.cookies.bilibili,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
+              components.switch.create('parseTip', {
+                label: '解析提示',
+                description: '发送提示信息："检测到xxx链接，开始解析"',
+                defaultSelected: all.app.parseTip
               }),
-              components.input.string('kuaishou', {
-                label: '快手',
-                type: 'text',
-                description: '请输入你的快手Cookies，不输入则无法使用快手相关功能噢',
-                defaultValue: all.cookies.kuaishou,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
+              components.switch.create('fakeForward', {
+                label: '伪造合并转发消息',
+                description: '开启后合并转发将使用触发者身份展示；关闭后使用机器人身份展示',
+                defaultSelected: all.app.fakeForward
               }),
-              components.input.string('xiaohongshu', {
-                label: '小红书',
-                type: 'text',
-                description: '请输入你的小红书Cookies，不输入则无法使用小红书相关功能噢',
-                defaultValue: all.cookies.xiaohongshu,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
+              components.divider.create('divider-app-notifications', {
+                description: '通知与排障',
+                descPosition: 20
               }),
-              components.input.string('tiktok', {
-                label: 'TikTok',
-                type: 'text',
-                description: '请输入你的 TikTok Cookies，不输入时将尝试使用游客 Cookie',
-                defaultValue: all.cookies.tiktok,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
+              components.switch.create('longTaskCompletionNotify', {
+                label: '长任务完成提醒',
+                description: '解析、总结、详细总结、转写任务耗时达到阈值后，回复结果消息提醒触发者',
+                defaultSelected: all.app.longTaskCompletionNotify ?? true
               }),
-              components.input.string('heybox', {
-                label: '小黑盒',
-                type: 'text',
-                description: '请输入你的小黑盒 Cookies，不输入时将尝试使用游客 Token',
-                defaultValue: all.cookies.heybox,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
+              components.input.number('longTaskCompletionNotifyThresholdMs', {
+                label: '长任务提醒阈值（毫秒）',
+                description: '耗时达到该阈值后才发送完成提醒，默认 300000',
+                defaultValue: String(all.app.longTaskCompletionNotifyThresholdMs ?? 300000),
+                isDisabled: !(all.app.longTaskCompletionNotify ?? true),
+                rules: [
+                  {
+                    min: 0,
+                    max: 86400000,
+                    error: '请输入一个范围在 0 到 86400000 之间的数字'
+                  }
+                ]
               }),
-              components.input.string('zhihu', {
-                label: '知乎',
-                type: 'text',
-                description: '请输入你的知乎 Cookies，不输入时将尝试使用游客 Cookie',
-                defaultValue: all.cookies.zhihu,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
-              }),
-              components.input.string('tieba', {
-                label: '贴吧',
-                type: 'text',
-                description: '请输入你的贴吧 Cookies，公开帖子通常可不填',
-                defaultValue: all.cookies.tieba,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
-              }),
-              components.input.string('weibo', {
-                label: '微博',
-                type: 'text',
-                description: '请输入你的微博 Cookies，公开微博通常可不填',
-                defaultValue: all.cookies.weibo,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
+              components.checkbox.group('errorLogSendTo', {
+                label: '错误日志',
+                description: '遇到错误时谁会收到错误日志。注：推送任务只可发送给主人。「第一个主人」与「所有主人」互斥。',
+                orientation: 'horizontal',
+                defaultValue: all.app.errorLogSendTo,
+                checkbox: [
+                  components.checkbox.create('errorLogSendTo:checkbox:1', {
+                    label: '第一个主人',
+                    value: 'master'
+                  }),
+                  components.checkbox.create('errorLogSendTo:checkbox:2', {
+                    label: '所有主人',
+                    value: 'allMasters'
+                  }),
+                  components.checkbox.create('errorLogSendTo:checkbox:3', {
+                    label: '触发者的群聊',
+                    value: 'trigger'
+                  })
+                ]
               })
             ]
-          })
-        ]
-      }),
-      createGuestCookieWebConfig(all.guestCookie),
-      createSummaryParseAccordion(all),
-      createDetailedSummaryParseAccordion(all),
-      createTranscriptOriginalAccordion(all),
-      components.accordion.create('app', {
-        label: '插件应用相关',
-        children: [
-          components.accordion.createItem('cfg:app', {
-            title: '插件应用相关',
+          }),
+          components.accordion.createItem('cfg:app:render', {
+            title: '渲染与分页设置',
             className: 'ml-4 mr-4',
-            subtitle: '此处用于管理插件的基本设置',
+            subtitle: '常用 · 主题色、版本信息，以及超长图智能分页与输出画质',
             children: [
-              components.divider.create('divider-app-cache', {
-                description: '缓存设置',
-                descPosition: 20
-              }),
-              components.switch.create('removeCache', {
-                label: '缓存删除',
-                description: '下载的视频缓存自动删除，非必要不修改！',
-                defaultSelected: all.app.removeCache
-              }),
-              components.input.number('sharedCacheTtlHours', {
-                label: '共享缓存过期时间',
-                description: '可复用共享缓存保留时长，单位小时',
-                defaultValue: String(all.app.sharedCacheTtlHours ?? 24),
-                rules: [
-                  {
-                    min: 1,
-                    max: 168
-                  }
-                ]
-              }),
-              components.divider.create('divider-app-priority', {
-                description: '解析优先级设置',
-                descPosition: 20
-              }),
-              components.switch.create('videoTool', {
-                label: '默认解析',
-                description: '即识别最高优先级，修改后重启生效',
-                defaultSelected: all.app.videoTool
-              }),
-              components.input.number('priority', {
-                label: '自定义优先级',
-                description: '自定义优先级，「默认解析」关闭后才会生效。修改后重启生效',
-                defaultValue: all.app.priority.toString(),
-                isDisabled: all.app.videoTool,
-                rules: undefined
-              }),
-              components.divider.create('divider-app-render', {
-                description: '渲染配置',
-                descPosition: 20
-              }),
-              components.input.number('renderScale', {
-                label: '渲染精度',
-                description: '可选值50~200，建议100。设置高精度会提高图片的精细度，过高可能会影响渲染与发送速度',
-                defaultValue: all.app.renderScale.toString(),
-                rules: [
-                  {
-                    min: 50,
-                    max: 200
-                  }
-                ]
-              }),
               components.radio.group('Theme', {
                 label: '渲染图片的主题色',
                 orientation: 'horizontal',
@@ -1601,15 +751,9 @@ export const webConfig = defineConfig({
                 description: '渲染的图片是否移除底部版本信息',
                 defaultSelected: all.app.RemoveWatermark
               }),
-              components.input.number('RenderWaitTime', {
-                label: '渲染图片的等待时间',
-                description: os.platform() === 'linux' ? '单位：秒，Linux系统下不能为0' : '单位：秒，传递 0 可禁用',
-                defaultValue: all.app.RenderWaitTime.toString(),
-                rules: [
-                  os.platform() === 'linux'
-                    ? { min: 1, error: 'Linux系统下渲染等待时间不能为0' }
-                    : { min: 0 }
-                ]
+              components.divider.create('divider-app-pagination', {
+                description: '智能分页（长图拆分）',
+                descPosition: 20
               }),
               components.switch.create('multiPageRender', {
                 label: '智能分页渲染',
@@ -1633,6 +777,10 @@ export const webConfig = defineConfig({
                 rules: [
                   { min: 1.1, max: 10, error: '请输入一个范围在 1.1 到 10 之间的数字' }
                 ]
+              }),
+              components.divider.create('divider-app-quality', {
+                description: '输出画质与高级渲染',
+                descPosition: 20
               }),
               components.radio.group('renderImageFormat', {
                 label: '渲染图输出格式',
@@ -1666,10 +814,34 @@ export const webConfig = defineConfig({
                   { min: 1, max: 100, error: '请输入一个范围在 1 到 100 之间的数字' }
                 ]
               }),
-              components.divider.create('divider-app-live-photo', {
-                description: 'Live Photo 兼容设置',
-                descPosition: 20
+              components.input.number('renderScale', {
+                label: '渲染精度',
+                description: '可选值50~200，建议100。设置高精度会提高图片的精细度，过高可能会影响渲染与发送速度',
+                defaultValue: all.app.renderScale.toString(),
+                rules: [
+                  {
+                    min: 50,
+                    max: 200
+                  }
+                ]
               }),
+              components.input.number('RenderWaitTime', {
+                label: '渲染图片的等待时间',
+                description: os.platform() === 'linux' ? '单位：秒，Linux系统下不能为0' : '单位：秒，传递 0 可禁用',
+                defaultValue: all.app.RenderWaitTime.toString(),
+                rules: [
+                  os.platform() === 'linux'
+                    ? { min: 1, error: 'Linux系统下渲染等待时间不能为0' }
+                    : { min: 0 }
+                ]
+              })
+            ]
+          }),
+          components.accordion.createItem('cfg:app:livePhoto', {
+            title: 'Live Photo 实况图',
+            className: 'ml-4 mr-4',
+            subtitle: '按需 · 实况图处理方式与手机系统兼容格式',
+            children: [
               components.radio.group('livePhotoMode', {
                 label: 'Live Photo 处理和发送方式',
                 description: '解析遇到实况图时的处理和发送方式。注意：生成视频性能开销大，2C2G 服务器单张约需 20 秒',
@@ -1733,25 +905,53 @@ export const webConfig = defineConfig({
                     isDisabled: true
                   })
                 ]
-              }),
-              components.divider.create('divider-app-interaction', {
-                description: '交互与认证设置',
+              })
+            ]
+          }),
+          components.accordion.createItem('cfg:app:maintenance', {
+            title: '优先级、缓存与自动更新',
+            className: 'ml-4 mr-4',
+            subtitle: '进阶 · 链接识别优先级、缓存清理策略与插件自动更新',
+            children: [
+              components.divider.create('divider-app-priority', {
+                description: '解析优先级',
                 descPosition: 20
               }),
-              components.switch.create('EmojiReply', {
-                label: '表情回应',
-                description: '在解析任务开始时添加表情回应，若适配器不支持需要关闭',
-                defaultSelected: all.app.EmojiReply
+              components.switch.create('videoTool', {
+                label: '默认解析',
+                description: '即识别最高优先级，修改后重启生效',
+                defaultSelected: all.app.videoTool
               }),
-              components.switch.create('parseTip', {
-                label: '解析提示',
-                description: '发送提示信息："检测到xxx链接，开始解析"',
-                defaultSelected: all.app.parseTip
+              components.input.number('priority', {
+                label: '自定义优先级',
+                description: '自定义优先级，「默认解析」关闭后才会生效。修改后重启生效',
+                defaultValue: all.app.priority.toString(),
+                isDisabled: all.app.videoTool,
+                rules: undefined
               }),
-              components.switch.create('fakeForward', {
-                label: '伪造合并转发消息',
-                description: '开启后合并转发将使用触发者身份展示；关闭后使用机器人身份展示',
-                defaultSelected: all.app.fakeForward
+              components.divider.create('divider-app-cache', {
+                description: '缓存管理',
+                descPosition: 20
+              }),
+              components.switch.create('removeCache', {
+                label: '缓存删除',
+                description: '下载的视频缓存自动删除，非必要不修改！',
+                defaultSelected: all.app.removeCache
+              }),
+              components.input.number('sharedCacheTtlHours', {
+                label: '共享缓存过期时间',
+                description: '可复用共享缓存保留时长，单位小时',
+                defaultValue: String(all.app.sharedCacheTtlHours ?? 24),
+                rules: [
+                  {
+                    min: 1,
+                    max: 168
+                  }
+                ]
+              }),
+              components.divider.create('divider-app-update', {
+                description: '自动更新',
+                descPosition: 20
               }),
               components.switch.create('autoUpdate', {
                 label: '自动更新',
@@ -1762,104 +962,157 @@ export const webConfig = defineConfig({
                 label: '已安装新版本后自动重启',
                 description: '检测到磁盘上已安装比当前运行版本更高的新版本后，自动重启插件进程使其生效',
                 defaultSelected: all.app.autoRestartOnInstalledUpdate ?? false
-              }),
-              components.switch.create('longTaskCompletionNotify', {
-                label: '长任务完成提醒',
-                description: '解析、总结、详细总结、转写任务耗时达到阈值后，回复结果消息提醒触发者',
-                defaultSelected: all.app.longTaskCompletionNotify ?? true
-              }),
-              components.input.number('longTaskCompletionNotifyThresholdMs', {
-                label: '长任务提醒阈值（毫秒）',
-                description: '耗时达到该阈值后才发送完成提醒，默认 300000',
-                defaultValue: String(all.app.longTaskCompletionNotifyThresholdMs ?? 300000),
-                isDisabled: !(all.app.longTaskCompletionNotify ?? true),
-                rules: [
-                  {
-                    min: 0,
-                    max: 86400000,
-                    error: '请输入一个范围在 0 到 86400000 之间的数字'
-                  }
-                ]
-              }),
-              components.checkbox.group('errorLogSendTo', {
-                label: '错误日志',
-                description: '遇到错误时谁会收到错误日志。注：推送任务只可发送给主人。「第一个主人」与「所有主人」互斥。',
-                orientation: 'horizontal',
-                defaultValue: all.app.errorLogSendTo,
-                checkbox: [
-                  components.checkbox.create('errorLogSendTo:checkbox:1', {
-                    label: '第一个主人',
-                    value: 'master'
-                  }),
-                  components.checkbox.create('errorLogSendTo:checkbox:2', {
-                    label: '所有主人',
-                    value: 'allMasters'
-                  }),
-                  components.checkbox.create('errorLogSendTo:checkbox:3', {
-                    label: '触发者的群聊',
-                    value: 'trigger'
-                  })
-                ]
-              }),
-              components.divider.create('divider-app-qrlogin', {
-                description: '我的小玩具配置',
-                descPosition: 20
-              }),
-              components.radio.group('qrLoginAddrType', {
-                label: '扫码登录地址类型',
-                description: '生成登录二维码时使用的服务器地址',
-                orientation: 'horizontal',
-                defaultValue: all.app.qrLoginAddrType || 'lan',
-                radio: [
-                  components.radio.create('qrLoginAddrType-lan', {
-                    label: `局域网（${getLocalIP()}）`,
-                    description: '适用于手机和服务器在同一局域网',
-                    value: 'lan'
-                  }),
-                  components.radio.create('qrLoginAddrType-external', {
-                    label: '外部地址',
-                    description: '适用于远程访问，需手动配置',
-                    value: 'external'
-                  })
-                ]
-              }),
-              components.input.string('qrLoginExternalAddr', {
-                label: '外部访问地址',
+              })
+            ]
+          })
+        ]
+      }),
+      components.divider.create('divider-section-auth', {
+        description: '二、账号与 Cookie 凭证',
+        descPosition: 50
+      }),
+      components.accordion.create('cookies', {
+        label: '平台 Cookies',
+        selectionMode: 'multiple',
+        showDivider: true,
+        children: [
+          components.accordion.createItem('cfg:cookies:core', {
+            title: '核心平台 Cookies',
+            className: 'ml-4 mr-4',
+            subtitle: '推荐配置 · 抖音、B站、小红书、快手（缺省将导致部分解析或高画质受限）',
+            children: [
+              components.input.string('douyin', {
+                label: '抖音',
                 type: 'text',
-                description: '公网 IP 或域名，如：123.45.67.89 或 example.com',
-                defaultValue: all.app.qrLoginExternalAddr || '',
-                placeholder: '请输入公网 IP 或域名',
-                isDisabled: all.app.qrLoginAddrType !== 'external',
+                description: '请输入你的抖音Cookies，不输入则无法使用抖音相关功能噢',
+                defaultValue: all.cookies.douyin,
+                placeholder: '',
+                rules: undefined,
+                isRequired: false
+              }),
+              components.input.string('bilibili', {
+                label: 'B站',
+                type: 'text',
+                description: '请输入你的B站Cookies，不输入部分功能将受限噢',
+                defaultValue: all.cookies.bilibili,
+                placeholder: '',
+                rules: undefined,
+                isRequired: false
+              }),
+              components.input.string('xiaohongshu', {
+                label: '小红书',
+                type: 'text',
+                description: '请输入你的小红书Cookies，不输入则无法使用小红书相关功能噢',
+                defaultValue: all.cookies.xiaohongshu,
+                placeholder: '',
+                rules: undefined,
+                isRequired: false
+              }),
+              components.input.string('kuaishou', {
+                label: '快手',
+                type: 'text',
+                description: '请输入你的快手Cookies，不输入则无法使用快手相关功能噢',
+                defaultValue: all.cookies.kuaishou,
+                placeholder: '',
+                rules: undefined,
+                isRequired: false
+              })
+            ]
+          }),
+          components.accordion.createItem('cfg:cookies:extra', {
+            title: '其他平台 Cookies（可选）',
+            className: 'ml-4 mr-4',
+            subtitle: '按需配置 · 留空时优先尝试游客态或公开接口',
+            children: [
+              components.input.string('tiktok', {
+                label: 'TikTok',
+                type: 'text',
+                description: '请输入你的 TikTok Cookies，不输入时将尝试使用游客 Cookie',
+                defaultValue: all.cookies.tiktok,
+                placeholder: '',
+                rules: undefined,
+                isRequired: false
+              }),
+              components.input.string('weibo', {
+                label: '微博',
+                type: 'text',
+                description: '请输入你的微博 Cookies，公开微博通常可不填',
+                defaultValue: all.cookies.weibo,
+                placeholder: '',
+                rules: undefined,
+                isRequired: false
+              }),
+              components.input.string('zhihu', {
+                label: '知乎',
+                type: 'text',
+                description: '请输入你的知乎 Cookies，不输入时将尝试使用游客 Cookie',
+                defaultValue: all.cookies.zhihu,
+                placeholder: '',
+                rules: undefined,
+                isRequired: false
+              }),
+              components.input.string('heybox', {
+                label: '小黑盒',
+                type: 'text',
+                description: '请输入你的小黑盒 Cookies，不输入时将尝试使用游客 Token',
+                defaultValue: all.cookies.heybox,
+                placeholder: '',
+                rules: undefined,
+                isRequired: false
+              }),
+              components.input.string('tieba', {
+                label: '贴吧',
+                type: 'text',
+                description: '请输入你的贴吧 Cookies，公开帖子通常可不填',
+                defaultValue: all.cookies.tieba,
+                placeholder: '',
+                rules: undefined,
                 isRequired: false
               })
             ]
           })
         ]
       }),
+      createGuestCookieWebConfig(all.guestCookie),
+      components.divider.create('divider-section-core-platforms', {
+        description: '三、核心视频与图文平台',
+        descPosition: 50
+      }),
       ...DouyinWeb(all),
-      ...TikTokWeb(all),
       ...BilibiliWeb(all),
-      ...KuaishouWeb(all),
       ...XiaohongshuWeb(all),
-      ...HeyboxWeb(all),
-      ...GithubWeb(all),
-      ...XWeb(all),
+      ...KuaishouWeb(all),
+      ...TikTokWeb(all),
+      components.divider.create('divider-section-external-platforms', {
+        description: '四、社区资讯与外链平台',
+        descPosition: 50
+      }),
+      ...WeiboWeb(all),
+      ...WechatWeb(all),
       ...ZhihuWeb(all),
       ...TiebaWeb(all),
-      ...WechatWeb(all),
-      ...WeiboWeb(all),
+      ...HeyboxWeb(all),
+      ...XWeb(all),
+      ...GithubWeb(all),
+      components.divider.create('divider-section-ai', {
+        description: '五、AI 总结与转写工作流',
+        descPosition: 50
+      }),
+      ...aiWorkflowAccordionSpecs.map(spec => createAiWorkflowAccordion(all, spec)),
+      components.divider.create('divider-section-network', {
+        description: '六、媒体传输与网络代理',
+        descPosition: 50
+      }),
       components.accordion.create('upload', {
-        label: '视频上传和下载相关',
+        label: '媒体上传与下载',
+        selectionMode: 'multiple',
+        showDivider: true,
         children: [
-          components.accordion.createItem('cfg:upload', {
-            title: '上传和下载相关',
+          components.accordion.createItem('cfg:upload:delivery', {
+            title: '发送方式与大小拦截',
             className: 'ml-4 mr-4',
-            subtitle: '此处为视频上传和下载相关的用户偏好设置',
+            subtitle: '常用 · 本地视频/图片传输方式、群文件上传与超大视频拦截',
             children: [
-              components.divider.create('divider-upload-method', {
-                description: '发送方式配置',
-                descPosition: 20
-              }),
               components.radio.group('videoSendMode', {
                 label: '本地视频发送方式',
                 orientation: 'vertical',
@@ -1914,7 +1167,7 @@ export const webConfig = defineConfig({
                 ]
               }),
               components.divider.create('divider-upload-limit', {
-                description: '上传拦截配置',
+                description: '上传拦截',
                 descPosition: 20
               }),
               components.switch.create('usefilelimit', {
@@ -1928,11 +1181,14 @@ export const webConfig = defineConfig({
                 defaultValue: all.upload.filelimit.toString(),
                 rules: [{ min: 1 }],
                 isDisabled: !all.upload.usefilelimit
-              }),
-              components.divider.create('divider-upload-compress', {
-                description: '视频压缩配置',
-                descPosition: 20
-              }),
+              })
+            ]
+          }),
+          components.accordion.createItem('cfg:upload:compress', {
+            title: '视频压缩与转码',
+            className: 'ml-4 mr-4',
+            subtitle: '进阶 · 超大视频上传前自动压制（会占用 GPU/CPU 资源）',
+            children: [
               components.switch.create('compress', {
                 label: '压缩视频',
                 description: '开启后会将视频文件压缩后再上传，适合上传大文件，任务过程中会吃满CPU，对低配服务器不友好。需配置「压缩触发阈值」与「压缩后的值」',
@@ -1997,11 +1253,14 @@ export const webConfig = defineConfig({
                 defaultValue: all.upload.compressCustomArgs,
                 placeholder: '-c:v hevc_nvenc -preset p5 -rc vbr -cq 19',
                 isDisabled: !all.upload.compress || all.upload.compressPreset !== 'custom'
-              }),
-              components.divider.create('divider-upload-throttle', {
-                description: '下载限速配置',
-                descPosition: 20
-              }),
+              })
+            ]
+          }),
+          components.accordion.createItem('cfg:upload:throttle', {
+            title: '下载限速保护',
+            className: 'ml-4 mr-4',
+            subtitle: '进阶 · 限制下载速度以缓解连接被重置（ECONNRESET）',
+            children: [
               components.switch.create('downloadThrottle', {
                 label: '下载限速',
                 description: '开启后会限制下载速度，避免触发服务器风控导致连接被重置（ECONNRESET）。如果下载时经常报错"连接被重置"，建议开启',
@@ -2032,12 +1291,14 @@ export const webConfig = defineConfig({
         ]
       }),
       components.accordion.create('request', {
-        label: '解析库请求配置相关',
+        label: '网络请求与全局代理',
+        selectionMode: 'multiple',
+        showDivider: true,
         children: [
-          components.accordion.createItem('cfg:request', {
-            title: '解析库请求配置相关',
+          components.accordion.createItem('cfg:request:basic', {
+            title: '基础请求参数',
             className: 'ml-4 mr-4',
-            subtitle: '此处用于管理解析库的网络请求配置',
+            subtitle: '常用 · 全局网络请求超时时间与 User-Agent',
             children: [
               components.input.number('timeout', {
                 label: '请求超时时间',
@@ -2059,12 +1320,15 @@ export const webConfig = defineConfig({
                 placeholder: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                 rules: undefined,
                 isRequired: false
-              }),
-              components.divider.create('divider-proxy', {
-                description: '代理配置（可选）',
-                descPosition: 20
-              }),
-              components.switch.create('proxy:switch', {
+              })
+            ]
+          }),
+          components.accordion.createItem('cfg:request:proxy', {
+            title: '全局代理配置（可选）',
+            className: 'ml-4 mr-4',
+            subtitle: '按需 · 对支持全局代理的请求生效（TikTok / X / GitHub 可单独覆盖）',
+            children: [
+              components.switch.create('request:proxy:switch', {
                 label: '代理开关',
                 description: '开启后需要配置「代理主机」「代理端口」',
                 defaultSelected: all.request.proxy?.switch
@@ -2131,9 +1395,9 @@ export const webConfig = defineConfig({
           })
         ]
       }),
-      components.divider.create('divider-7', {
-        description: '抖音推送列表相关',
-        descPosition: 20
+      components.divider.create('divider-section-pushlist', {
+        description: '七、定时订阅推送列表',
+        descPosition: 50
       }),
       components.accordionPro.create(
         'pushlist:douyin',
@@ -2232,12 +1496,12 @@ export const webConfig = defineConfig({
                 orientation: 'horizontal',
                 color: 'warning',
                 radio: [
-                  components.radio.create('push:bilibili:filterMode.radio-1', {
+                  components.radio.create('push:douyin:filterMode.radio-1', {
                     label: '黑名单模式',
                     description: '命中以下内容时，不推送',
                     value: 'blacklist'
                   }),
-                  components.radio.create('push:bilibili:filterMode.radio-2', {
+                  components.radio.create('push:douyin:filterMode.radio-2', {
                     label: '白名单模式',
                     description: '命中以下内容时，才推送',
                     value: 'whitelist'
@@ -2249,7 +1513,7 @@ export const webConfig = defineConfig({
                 maxRows: 2,
                 itemsPerRow: 4,
                 data: [],
-                template: components.input.string('push:bilibili:filterKeywords', {
+                template: components.input.string('push:douyin:filterKeywords', {
                   placeholder: '严禁提交空值',
                   label: '',
                   color: 'warning'
@@ -2260,7 +1524,7 @@ export const webConfig = defineConfig({
                 maxRows: 2,
                 itemsPerRow: 4,
                 data: [],
-                template: components.input.string('push:bilibili:filterTags', {
+                template: components.input.string('push:douyin:filterTags', {
                   placeholder: '严禁提交空值',
                   label: '',
                   color: 'warning'
@@ -2270,10 +1534,6 @@ export const webConfig = defineConfig({
           })
         }
       ),
-      components.divider.create('divider-8', {
-        description: 'B站推送列表相关',
-        descPosition: 20
-      }),
       components.accordionPro.create(
         'pushlist:bilibili',
         all.pushlist.bilibili.map((item) => {
@@ -2603,7 +1863,7 @@ const stringOnlyFrontendProps = new Set([
 ])
 
 const normalizeFrontendValue = (prop: string, value: unknown): unknown => {
-  if ((prop === 'summaryParse:keywords' || prop === 'detailedSummaryParse:keywords' || prop === 'transcriptOriginal:keywords' || prop === 'keywords') && Array.isArray(value)) {
+  if (prop === 'keywords' && Array.isArray(value)) {
     return value
       .map(item => typeof item === 'string' ? item : (item && typeof item === 'object' && 'value' in item ? String((item as { value?: unknown }).value ?? '') : ''))
       .map(item => item.trim())
@@ -2614,13 +1874,10 @@ const normalizeFrontendValue = (prop: string, value: unknown): unknown => {
   return convertToNumber(value)
 }
 
-/**
- * 获取数组中的第一个对象，如果数组为空则返回空对象
- * @param arr 数组
- * @returns 数组中的第一个对象或空对象
- */
-const getFirstObject = <T> (arr: T[]): T => {
-  return arr.length > 0 ? arr[0] : {} as T
+/** Karin 为每个子面板提交一个字段对象，旧客户端也可能直接提交模块对象。 */
+const mergeAccordionItems = (value: unknown): Record<string, unknown> => {
+  const panels = Array.isArray(value) ? value : [value]
+  return Object.fromEntries(panels.filter(_.isPlainObject).flatMap(panel => Object.entries(panel)))
 }
 
 /**
@@ -2657,54 +1914,23 @@ const processFrontendData = (data: newConfigType): ConfigType => {
   })
 
   for (const key of configKeys) {
-    const value = data[key]
-    const firstObj = (Array.isArray(value)
-      ? getFirstObject(value)
-      : (value && typeof value === 'object' ? value : {})) as Record<string, unknown>
+    const nestedFields: Record<string, unknown> = {}
+    const directFields: Record<string, unknown> = {}
+    for (const [prop, value] of Object.entries(mergeAccordionItems(data[key]))) {
+      const field = normalizeModuleProp(key, prop)
+      const fieldValue = normalizeFrontendValue(field, value)
+      if (fieldValue === undefined || fieldValue === null) continue
 
-    // 检查是否有有效数据
-    const objKeys = Object.keys(firstObj)
-    if (objKeys.length === 0) {
-      continue // 跳过空对象
-    }
-
-    // 初始化配置对象
-    const configObj: Record<string, any> = {}
-    let hasValidData = false
-
-    // 先处理所有嵌套字段
-    const nestedProps = objKeys.filter(prop => prop.includes(':'))
-    const flatProps = objKeys.filter(prop => !prop.includes(':'))
-
-    // 处理嵌套字段
-    for (const prop of nestedProps) {
-      const normalizedProp = isSummaryModuleKey(key)
-        ? normalizeSummaryModuleProp(key, prop)
-        : prop
-      const propValue = normalizeFrontendValue(normalizedProp, firstObj[prop])
-
-      if (propValue !== undefined && propValue !== null) {
-        const keys = normalizedProp.split(':')
-        setNestedProperty(configObj, keys, propValue)
-        hasValidData = true
+      if (field.includes(':')) {
+        setNestedProperty(nestedFields, field.split(':'), fieldValue)
+      } else {
+        directFields[field] = fieldValue
       }
     }
 
-    // 处理扁平字段
-    for (const prop of flatProps) {
-      const normalizedProp = isSummaryModuleKey(key)
-        ? normalizeSummaryModuleProp(key, prop)
-        : prop
-      const propValue = normalizeFrontendValue(normalizedProp, firstObj[prop])
-
-      if (propValue !== undefined && propValue !== null) {
-        configObj[normalizedProp] = propValue
-        hasValidData = true
-      }
-    }
-
-    // 只有当有有效数据时才添加到结果中
-    if (hasValidData && Object.keys(configObj).length > 0) {
+    // 兼容直接提交的模块对象，其中嵌套对象优先于展开的字段。
+    const configObj = { ...nestedFields, ...directFields }
+    if (Object.keys(configObj).length > 0) {
       if (key === 'guestCookie') {
         normalizeGuestCookieFrontendConfig(configObj)
       }

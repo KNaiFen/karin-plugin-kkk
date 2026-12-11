@@ -2,7 +2,9 @@ import axios from 'node-karin/axios'
 
 import { Config } from '@/module/utils/Config'
 import { retryWithGuestCookieRecovery } from '@/module/utils/GuestCookieRecovery'
+import { decodeHtmlEntities, extractHtmlImage, htmlImageTagPattern, normalizeExternalPostUrl, stripHtmlTags } from '@/module/utils/html'
 import { buildConfiguredRequestOptions } from '@/module/utils/RequestConfig'
+import { dedupeImageUrls, heyboxImageIdentity, heyboxImagePriority } from '@/platform/imageDedupe'
 
 import { buildHeyboxUrl } from './encrypt'
 import type {
@@ -41,24 +43,8 @@ export const buildHeyboxHeaders = (cookie: string): Record<string, string> => ({
   Cookie: cookie
 })
 
-const normalizeUrl = (url: unknown): string => {
-  const value = String(url ?? '').trim()
-  if (!value) return ''
-  if (value.startsWith('//')) return `https:${value}`
-  return value.replace(/\\+$/, '')
-}
-
 const stripHtml = (html: string): string => {
-  return html
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, '\'')
+  return decodeHtmlEntities(stripHtmlTags(html, /<\/p>/gi))
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
@@ -66,16 +52,13 @@ const stripHtml = (html: string): string => {
 const extractHtmlParts = (html: string): HeyboxContentPart[] => {
   const normalized = html.replace(/\\"/g, '"')
   const parts: HeyboxContentPart[] = []
-  const imageRegex = /<img\b[^>]*(?:data-original|data-actualsrc|data-default-watermark-src|src)=["']([^"']+)["'][^>]*>/gi
   let cursor = 0
-  let match: RegExpExecArray | null
-
-  while ((match = imageRegex.exec(normalized)) !== null) {
-    const text = stripHtml(normalized.slice(cursor, match.index))
+  for (const { 0: tag, index } of normalized.matchAll(htmlImageTagPattern)) {
+    const text = stripHtml(normalized.slice(cursor, index))
     if (text) parts.push({ type: 'text', text })
-    const url = normalizeUrl(match[1])
+    const { url } = extractHtmlImage(tag)
     if (url) parts.push({ type: 'image', url })
-    cursor = match.index + match[0].length
+    cursor = index + tag.length
   }
 
   const tail = stripHtml(normalized.slice(cursor))
@@ -97,11 +80,11 @@ const parseJsonTextParts = (text: string): HeyboxContentPart[] | null => {
         const content = record.text.trim()
         if (content) parts.push({ type: 'text', text: content })
       } else if (record.type === 'img') {
-        const url = normalizeUrl(record.url)
+        const url = normalizeExternalPostUrl(record.url)
         if (url) parts.push({ type: 'image', url })
       }
     }
-    return parts
+    return dedupeImageParts(parts)
   } catch {
     return null
   }
@@ -112,7 +95,7 @@ export const parseHeyboxContentParts = (text: unknown): HeyboxContentPart[] => {
   if (!value) return []
   const jsonParts = parseJsonTextParts(value)
   if (jsonParts) return jsonParts
-  if (/<[a-z][\s\S]*>/i.test(value)) return extractHtmlParts(value)
+  if (/<[a-z][\s\S]*>/i.test(value)) return dedupeImageParts(extractHtmlParts(value))
   return [{ type: 'text', text: value }]
 }
 
@@ -123,14 +106,14 @@ const normalizeAuthor = (user: unknown, location?: string): HeyboxAuthor => {
   return {
     id: record.userid === undefined ? undefined : String(record.userid),
     name: String(record.username ?? '小黑盒用户'),
-    avatar: normalizeUrl(record.avatar),
+    avatar: normalizeExternalPostUrl(record.avatar),
     location
   }
 }
 
 const imagePartsFromApiImages = (images: HeyboxApiImage[] | undefined): HeyboxContentPart[] => {
   return (images ?? [])
-    .map(image => normalizeUrl(image.url))
+    .map(image => normalizeExternalPostUrl(image.url))
     .filter(Boolean)
     .map(url => ({ type: 'image', url }))
 }
@@ -147,7 +130,7 @@ const normalizeComment = (item: HeyboxApiCommentItem): HeyboxComment => {
 
   return {
     author: normalizeAuthor(item.user, item.ip_location),
-    content,
+    content: dedupeImageParts(content),
     createdAt: item.create_at,
     location: item.ip_location,
     stats: {
@@ -173,7 +156,21 @@ const normalizeComments = (comments?: HeyboxApiCommentData[]): HeyboxComment[] =
 }
 
 const collectImages = (parts: HeyboxContentPart[]): string[] => {
-  return parts.flatMap(part => part.type === 'image' ? [part.url] : [])
+  return dedupeImageUrls(parts.flatMap(part => part.type === 'image' ? [part.url] : []), {
+    getIdentity: heyboxImageIdentity,
+    getPriority: heyboxImagePriority
+  })
+}
+
+const dedupeImageParts = (parts: HeyboxContentPart[]): HeyboxContentPart[] => {
+  const remaining = new Map(collectImages(parts).map(url => [heyboxImageIdentity(url), url]))
+  return parts.flatMap<HeyboxContentPart>(part => {
+    if (part.type !== 'image') return [part]
+    const key = heyboxImageIdentity(part.url)
+    const url = remaining.get(key)
+    remaining.delete(key)
+    return url ? [{ ...part, url }] : []
+  })
 }
 
 export const normalizeHeyboxDetail = (linkId: string, response: HeyboxApiResponse): HeyboxDetail => {
@@ -187,8 +184,8 @@ export const normalizeHeyboxDetail = (linkId: string, response: HeyboxApiRespons
   }
 
   const content = parseHeyboxContentParts(link.text)
-  const videoUrl = normalizeUrl(link.video_url)
-  const videoCover = normalizeUrl(link.video_thumb)
+  const videoUrl = normalizeExternalPostUrl(link.video_url)
+  const videoCover = normalizeExternalPostUrl(link.video_thumb)
   if (link.has_video && videoUrl) {
     content.push({ type: 'video', url: videoUrl, cover: videoCover || undefined })
   }

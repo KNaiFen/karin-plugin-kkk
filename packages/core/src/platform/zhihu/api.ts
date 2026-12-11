@@ -4,6 +4,8 @@ import axios from 'node-karin/axios'
 import { baseHeaders, buildConfiguredRequestOptions } from '@/module'
 import { Config } from '@/module/utils/Config'
 import { retryWithGuestCookieRecovery } from '@/module/utils/GuestCookieRecovery'
+import { decodeHtmlEntities, stripHtmlTags, trimHtmlTextLines } from '@/module/utils/html'
+import { collectHtmlImageUrls, zhihuHtmlImageOptions } from '@/platform/imageDedupe'
 
 import type {
   ZhihuAnswerDetail,
@@ -44,29 +46,6 @@ const requestOptions = () => buildConfiguredRequestOptions(Config.request, {
 const isAccessBlockedError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error)
   return /status code 403|status code 401|forbidden|unauthorized/i.test(message)
-}
-
-const decodeHtmlEntities = (value: string): string => {
-  const named: Record<string, string> = {
-    amp: '&',
-    lt: '<',
-    gt: '>',
-    quot: '"',
-    apos: '\'',
-    nbsp: ' '
-  }
-  return value.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (_, entity: string) => {
-    const lower = entity.toLowerCase()
-    if (lower.startsWith('#x')) {
-      const codePoint = Number.parseInt(lower.slice(2), 16)
-      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : _
-    }
-    if (lower.startsWith('#')) {
-      const codePoint = Number.parseInt(lower.slice(1), 10)
-      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : _
-    }
-    return named[lower] ?? _
-  })
 }
 
 const readInitialData = (html: string): any => {
@@ -126,19 +105,7 @@ const uniquePush = (target: string[], value: unknown): void => {
 }
 
 const extractImageUrls = (html: string): string[] => {
-  const images: string[] = []
-  const imgRegex = /<img\b[^>]*>/gi
-  for (const match of html.matchAll(imgRegex)) {
-    const tag = match[0]
-    for (const attr of ['data-original', 'data-actualsrc', 'src']) {
-      const attrMatch = new RegExp(`${attr}=["']([^"']+)["']`, 'i').exec(tag)
-      if (attrMatch?.[1]) {
-        uniquePush(images, attrMatch[1])
-        break
-      }
-    }
-  }
-  return images
+  return [...collectHtmlImageUrls(html, [], zhihuHtmlImageOptions).images.values()]
 }
 
 const extractLensIds = (html: string): string[] => {
@@ -151,17 +118,12 @@ const extractLensIds = (html: string): string[] => {
 }
 
 const extractText = (html: string): string => {
-  return decodeHtmlEntities(
-    html
-      .replace(/<script[\s\S]*?<\/script>/gi, '')
-      .replace(/<style[\s\S]*?<\/style>/gi, '')
-      .replace(/<(?:br|\/p|\/div|\/li|\/h[1-6])\b[^>]*>/gi, '\n')
-      .replace(/<[^>]+>/g, '')
+  const content = html
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+  return trimHtmlTextLines(
+    decodeHtmlEntities(stripHtmlTags(content, /<\/(?:p|div|li|h[1-6])\b[^>]*>/gi))
   )
-    .split('\n')
-    .map(line => line.trim())
-    .filter(Boolean)
-    .join('\n')
 }
 
 const collectVideoUrls = (value: unknown, result: string[] = []): string[] => {

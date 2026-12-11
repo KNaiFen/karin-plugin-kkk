@@ -4,19 +4,7 @@ import path from 'node:path'
 import { logger } from '../utils/logger'
 import type { ResourceManagerLike } from './types'
 
-const FONT_FACE_BLOCK_RE = /@font-face\s*{[\s\S]*?}\s*/g
-const REMOTE_FONT_PATH_MARKER = 'commonResource/font/'
-const HARMONY_FONT_FAMILY_RE = /font-family:\s*(["']?)HarmonyOSHans-Regular\1/g
-const SYSTEM_SANS_FONT_STACK = [
-  '-apple-system',
-  'BlinkMacSystemFont',
-  '"Segoe UI"',
-  '"PingFang SC"',
-  '"Hiragino Sans GB"',
-  '"Microsoft YaHei"',
-  '"Noto Sans SC"',
-  'sans-serif'
-].join(', ')
+const inlineCssCache = new Map<string, { mtimeMs: number; size: number; css: string }>()
 
 class HtmlWrapper {
   private resourceManager: ResourceManagerLike
@@ -27,12 +15,12 @@ class HtmlWrapper {
 
   private resolvePrimaryStyleFiles (cssDir: string): string[] {
     const preferredFiles = [
-      path.join(cssDir, 'karin-plugin-kkk.css'),
-      path.join(cssDir, 'main.css')
+      path.join(cssDir, 'main.css'),
+      path.join(cssDir, 'karin-plugin-kkk.css')
     ]
 
-    const existingPreferredFiles = preferredFiles.filter(filePath => fs.existsSync(filePath))
-    if (existingPreferredFiles.length > 0) return existingPreferredFiles
+    const preferredFile = preferredFiles.find(filePath => fs.existsSync(filePath))
+    if (preferredFile) return [preferredFile]
 
     if (!fs.existsSync(cssDir)) return []
 
@@ -79,15 +67,17 @@ class HtmlWrapper {
    * @returns 处理后的CSS内容字符串
    */
   private loadInlineCss (cssFilePath: string): string {
-    if (!fs.existsSync(cssFilePath)) {
+    const stat = fs.statSync(cssFilePath, { throwIfNoEntry: false })
+    if (!stat) {
       logger.warn('未找到 CSS 文件，跳过内联:', cssFilePath)
       return ''
     }
 
-    const cssDir = path.dirname(cssFilePath)
-    const cssContent = this.normalizeInlineCss(fs.readFileSync(cssFilePath, 'utf-8'))
+    const cached = inlineCssCache.get(cssFilePath)
+    if (cached?.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.css
 
-    return cssContent.replace(
+    const cssDir = path.dirname(cssFilePath)
+    const css = fs.readFileSync(cssFilePath, 'utf-8').replace(
       /url\((['"]?)(?!data:|https?:|file:|#)([^)'"]+)\1\)/g,
       (_match, quote: string, assetPath: string) => {
         const normalizedAssetPath = assetPath.trim()
@@ -100,37 +90,19 @@ class HtmlWrapper {
         return dataUri ? `url(${quote}${dataUri}${quote})` : `url(${quote}${normalizedAssetPath}${quote})`
       }
     )
-  }
-
-  private normalizeInlineCss (cssContent: string): string {
-    return cssContent
-      .replace(
-        FONT_FACE_BLOCK_RE,
-        fontFaceBlock => fontFaceBlock.includes(REMOTE_FONT_PATH_MARKER) ? '' : fontFaceBlock
-      )
-      .replace(HARMONY_FONT_FAMILY_RE, 'font-family: var(--kkk-sans-font)')
+    inlineCssCache.set(cssFilePath, { mtimeMs: stat.mtimeMs, size: stat.size, css })
+    return css
   }
 
   /**
    * 收集并内联加载多个CSS样式文件的内容
-   * @param htmlFilePath HTML文件的路径，用于计算相对路径
-   * @param includeFonts 是否包含字体样式文件，默认为true
+   * @param _htmlFilePath 保留调用兼容性，资源路径相对于 CSS 文件
+   * @param _includeFonts 保留调用兼容性，字体由构建 CSS 提供
    * @returns 合并后的CSS样式内容字符串
    */
-  getInlineStyles (_htmlFilePath: string, includeFonts: boolean = true): string {
-    const { cssDir, imageDir } = this.resourceManager.getResourcePaths()
-    const fontDir = path.join(path.dirname(imageDir), 'font')
-    const styleFiles = this.resolvePrimaryStyleFiles(cssDir)
-
-    if (includeFonts) {
-      styleFiles.unshift(
-        path.join(fontDir, 'bilifont', 'font.css'),
-        path.join(fontDir, 'mono', 'font.css'),
-        path.join(fontDir, 'fansmedal-num', 'font.css')
-      )
-    }
-
-    return styleFiles
+  getInlineStyles (_htmlFilePath: string, _includeFonts: boolean = true): string {
+    const { cssDir } = this.resourceManager.getResourcePaths()
+    return this.resolvePrimaryStyleFiles(cssDir)
       .map(filePath => this.loadInlineCss(filePath))
       .filter(Boolean)
       .join('\n')
@@ -168,14 +140,14 @@ class HtmlWrapper {
       <meta name="viewport" content="width=device-width">
       <style>${inlineStyles}</style>
       <style>
-        :root {
-          --kkk-sans-font: ${SYSTEM_SANS_FONT_STACK};
-        }
         html, body {
           margin: 0;
           padding: 0;
-          background: #ffffff !important;
+          background: #ffffff;
           font-family: var(--kkk-sans-font);
+        }
+        html:has(body.dark), body.dark {
+          background: #111318;
         }
         body {
           display: flex;
@@ -183,7 +155,7 @@ class HtmlWrapper {
           justify-content: flex-start;
         }
         #container {
-          border-radius: 5rem;
+          border-radius: 2.5rem;
           overflow: hidden;
           background-clip: padding-box;
         }

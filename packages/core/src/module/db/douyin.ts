@@ -10,6 +10,8 @@ import { Config } from '@/module/utils/Config'
 import { DouyinPushItem } from '@/platform/douyin/push'
 import { douyinPushItem } from '@/types/config/pushlist'
 
+import { hasGroupForeignKey, rebuildTable, runInTransaction, sqliteQueries } from './sqlite'
+
 /**
  * 机器人接口 - 存储机器人信息
  */
@@ -122,9 +124,22 @@ interface FilterTag {
   updatedAt: string
 }
 
+const subscriptionsTable = `CREATE TABLE IF NOT EXISTS GroupUserSubscriptions (
+  groupId TEXT,
+  sec_uid TEXT,
+  createdAt TEXT DEFAULT CURRENT_TIMESTAMP,
+  updatedAt TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (groupId, sec_uid),
+  FOREIGN KEY (sec_uid) REFERENCES DouyinUsers(sec_uid)
+)`
+const awemeColumns = 'aweme_id, sec_uid, groupId, pushType, createdAt, updatedAt'
+const defaultPushType = '\'post\''
+const normalizedPushType = `COALESCE(legacy.pushType, ${defaultPushType})`
+
 /** 数据库操作类 */
 export class DouyinDBBase {
   private db!: sqlite3Types['Database']
+  private queries!: ReturnType<typeof sqliteQueries>
   private dbPath: string
   private static readonly AWEME_CACHES_TABLE_SQL = `
     CREATE TABLE IF NOT EXISTS AwemeCaches (
@@ -156,12 +171,12 @@ export class DouyinDBBase {
       // 创建数据库连接
       await fs.promises.mkdir(path.dirname(this.dbPath), { recursive: true })
       this.db = new sqlite3.Database(this.dbPath)
+      this.queries = sqliteQueries(this.db)
 
-      // 创建表结构
-      await this.createTables()
-
-      // 检查并升级数据库结构
-      await this.migrate()
+      await runInTransaction(this.queries, async () => {
+        await this.createTables()
+        await this.migrate()
+      })
 
       logger.debug('[DouyinDB] 数据库模型同步成功')
 
@@ -172,6 +187,7 @@ export class DouyinDBBase {
       logger.debug(logger.green('--------------------------[DouyinDB] 初始化数据库完成--------------------------'))
     } catch (error) {
       logger.error('[DouyinDB] 数据库初始化失败:', error)
+      await this.close().catch(closeError => logger.error('[DouyinDB] 关闭数据库失败:', closeError))
       throw error
     }
 
@@ -182,27 +198,20 @@ export class DouyinDBBase {
    * 数据库迁移
    */
   private async migrate (): Promise<void> {
-    try {
-      await this.runInTransaction(async () => {
-        await this.recoverHalfMigratedAwemeCaches()
-
-        const hasPushType = await this.hasAwemeCachesPushType()
-        const hasWrongForeignKey = await this.hasLegacyAwemeCachesForeignKey()
-
-        if (!hasPushType) {
-          logger.info('[DouyinDB] 检测到 AwemeCaches 表缺少 pushType 字段，开始执行迁移...')
-          await this.runQuery('ALTER TABLE AwemeCaches ADD COLUMN pushType TEXT DEFAULT \'post\'')
-        }
-
-        if (!hasPushType || hasWrongForeignKey) {
-          logger.info('[DouyinDB] 开始重建 AwemeCaches 标准表结构...')
-          await this.rebuildAwemeCachesTable()
-        }
-      })
-    } catch (error) {
-      logger.error('[DouyinDB] 数据库迁移失败:', error)
-      throw error
+    if (await hasGroupForeignKey(this.queries, 'GroupUserSubscriptions')) {
+      await rebuildTable(this.queries, 'GroupUserSubscriptions', subscriptionsTable, 'rowid, groupId, sec_uid, createdAt, updatedAt')
     }
+
+    const hasPushType = await this.hasAwemeCachesPushType('AwemeCaches')
+    if (!hasPushType || await hasGroupForeignKey(this.queries, 'AwemeCaches')) {
+      logger.info('[DouyinDB] 开始重建 AwemeCaches 标准表结构...')
+      await rebuildTable(
+        this.queries, 'AwemeCaches', DouyinDBBase.AWEME_CACHES_TABLE_SQL, `id, ${awemeColumns}`,
+        `id, aweme_id, sec_uid, groupId, ${hasPushType ? normalizedPushType : defaultPushType}, createdAt, updatedAt`
+      )
+    }
+    await this.recoverHalfMigratedAwemeCaches()
+    await this.queries.runQuery('CREATE INDEX IF NOT EXISTS idx_aweme_history ON AwemeCaches (sec_uid, groupId, pushType)')
   }
 
   /**
@@ -239,15 +248,7 @@ export class DouyinDBBase {
       )`,
 
       // 创建群组用户订阅关系表
-      `CREATE TABLE IF NOT EXISTS GroupUserSubscriptions (
-        groupId TEXT,
-        sec_uid TEXT,
-        createdAt TEXT DEFAULT CURRENT_TIMESTAMP,
-        updatedAt TEXT DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (groupId, sec_uid),
-        FOREIGN KEY (groupId) REFERENCES Groups(id),
-        FOREIGN KEY (sec_uid) REFERENCES DouyinUsers(sec_uid)
-      )`,
+      subscriptionsTable,
 
       // 创建作品缓存表
       DouyinDBBase.AWEME_CACHES_TABLE_SQL,
@@ -272,145 +273,43 @@ export class DouyinDBBase {
         updatedAt TEXT DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (sec_uid) REFERENCES DouyinUsers(sec_uid),
         UNIQUE(sec_uid, tag)
-      )`,
-
-      // 创建列表快照表（用于喜欢列表和推荐列表）
-      `CREATE TABLE IF NOT EXISTS ListSnapshots (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        sec_uid TEXT NOT NULL,
-        pushType TEXT NOT NULL,
-        aweme_id TEXT NOT NULL,
-        createdAt TEXT DEFAULT CURRENT_TIMESTAMP,
-        updatedAt TEXT DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (sec_uid) REFERENCES DouyinUsers(sec_uid),
-        UNIQUE(sec_uid, pushType, aweme_id)
       )`
     ]
 
     for (const query of queries) {
-      await this.runQuery(query)
+      await this.queries.runQuery(query)
     }
   }
 
-  private async runInTransaction (task: () => Promise<void>): Promise<void> {
-    await this.runQuery('BEGIN IMMEDIATE')
-    try {
-      await task()
-      await this.runQuery('COMMIT')
-    } catch (error) {
-      try {
-        await this.runQuery('ROLLBACK')
-      } catch (rollbackError) {
-        logger.error('[DouyinDB] 数据库回滚失败:', rollbackError)
-      }
-      throw error
-    }
-  }
-
-  private async hasAwemeCachesPushType (): Promise<boolean> {
-    try {
-      await this.runQuery('SELECT pushType FROM AwemeCaches LIMIT 1')
-      return true
-    } catch {
-      return false
-    }
-  }
-
-  private async hasLegacyAwemeCachesForeignKey (): Promise<boolean> {
-    const tableInfo = await this.allQuery<{ sql: string }>(
-      'SELECT sql FROM sqlite_master WHERE type = \'table\' AND name = \'AwemeCaches\''
-    )
-    return tableInfo.length > 0 && tableInfo[0].sql.includes('FOREIGN KEY (groupId) REFERENCES Groups(id)')
+  private async hasAwemeCachesPushType (table: 'AwemeCaches' | 'AwemeCaches_old'): Promise<boolean> {
+    const columns = await this.queries.allQuery<{ name: string }>(`PRAGMA table_info(${table})`)
+    return columns.some(column => column.name.toLowerCase() === 'pushtype')
   }
 
   private async recoverHalfMigratedAwemeCaches (): Promise<void> {
-    const tables = await this.allQuery<{ name: string }>(
-      'SELECT name FROM sqlite_master WHERE type = \'table\' AND name IN (\'AwemeCaches\', \'AwemeCaches_old\')'
-    )
-    const hasAwemeCaches = tables.some(item => item.name === 'AwemeCaches')
-    const hasAwemeCachesOld = tables.some(item => item.name === 'AwemeCaches_old')
-    if (!hasAwemeCachesOld) return
+    const oldTable = await this.queries.getQuery('SELECT 1 FROM sqlite_master WHERE type = \'table\' AND name = \'AwemeCaches_old\'')
+    if (!oldTable) return
 
     logger.warn('[DouyinDB] 检测到遗留 AwemeCaches_old，开始恢复半迁移状态...')
-    if (hasAwemeCaches) {
-      await this.runQuery('DROP TABLE IF EXISTS AwemeCaches_recovery_old')
-      await this.runQuery('ALTER TABLE AwemeCaches RENAME TO AwemeCaches_recovery_old')
-    }
-
-    await this.runQuery(DouyinDBBase.AWEME_CACHES_TABLE_SQL)
-
-    if (hasAwemeCaches) {
-      await this.runQuery(`
-        INSERT OR IGNORE INTO AwemeCaches (aweme_id, sec_uid, groupId, pushType, createdAt, updatedAt)
-        SELECT aweme_id, sec_uid, groupId, COALESCE(pushType, 'post'), createdAt, updatedAt
-        FROM AwemeCaches_recovery_old
-      `)
-      await this.runQuery('DROP TABLE AwemeCaches_recovery_old')
-    }
-
-    await this.runQuery(`
-      INSERT OR IGNORE INTO AwemeCaches (aweme_id, sec_uid, groupId, pushType, createdAt, updatedAt)
-      SELECT aweme_id, sec_uid, groupId, COALESCE(pushType, 'post'), createdAt, updatedAt
-      FROM AwemeCaches_old
+    const pushType = await this.hasAwemeCachesPushType('AwemeCaches_old') ? normalizedPushType : defaultPushType
+    const source = `aweme_id, sec_uid, groupId, ${pushType}, createdAt, updatedAt`
+    // 两张表可能已分别分配相同的 ID；先保留不冲突的旧 ID，再为其余作品分配 ID。
+    await this.queries.runQuery(`
+      INSERT INTO AwemeCaches (id, ${awemeColumns})
+      SELECT id, ${source} FROM AwemeCaches_old AS legacy WHERE id NOT IN (SELECT id FROM AwemeCaches)
+      ON CONFLICT(aweme_id, sec_uid, groupId, pushType) DO NOTHING
     `)
-    await this.runQuery('DROP TABLE AwemeCaches_old')
-  }
-
-  private async rebuildAwemeCachesTable (): Promise<void> {
-    await this.runQuery('DROP TABLE IF EXISTS AwemeCaches_old')
-    await this.runQuery('ALTER TABLE AwemeCaches RENAME TO AwemeCaches_old')
-    await this.runQuery(DouyinDBBase.AWEME_CACHES_TABLE_SQL)
-    await this.runQuery(`
-      INSERT INTO AwemeCaches (aweme_id, sec_uid, groupId, pushType, createdAt, updatedAt)
-      SELECT aweme_id, sec_uid, groupId, COALESCE(pushType, 'post'), createdAt, updatedAt
-      FROM AwemeCaches_old
+    await this.queries.runQuery(`
+      INSERT INTO AwemeCaches (${awemeColumns})
+      SELECT ${source} FROM AwemeCaches_old AS legacy
+      WHERE NOT EXISTS (
+        SELECT 1 FROM AwemeCaches AS current
+        WHERE current.aweme_id = legacy.aweme_id AND current.sec_uid = legacy.sec_uid
+          AND current.groupId = legacy.groupId AND current.pushType = ${pushType}
+      )
+      ON CONFLICT(aweme_id, sec_uid, groupId, pushType) DO NOTHING
     `)
-    await this.runQuery('DROP TABLE AwemeCaches_old')
-  }
-
-  /**
-   * 执行SQL查询
-   */
-  private runQuery (sql: string, params: any[] = []): Promise<any> {
-    return new Promise((resolve, reject) => {
-      this.db.run(sql, params, function (err) {
-        if (err) {
-          reject(err)
-        } else {
-          resolve({ lastID: this.lastID, changes: this.changes })
-        }
-      })
-    })
-  }
-
-  /**
-   * 执行SQL查询并获取单个结果
-   */
-  private getQuery<T>(sql: string, params: any[] = []): Promise<T | undefined> {
-    return new Promise((resolve, reject) => {
-      this.db.get(sql, params, (err, row) => {
-        if (err) {
-          reject(err)
-        } else {
-          resolve(row as T)
-        }
-      })
-    })
-  }
-
-  /**
-   * 执行SQL查询并获取所有结果
-   */
-  private allQuery<T>(sql: string, params: any[] = []): Promise<T[]> {
-    return new Promise((resolve, reject) => {
-      this.db.all(sql, params, (err, rows) => {
-        if (err) {
-          reject(err)
-        } else {
-          resolve(rows as T[])
-        }
-      })
-    })
+    await this.queries.runQuery('DROP TABLE AwemeCaches_old')
   }
 
   /**
@@ -419,12 +318,12 @@ export class DouyinDBBase {
    */
   async getOrCreateBot (botId: string): Promise<Bot> {
     const now = new Date().toISOString()
-    await this.runQuery(
+    await this.queries.runQuery(
       'INSERT OR IGNORE INTO Bots (id, createdAt, updatedAt) VALUES (?, ?, ?)',
       [botId, now, now]
     )
 
-    const bot = await this.getQuery<Bot>('SELECT * FROM Bots WHERE id = ?', [botId])
+    const bot = await this.queries.getQuery<Bot>('SELECT * FROM Bots WHERE id = ?', [botId])
     return bot || { id: botId, createdAt: now, updatedAt: now }
   }
 
@@ -437,12 +336,12 @@ export class DouyinDBBase {
     await this.getOrCreateBot(botId)
 
     const now = new Date().toISOString()
-    await this.runQuery(
+    await this.queries.runQuery(
       'INSERT OR IGNORE INTO Groups (id, botId, createdAt, updatedAt) VALUES (?, ?, ?, ?)',
       [groupId, botId, now, now]
     )
 
-    const group = await this.getQuery<Group>('SELECT * FROM Groups WHERE id = ? AND botId = ?', [groupId, botId])
+    const group = await this.queries.getQuery<Group>('SELECT * FROM Groups WHERE id = ? AND botId = ?', [groupId, botId])
     return group || { id: groupId, botId, createdAt: now, updatedAt: now }
   }
 
@@ -454,12 +353,12 @@ export class DouyinDBBase {
    */
   async getOrCreateDouyinUser (sec_uid: string, short_id: string = '', remark: string = ''): Promise<DouyinUser> {
     const now = new Date().toISOString()
-    await this.runQuery(
+    await this.queries.runQuery(
       'INSERT OR IGNORE INTO DouyinUsers (sec_uid, short_id, remark, living, filterMode, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [sec_uid, short_id, remark, 0, 'blacklist', now, now]
     )
 
-    const user = await this.getQuery<DouyinUser>('SELECT * FROM DouyinUsers WHERE sec_uid = ?', [sec_uid])
+    const user = await this.queries.getQuery<DouyinUser>('SELECT * FROM DouyinUsers WHERE sec_uid = ?', [sec_uid])
 
     if (user) {
       // 如果提供了新的信息，更新用户记录
@@ -487,7 +386,7 @@ export class DouyinDBBase {
         params.push(updateNow)
         params.push(sec_uid)
 
-        await this.runQuery(
+        await this.queries.runQuery(
           `UPDATE DouyinUsers SET ${updates.join(', ')} WHERE sec_uid = ?`,
           params
         )
@@ -521,12 +420,12 @@ export class DouyinDBBase {
     await this.getOrCreateDouyinUser(sec_uid, short_id, remark)
 
     const now = new Date().toISOString()
-    await this.runQuery(
+    await this.queries.runQuery(
       'INSERT OR IGNORE INTO GroupUserSubscriptions (groupId, sec_uid, createdAt, updatedAt) VALUES (?, ?, ?, ?)',
       [groupId, sec_uid, now, now]
     )
 
-    const subscription = await this.getQuery<GroupUserSubscription>(
+    const subscription = await this.queries.getQuery<GroupUserSubscription>(
       'SELECT * FROM GroupUserSubscriptions WHERE groupId = ? AND sec_uid = ?',
       [groupId, sec_uid]
     )
@@ -540,19 +439,19 @@ export class DouyinDBBase {
    * @param sec_uid 抖音用户sec_uid
    */
   async unsubscribeDouyinUser (groupId: string, sec_uid: string): Promise<boolean> {
-    const result = await this.runQuery(
+    const result = await this.queries.runQuery(
       'DELETE FROM GroupUserSubscriptions WHERE groupId = ? AND sec_uid = ?',
       [groupId, sec_uid]
     )
 
     // 清除相关的作品缓存
-    await this.runQuery(
+    await this.queries.runQuery(
       'DELETE FROM AwemeCaches WHERE groupId = ? AND sec_uid = ?',
       [groupId, sec_uid]
     )
 
     // 检查该用户是否还有其他群组订阅
-    const remainingSubscriptions = await this.getQuery<{ count: number }>(
+    const remainingSubscriptions = await this.queries.getQuery<{ count: number }>(
       'SELECT COUNT(*) as count FROM GroupUserSubscriptions WHERE sec_uid = ?',
       [sec_uid]
     )
@@ -562,16 +461,16 @@ export class DouyinDBBase {
       logger.info(`[DouyinDB] 用户 ${sec_uid} 已无任何群组订阅，清理相关数据`)
       
       // 删除用户记录
-      await this.runQuery('DELETE FROM DouyinUsers WHERE sec_uid = ?', [sec_uid])
+      await this.queries.runQuery('DELETE FROM DouyinUsers WHERE sec_uid = ?', [sec_uid])
       
       // 删除过滤词
-      await this.runQuery('DELETE FROM FilterWords WHERE sec_uid = ?', [sec_uid])
+      await this.queries.runQuery('DELETE FROM FilterWords WHERE sec_uid = ?', [sec_uid])
       
       // 删除过滤标签
-      await this.runQuery('DELETE FROM FilterTags WHERE sec_uid = ?', [sec_uid])
+      await this.queries.runQuery('DELETE FROM FilterTags WHERE sec_uid = ?', [sec_uid])
       
       // 删除所有相关的作品缓存（所有群组的）
-      await this.runQuery('DELETE FROM AwemeCaches WHERE sec_uid = ?', [sec_uid])
+      await this.queries.runQuery('DELETE FROM AwemeCaches WHERE sec_uid = ?', [sec_uid])
     }
 
     return result.changes > 0
@@ -586,12 +485,12 @@ export class DouyinDBBase {
    */
   async addAwemeCache (aweme_id: string, sec_uid: string, groupId: string, pushType: string = 'post'): Promise<AwemeCache> {
     const now = new Date().toISOString()
-    await this.runQuery(
+    await this.queries.runQuery(
       'INSERT OR IGNORE INTO AwemeCaches (aweme_id, sec_uid, groupId, pushType, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
       [aweme_id, sec_uid, groupId, pushType, now, now]
     )
 
-    const cache = await this.getQuery<AwemeCache>(
+    const cache = await this.queries.getQuery<AwemeCache>(
       'SELECT * FROM AwemeCaches WHERE aweme_id = ? AND sec_uid = ? AND groupId = ? AND pushType = ?',
       [aweme_id, sec_uid, groupId, pushType]
     )
@@ -615,12 +514,10 @@ export class DouyinDBBase {
    * @param pushType 推送类型：post(作品列表)、favorite(喜欢列表)、recommend(推荐列表)、live(直播)
    */
   async isAwemePushed (aweme_id: string, sec_uid: string, groupId: string, pushType: string = 'post'): Promise<boolean> {
-    const result = await this.getQuery<{ count: number }>(
-      'SELECT COUNT(*) as count FROM AwemeCaches WHERE aweme_id = ? AND sec_uid = ? AND groupId = ? AND pushType = ?',
+    return Boolean(await this.queries.getQuery(
+      'SELECT 1 FROM AwemeCaches WHERE aweme_id = ? AND sec_uid = ? AND groupId = ? AND pushType = ? LIMIT 1',
       [aweme_id, sec_uid, groupId, pushType]
-    )
-
-    return (result?.count || 0) > 0
+    ))
   }
 
   /**
@@ -630,11 +527,10 @@ export class DouyinDBBase {
    * @param pushType 推送类型
    */
   async hasHistory (sec_uid: string, groupId: string, pushType: string): Promise<boolean> {
-    const result = await this.getQuery<{ count: number }>(
-      'SELECT COUNT(*) as count FROM AwemeCaches WHERE sec_uid = ? AND groupId = ? AND pushType = ? LIMIT 1',
+    return Boolean(await this.queries.getQuery(
+      'SELECT 1 FROM AwemeCaches WHERE sec_uid = ? AND groupId = ? AND pushType = ? LIMIT 1',
       [sec_uid, groupId, pushType]
-    )
-    return (result?.count || 0) > 0
+    ))
   }
 
   /**
@@ -642,7 +538,7 @@ export class DouyinDBBase {
    * @param botId 机器人ID
    */
   async getBotGroups (botId: string): Promise<Group[]> {
-    return await this.allQuery<Group>('SELECT * FROM Groups WHERE botId = ?', [botId])
+    return await this.queries.allQuery<Group>('SELECT * FROM Groups WHERE botId = ?', [botId])
   }
 
   /**
@@ -654,7 +550,7 @@ export class DouyinDBBase {
   async updateGroupBotId (groupId: string, oldBotId: string, newBotId: string): Promise<void> {
     await this.getOrCreateBot(newBotId)
     const now = new Date().toISOString()
-    await this.runQuery(
+    await this.queries.runQuery(
       'UPDATE Groups SET botId = ?, updatedAt = ? WHERE id = ? AND botId = ?',
       [newBotId, now, groupId, oldBotId]
     )
@@ -665,7 +561,7 @@ export class DouyinDBBase {
    * @param groupId 群组ID
    */
   async getGroupSubscriptions (groupId: string): Promise<(GroupUserSubscription & { douyinUser: DouyinUser })[]> {
-    const subscriptions = await this.allQuery<any>(
+    const subscriptions = await this.queries.allQuery<any>(
       `SELECT 
         gus.groupId, gus.sec_uid, gus.createdAt, gus.updatedAt,
         du.short_id, du.remark, du.living, du.filterMode,
@@ -698,7 +594,7 @@ export class DouyinDBBase {
    * @param sec_uid 抖音用户sec_uid
    */
   async getUserSubscribedGroups (sec_uid: string): Promise<Group[]> {
-    return await this.allQuery<Group>(
+    return await this.queries.allQuery<Group>(
       `SELECT g.* FROM Groups g
       INNER JOIN GroupUserSubscriptions gus ON g.id = gus.groupId
       WHERE gus.sec_uid = ?`,
@@ -712,7 +608,7 @@ export class DouyinDBBase {
    * @param groupId 群组ID
    */
   async isSubscribed (sec_uid: string, groupId: string): Promise<boolean> {
-    const result = await this.getQuery<{ count: number }>(
+    const result = await this.queries.getQuery<{ count: number }>(
       'SELECT COUNT(*) as count FROM GroupUserSubscriptions WHERE sec_uid = ? AND groupId = ?',
       [sec_uid, groupId]
     )
@@ -726,7 +622,7 @@ export class DouyinDBBase {
    * @returns 返回用户信息，如果不存在则返回null
    */
   async getDouyinUser (sec_uid: string): Promise<DouyinUser | null> {
-    const user = await this.getQuery<DouyinUser>('SELECT * FROM DouyinUsers WHERE sec_uid = ?', [sec_uid])
+    const user = await this.queries.getQuery<DouyinUser>('SELECT * FROM DouyinUsers WHERE sec_uid = ?', [sec_uid])
 
     if (user) {
       user.living = !!user.living // 转换为boolean
@@ -745,7 +641,7 @@ export class DouyinDBBase {
     if (!user) return false
 
     const now = new Date().toISOString()
-    const result = await this.runQuery(
+    const result = await this.queries.runQuery(
       'UPDATE DouyinUsers SET living = ?, updatedAt = ? WHERE sec_uid = ?',
       [living ? 1 : 0, now, sec_uid]
     )
@@ -805,7 +701,7 @@ export class DouyinDBBase {
 
     // 2. 获取数据库中的所有订阅关系，并与配置文件比较，删除不在配置文件中的订阅
     // 获取所有群组
-    const allGroups = await this.allQuery<Group>('SELECT * FROM Groups')
+    const allGroups = await this.queries.allQuery<Group>('SELECT * FROM Groups')
 
     for (const group of allGroups) {
       const groupId = group.id
@@ -828,7 +724,7 @@ export class DouyinDBBase {
 
     // 3. 清理不再被任何群组订阅的抖音用户记录及其过滤词和过滤标签
     // 获取所有抖音用户
-    const allUsers = await this.allQuery<DouyinUser>('SELECT * FROM DouyinUsers')
+    const allUsers = await this.queries.allQuery<DouyinUser>('SELECT * FROM DouyinUsers')
 
     for (const user of allUsers) {
       const sec_uid = user.sec_uid
@@ -838,11 +734,11 @@ export class DouyinDBBase {
 
       if (subscribedGroups.length === 0) {
         // 删除该用户的过滤词和过滤标签
-        await this.runQuery('DELETE FROM FilterWords WHERE sec_uid = ?', [sec_uid])
-        await this.runQuery('DELETE FROM FilterTags WHERE sec_uid = ?', [sec_uid])
+        await this.queries.runQuery('DELETE FROM FilterWords WHERE sec_uid = ?', [sec_uid])
+        await this.queries.runQuery('DELETE FROM FilterTags WHERE sec_uid = ?', [sec_uid])
 
         // 删除该用户记录
-        await this.runQuery('DELETE FROM DouyinUsers WHERE sec_uid = ?', [sec_uid])
+        await this.queries.runQuery('DELETE FROM DouyinUsers WHERE sec_uid = ?', [sec_uid])
 
         logger.mark(`已删除抖音用户 ${sec_uid} 的记录及相关过滤设置（不再被任何群组订阅）`)
       }
@@ -854,7 +750,7 @@ export class DouyinDBBase {
    * @param groupId 群组ID
    */
   async getGroupById (groupId: string): Promise<Group | null> {
-    return await this.getQuery<Group>('SELECT * FROM Groups WHERE id = ?', [groupId]) || null
+    return await this.queries.getQuery<Group>('SELECT * FROM Groups WHERE id = ?', [groupId]) || null
   }
 
   /**
@@ -866,7 +762,7 @@ export class DouyinDBBase {
     const user = await this.getOrCreateDouyinUser(sec_uid)
     const now = new Date().toISOString()
 
-    await this.runQuery(
+    await this.queries.runQuery(
       'UPDATE DouyinUsers SET filterMode = ?, updatedAt = ? WHERE sec_uid = ?',
       [filterMode, now, sec_uid]
     )
@@ -882,14 +778,14 @@ export class DouyinDBBase {
   async addFilterWord (sec_uid: string, word: string): Promise<FilterWord> {
     await this.getOrCreateDouyinUser(sec_uid)
 
-    let filterWord = await this.getQuery<FilterWord>(
+    let filterWord = await this.queries.getQuery<FilterWord>(
       'SELECT * FROM FilterWords WHERE sec_uid = ? AND word = ?',
       [sec_uid, word]
     )
 
     if (!filterWord) {
       const now = new Date().toISOString()
-      const result = await this.runQuery(
+      const result = await this.queries.runQuery(
         'INSERT INTO FilterWords (sec_uid, word, createdAt, updatedAt) VALUES (?, ?, ?, ?)',
         [sec_uid, word, now, now]
       )
@@ -911,7 +807,7 @@ export class DouyinDBBase {
    * @param word 过滤词
    */
   async removeFilterWord (sec_uid: string, word: string): Promise<boolean> {
-    const result = await this.runQuery(
+    const result = await this.queries.runQuery(
       'DELETE FROM FilterWords WHERE sec_uid = ? AND word = ?',
       [sec_uid, word]
     )
@@ -926,14 +822,14 @@ export class DouyinDBBase {
   async addFilterTag (sec_uid: string, tag: string): Promise<FilterTag> {
     await this.getOrCreateDouyinUser(sec_uid)
 
-    let filterTag = await this.getQuery<FilterTag>(
+    let filterTag = await this.queries.getQuery<FilterTag>(
       'SELECT * FROM FilterTags WHERE sec_uid = ? AND tag = ?',
       [sec_uid, tag]
     )
 
     if (!filterTag) {
       const now = new Date().toISOString()
-      const result = await this.runQuery(
+      const result = await this.queries.runQuery(
         'INSERT INTO FilterTags (sec_uid, tag, createdAt, updatedAt) VALUES (?, ?, ?, ?)',
         [sec_uid, tag, now, now]
       )
@@ -955,7 +851,7 @@ export class DouyinDBBase {
    * @param tag 过滤标签
    */
   async removeFilterTag (sec_uid: string, tag: string): Promise<boolean> {
-    const result = await this.runQuery(
+    const result = await this.queries.runQuery(
       'DELETE FROM FilterTags WHERE sec_uid = ? AND tag = ?',
       [sec_uid, tag]
     )
@@ -967,7 +863,7 @@ export class DouyinDBBase {
    * @param sec_uid 抖音用户sec_uid
    */
   async getFilterWords (sec_uid: string): Promise<string[]> {
-    const filterWords = await this.allQuery<FilterWord>('SELECT * FROM FilterWords WHERE sec_uid = ?', [sec_uid])
+    const filterWords = await this.queries.allQuery<FilterWord>('SELECT * FROM FilterWords WHERE sec_uid = ?', [sec_uid])
     return filterWords.map(word => word.word)
   }
 
@@ -976,7 +872,7 @@ export class DouyinDBBase {
    * @param sec_uid 抖音用户sec_uid
    */
   async getFilterTags (sec_uid: string): Promise<string[]> {
-    const filterTags = await this.allQuery<FilterTag>('SELECT * FROM FilterTags WHERE sec_uid = ?', [sec_uid])
+    const filterTags = await this.queries.allQuery<FilterTag>('SELECT * FROM FilterTags WHERE sec_uid = ?', [sec_uid])
     return filterTags.map(tag => tag.tag)
   }
 
@@ -1075,11 +971,9 @@ export class DouyinDBBase {
    * @returns 删除的记录数量
    */
   async cleanOldAwemeCache (days: number = 7): Promise<number> {
-    const cutoffDate = new Date()
-    cutoffDate.setDate(cutoffDate.getDate() - days)
-    const cutoffDateStr = cutoffDate.toISOString()
+    const cutoffDateStr = new Date(Date.now() - days * 86400000).toISOString()
 
-    const result = await this.runQuery(
+    const result = await this.queries.runQuery(
       'DELETE FROM AwemeCaches WHERE createdAt < ?',
       [cutoffDateStr]
     )
@@ -1098,93 +992,25 @@ export class DouyinDBBase {
         if (options?.where?.botId) {
           return await this.getBotGroups(options.where.botId)
         }
-        return await this.allQuery<Group>('SELECT * FROM Groups')
+        return await this.queries.allQuery<Group>('SELECT * FROM Groups')
       }
     }
   }
 
+  async listAwemeCaches (groupId: string) {
+    return this.queries.allQuery<AwemeCache & { remark: string | null, short_id: string | null }>(
+      `SELECT c.*, u.remark, u.short_id
+       FROM AwemeCaches c
+       LEFT JOIN DouyinUsers u ON c.sec_uid = u.sec_uid
+       WHERE c.groupId = ?
+       ORDER BY c.createdAt DESC
+       LIMIT 100`,
+      [groupId]
+    )
+  }
+
   get awemeCacheRepository () {
     return {
-      find: async <T = AwemeCache & { createdAt: Date, updatedAt: Date }>(options: {
-        where?: {
-          groupId?: string
-          sec_uid?: string
-          aweme_id?: string
-        }
-        order?: Record<string, 'ASC' | 'DESC'>
-        take?: number
-        relations?: string[]
-      } = {}): Promise<T[]> => {
-        const { where = {}, order, take, relations } = options
-        let sql = 'SELECT * FROM AwemeCaches'
-        const params: string[] = []
-
-        // 构建WHERE条件
-        const conditions: string[] = []
-        if (where.groupId) {
-          conditions.push('groupId = ?')
-          params.push(where.groupId)
-        }
-        if (where.sec_uid) {
-          conditions.push('sec_uid = ?')
-          params.push(where.sec_uid)
-        }
-        if (where.aweme_id) {
-          conditions.push('aweme_id = ?')
-          params.push(where.aweme_id)
-        }
-
-        if (conditions.length > 0) {
-          sql += ' WHERE ' + conditions.join(' AND ')
-        }
-
-        // 构建ORDER BY
-        if (order) {
-          const orderClauses: string[] = []
-          const allowedFields = ['id', 'aweme_id', 'sec_uid', 'groupId', 'createdAt', 'updatedAt']
-          const allowedDirections = ['ASC', 'DESC']
-
-          for (const [field, direction] of Object.entries(order)) {
-            // 验证字段名和排序方向，防止SQL注入
-            if (allowedFields.includes(field) && allowedDirections.includes(direction)) {
-              orderClauses.push(`${field} ${direction}`)
-            }
-          }
-          if (orderClauses.length > 0) {
-            sql += ' ORDER BY ' + orderClauses.join(', ')
-          }
-        }
-
-        // 构建LIMIT
-        if (take) {
-          sql += ' LIMIT ?'
-          params.push(take.toString())
-        }
-
-        const caches = await this.allQuery<AwemeCache>(sql, params)
-
-        // 如果需要关联douyinUser数据
-        if (relations && relations.includes('douyinUser')) {
-          const result = []
-          for (const cache of caches) {
-            const douyinUser = await this.getDouyinUser(cache.sec_uid)
-            result.push({
-              ...cache,
-              douyinUser,
-              createdAt: new Date(cache.createdAt), // 转换为Date对象
-              updatedAt: new Date(cache.updatedAt)
-            })
-          }
-          return result as T[]
-        }
-
-        // 转换日期字符串为Date对象
-        return caches.map(cache => ({
-          ...cache,
-          createdAt: new Date(cache.createdAt),
-          updatedAt: new Date(cache.updatedAt)
-        })) as T[]
-      },
       delete: async (conditions: {
         groupId?: string
         sec_uid?: string
@@ -1194,35 +1020,35 @@ export class DouyinDBBase {
 
         // 优先处理 aweme_id + groupId 的精确删除（单条记录）
         if (aweme_id && groupId) {
-          const result = await this.runQuery(
+          const result = await this.queries.runQuery(
             'DELETE FROM AwemeCaches WHERE aweme_id = ? AND groupId = ?',
             [aweme_id, groupId]
           )
           return { affected: result.changes }
         }
         if (groupId && sec_uid) {
-          const result = await this.runQuery(
+          const result = await this.queries.runQuery(
             'DELETE FROM AwemeCaches WHERE groupId = ? AND sec_uid = ?',
             [groupId, sec_uid]
           )
           return { affected: result.changes }
         }
         if (groupId) {
-          const result = await this.runQuery(
+          const result = await this.queries.runQuery(
             'DELETE FROM AwemeCaches WHERE groupId = ?',
             [groupId]
           )
           return { affected: result.changes }
         }
         if (sec_uid) {
-          const result = await this.runQuery(
+          const result = await this.queries.runQuery(
             'DELETE FROM AwemeCaches WHERE sec_uid = ?',
             [sec_uid]
           )
           return { affected: result.changes }
         }
         if (aweme_id) {
-          const result = await this.runQuery(
+          const result = await this.queries.runQuery(
             'DELETE FROM AwemeCaches WHERE aweme_id = ?',
             [aweme_id]
           )
@@ -1234,40 +1060,15 @@ export class DouyinDBBase {
   }
 
   /**
-   * 检查作品是否在列表快照中（用于喜欢列表和推荐列表）
-   * @param aweme_id 作品ID
-   * @param sec_uid 用户sec_uid
-   * @param pushType 推送类型
+   * 关闭数据库连接
    */
-  async isAwemeInList (aweme_id: string, sec_uid: string, pushType: string): Promise<boolean> {
-    const result = await this.getQuery<{ count: number }>(
-      'SELECT COUNT(*) as count FROM ListSnapshots WHERE aweme_id = ? AND sec_uid = ? AND pushType = ?',
-      [aweme_id, sec_uid, pushType]
-    )
-    return (result?.count || 0) > 0
-  }
-
-  /**
-   * 更新列表快照（用于喜欢列表和推荐列表）
-   * @param sec_uid 用户sec_uid
-   * @param pushType 推送类型
-   * @param aweme_ids 作品ID列表
-   */
-  async updateListSnapshot (sec_uid: string, pushType: string, aweme_ids: string[]): Promise<void> {
-    const now = new Date().toISOString()
-    
-    // 先删除该用户该类型的所有旧快照
-    await this.runQuery(
-      'DELETE FROM ListSnapshots WHERE sec_uid = ? AND pushType = ?',
-      [sec_uid, pushType]
-    )
-    
-    // 插入新快照
-    for (const aweme_id of aweme_ids) {
-      await this.runQuery(
-        'INSERT OR IGNORE INTO ListSnapshots (sec_uid, pushType, aweme_id, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)',
-        [sec_uid, pushType, aweme_id, now, now]
-      )
-    }
+  async close (): Promise<void> {
+    if (!this.db) return
+    await new Promise<void>((resolve, reject) => {
+      this.db.close((err) => {
+        if (err) reject(err)
+        else resolve()
+      })
+    })
   }
 }
