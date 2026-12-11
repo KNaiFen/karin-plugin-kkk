@@ -4,23 +4,17 @@ import {
   Base,
   createPlainVideoTitleContext,
   downloadVideo,
-  type PlainVideoTitleContext,
-  replyPlainVideoTitle } from '@/module'
+  type PlainVideoTitleContext } from '@/module'
 import { resolveParsedPostWithCache } from '@/module/summaryParse/parsedPostCache'
 import { Config } from '@/module/utils/Config'
 import { replyAndRecordLongTaskCompletionAnchor } from '@/module/utils/LongTaskCompletionNotify'
 
-import { renderExternalPostCard } from '../externalPostCard'
-import {
-  buildExternalPostCardFromParsedPost,
-  buildParsedPostImageReplyElements,
-  buildParsedPostInfoText,
-  buildParsedPostVideoDownloadEntries
-} from '../parsedPostAdapters'
+import { dispatchExternalPostImages, dispatchExternalPostInfo } from '../externalPostDispatch'
+import { buildParsedPostVideoDownloadEntries } from '../parsedPostAdapters'
 import {
   getTiebaContentText,
-  getTiebaPostDetail,
   type TiebaComment,
+  type TiebaDetail,
   tiebaMediaHeaders } from './api'
 import type { TiebaIdData } from './getID'
 
@@ -37,14 +31,6 @@ const formatCommentLine = (comment: TiebaComment): string => {
   const floor = comment.floor ? `${comment.floor}楼 ` : ''
   const like = comment.stats.like ? ` (${comment.stats.like}赞)` : ''
   return `${floor}${comment.author.name}${like}：${text || '[媒体内容]'}`
-}
-
-const getRenderCardConfig = (): { enable: boolean, includeImages: boolean } => {
-  const renderCard = Config.tieba.renderCard
-  return {
-    enable: renderCard?.enable !== false,
-    includeImages: renderCard?.includeImages === true
-  }
 }
 
 export class Tieba extends Base {
@@ -66,41 +52,16 @@ export class Tieba extends Base {
     }
 
     Config.app.parseTip && await this.e.reply('检测到贴吧链接，开始解析')
-    const detail = await getTiebaPostDetail(data.tid, data.pid)
     const { parsedPost: post } = await resolveParsedPostWithCache({
       platform: 'tieba',
-      url: data.url ?? `https://tieba.baidu.com/p/${data.tid}`
+      url: data.url ?? `https://tieba.baidu.com/p/${data.tid}${data.pid ? `?pid=${encodeURIComponent(data.pid)}` : ''}`
     })
     const contentTypes = Config.tieba.sendContent ?? ['info', 'image', 'video']
-    const renderCard = getRenderCardConfig()
-    const hasVideo = post.videos.length > 0
-    const hasImage = post.images.length > 0
-    const replyImages = contentTypes.includes('image') && renderCard.includeImages
-      ? await buildParsedPostImageReplyElements(post)
-      : []
-    await replyPlainVideoTitle(
-      this.e,
-      this.plainVideoTitle,
-      post.title,
-      post.author?.name,
-      hasVideo ? 'video' : hasImage ? 'image' : 'text'
-    )
-
-    let infoCardSent = false
-    if (contentTypes.includes('info')) {
-      if (renderCard.enable) {
-        infoCardSent = await renderExternalPostCard(this.e, buildExternalPostCardFromParsedPost(post), {
-          extraImages: contentTypes.includes('image') && renderCard.includeImages ? replyImages : []
-        })
-        if (!infoCardSent) {
-          await replyAndRecordLongTaskCompletionAnchor(this.e, buildParsedPostInfoText(post))
-        }
-      } else {
-        await replyAndRecordLongTaskCompletionAnchor(this.e, buildParsedPostInfoText(post))
-      }
-    }
+    const renderCard = Config.tieba.renderCard
+    const infoCardSent = await dispatchExternalPostInfo(this.e, post, this.plainVideoTitle, contentTypes, renderCard)
 
     if (contentTypes.includes('comment')) {
+      const detail = post.raw.detail as TiebaDetail
       if (detail.comments.length === 0) {
         await replyAndRecordLongTaskCompletionAnchor(this.e, '这个帖子没有可展示的评论 ~')
       } else {
@@ -111,11 +72,7 @@ export class Tieba extends Base {
       }
     }
 
-    if (contentTypes.includes('image') && (!infoCardSent || renderCard.includeImages)) {
-      if (!infoCardSent && replyImages.length > 0) {
-        await replyAndRecordLongTaskCompletionAnchor(this.e, replyImages)
-      }
-    }
+    await dispatchExternalPostImages(this.e, post, contentTypes, infoCardSent)
 
     if (contentTypes.includes('video')) {
       for (const entry of buildParsedPostVideoDownloadEntries(post)) {

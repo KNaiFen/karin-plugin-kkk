@@ -5,22 +5,13 @@ import {
   baseHeaders,
   createPlainVideoTitleContext,
   downloadVideo,
-  type PlainVideoTitleContext,
-  replyPlainVideoTitle } from '@/module'
+  type PlainVideoTitleContext } from '@/module'
 import { resolveParsedPostWithCache } from '@/module/summaryParse/parsedPostCache'
 import { Config } from '@/module/utils/Config'
 import { replyAndRecordLongTaskCompletionAnchor } from '@/module/utils/LongTaskCompletionNotify'
 
-import {
-  renderExternalPostCard
-} from '../externalPostCard'
-import {
-  buildExternalPostCardFromParsedPost,
-  buildParsedPostImageReplyElements,
-  buildParsedPostInfoText,
-  buildParsedPostVideoDownloadEntries
-} from '../parsedPostAdapters'
-import { fetchHeyboxDetail } from './api'
+import { dispatchExternalPostImages, dispatchExternalPostInfo } from '../externalPostDispatch'
+import { buildParsedPostVideoDownloadEntries } from '../parsedPostAdapters'
 import type { HeyboxConfig, HeyboxDetail, HeyboxIdData, HeyboxSendContent } from './types'
 
 type ConfigWithHeybox = typeof Config & {
@@ -35,14 +26,6 @@ const getHeyboxSendContent = (): HeyboxSendContent[] => {
   return config.heybox?.sendContent?.length
     ? config.heybox.sendContent
     : ['info', 'image', 'video', 'comment']
-}
-
-const getRenderCardConfig = (): { enable: boolean, includeImages: boolean } => {
-  const renderCard = (Config as ConfigWithHeybox).heybox?.renderCard
-  return {
-    enable: renderCard?.enable !== false,
-    includeImages: renderCard?.includeImages === true
-  }
 }
 
 const getHeyboxCookie = (): string => {
@@ -96,47 +79,16 @@ export class Heybox extends Base {
     }
 
     const cookie = getHeyboxCookie()
-    const detail = await fetchHeyboxDetail({ linkId: data.link_id, cookie })
     const { parsedPost: post } = await resolveParsedPostWithCache({
       platform: 'heybox',
-      url: data.url ?? `https://api.xiaoheihe.cn/bbs/app/link/${data.link_id}`
+      url: data.url ?? `https://www.xiaoheihe.cn/app/bbs/link/${data.link_id}`
     })
     const sendContent = getHeyboxSendContent()
-    const renderCard = getRenderCardConfig()
-    const extraImages = sendContent.includes('image') && renderCard.includeImages
-      ? await buildParsedPostImageReplyElements(post)
-      : []
-
-    await replyPlainVideoTitle(
-      this.e,
-      this.plainVideoTitle,
-      post.title,
-      post.author?.name,
-      post.primaryVideo ? 'video' : post.images.length > 0 ? 'image' : 'text'
-    )
-
-    let infoCardSent = false
-    if (sendContent.includes('info')) {
-      if (renderCard.enable) {
-        infoCardSent = await renderExternalPostCard(this.e, buildExternalPostCardFromParsedPost(post), {
-          extraImages
-        })
-        if (!infoCardSent) {
-          await replyAndRecordLongTaskCompletionAnchor(this.e, buildParsedPostInfoText(post))
-        }
-      } else {
-        await replyAndRecordLongTaskCompletionAnchor(this.e, buildParsedPostInfoText(post))
-      }
-    }
-
-    if (sendContent.includes('image') && (!infoCardSent || renderCard.includeImages) && post.images.length > 0) {
-      if (!infoCardSent) {
-        await replyAndRecordLongTaskCompletionAnchor(this.e, await buildParsedPostImageReplyElements(post))
-      }
-    }
+    const infoCardSent = await dispatchExternalPostInfo(this.e, post, this.plainVideoTitle, sendContent, Config.heybox?.renderCard)
+    await dispatchExternalPostImages(this.e, post, sendContent, infoCardSent)
 
     if (sendContent.includes('comment')) {
-      await replyAndRecordLongTaskCompletionAnchor(this.e, buildCommentText(detail))
+      await replyAndRecordLongTaskCompletionAnchor(this.e, buildCommentText(post.raw.detail as HeyboxDetail))
     }
 
     if (sendContent.includes('video') && post.primaryVideo?.url) {

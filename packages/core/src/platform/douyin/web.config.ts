@@ -12,14 +12,16 @@ export const DouyinWeb = (all: ConfigType) => {
 
   return [
     components.accordion.create('douyin', {
-      label: '抖音相关',
+      label: '抖音',
+      selectionMode: 'multiple',
+      showDivider: true,
       children: [
-        components.accordion.createItem('cfg:douyin', {
-          title: '抖音相关',
+        components.accordion.createItem('cfg:douyin:basic', {
+          title: '基础解析与内容输出',
           className: 'ml-4 mr-4',
-          subtitle: '此处为抖音相关的用户偏好设置',
+          subtitle: '常用 · 解析开关、返回内容、图文背景音频与纯链接补发标题',
           children: [
-            components.switch.create('switch', {
+            components.switch.create('douyin:switch', {
               label: '解析开关',
               description: '抖音解析开关，此开关为单独开关',
               defaultSelected: all.douyin.switch
@@ -47,7 +49,74 @@ export const DouyinWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.switch.create('plainTitleReply:switch', {
+            components.switch.create('douyin:sendGraphicBgm', {
+              label: '发送图文背景音频（语音）',
+              description: '解析抖音图集/图文作品时，若作品包含背景音乐，是否额外以语音消息发送（不影响 Live Photo 合成视频的配乐）',
+              defaultSelected: all.douyin.sendGraphicBgm ?? true,
+              isDisabled: !all.douyin.switch
+            }),
+            components.divider.create('divider-douyin-info', {
+              description: '标题与信息卡片',
+              descPosition: 20
+            }),
+            components.radio.group('videoInfoMode', {
+              label: '视频信息返回形式',
+              defaultValue: all.douyin.videoInfoMode,
+              isDisabled: !all.douyin.switch,
+              radio: [
+                components.radio.create('videoInfoMode:radio-2', {
+                  label: '图片模式',
+                  value: 'image'
+                }),
+                components.radio.create('videoInfoMode:radio-1', {
+                  label: '文本模式',
+                  value: 'text'
+                })
+              ]
+            }),
+            components.checkbox.group('displayContent', {
+              label: '视频信息的内容',
+              description: '若什么都不选，则不会返回任何视频相关信息',
+              orientation: 'horizontal',
+              defaultValue: all.douyin.displayContent,
+              isDisabled: !all.douyin.switch || (all.douyin.switch && all.douyin.videoInfoMode === 'image'),
+              checkbox: [
+                components.checkbox.create('displayContent:checkbox:1', {
+                  label: '封面',
+                  value: 'cover'
+                }),
+                components.checkbox.create('displayContent:checkbox:2', {
+                  label: '标题',
+                  value: 'title'
+                }),
+                components.checkbox.create('displayContent:checkbox:3', {
+                  label: '作者',
+                  value: 'author'
+                }),
+                components.checkbox.create('displayContent:checkbox:4', {
+                  label: '视频统计信息',
+                  value: 'stats'
+                })
+              ]
+            }),
+            components.switch.create('douyin:longTitleFullText', {
+              label: '长标题发送全文',
+              description: '主动解析非文章、非直播作品时，标题超过配置阈值后，图片模式渲染全文卡，文本模式直接发送全文',
+              defaultSelected: all.douyin.longTitleFullText,
+              isDisabled: !all.douyin.switch
+            }),
+            components.input.number('longTitleFullTextThreshold', {
+              label: '长标题触发字数',
+              description: '按 Unicode 字素计算，标题长度大于该值时触发，默认 25',
+              defaultValue: all.douyin.longTitleFullTextThreshold.toString(),
+              isDisabled: !all.douyin.switch || !all.douyin.longTitleFullText,
+              rules: [{ min: 1, max: 10000 }]
+            }),
+            components.divider.create('divider-douyin-plain-title', {
+              description: '纯链接补发标题',
+              descPosition: 20
+            }),
+            components.switch.create('douyin:plainTitleReply:switch', {
               label: '纯链接补发标题',
               description: '消息内容只有抖音链接时，解析成功后额外发送「【抖音】作者：标题」',
               defaultSelected: plainTitleReply.switch,
@@ -77,87 +146,17 @@ export const DouyinWeb = (all: ConfigType) => {
                   value: 'live'
                 })
               ]
-            }),
-            components.divider.create('divider-dy-comment', {
-              description: '评论详情设置',
+            })
+          ]
+        }),
+        components.accordion.createItem('cfg:douyin:media', {
+          title: '画质、直播与评论',
+          className: 'ml-4 mr-4',
+          subtitle: '按需 · 视频与直播清晰度、Live 图配乐合并及评论解析',
+          children: [
+            components.divider.create('divider-douyin-quality', {
+              description: '视频与直播画质',
               descPosition: 20
-            }),
-            components.input.number('numcomment', {
-              label: '评论解析数量',
-              defaultValue: all.douyin.numcomment.toString(),
-              rules: [{ min: 1 }],
-              isDisabled: !all.douyin.sendContent.includes('comment') || !all.douyin.switch
-            }),
-            components.input.number('subCommentLimit', {
-              label: '次级评论解析数量',
-              description: '次级评论解析数量，当前逻辑不仅无法判断请求的来的评论的嵌套深度，而且「次级评论解析深度」会限制嵌套深度，超过深度的评论会被截断',
-              defaultValue: all.douyin.subCommentLimit.toString(),
-              rules: [{ min: 1, max: 20 }],
-              isDisabled: !all.douyin.sendContent.includes('comment') || !all.douyin.switch
-            }),
-            components.switch.create('commentImageCollection', {
-              label: '是否收集评论区的图片',
-              description: '开启后将收集评论区的图片，以合并转发的形式返回',
-              defaultSelected: all.douyin.commentImageCollection,
-              isDisabled: !all.douyin.sendContent.includes('comment') || !all.douyin.switch
-            }),
-            components.divider.create('divider-dy-render', {
-              description: '渲染与画质设置',
-              descPosition: 20
-            }),
-            components.radio.group('liveImageMergeMode', {
-              label: '合辑 Live 图 BGM 合并方式',
-              orientation: 'horizontal',
-              defaultValue: all.douyin.liveImageMergeMode.toString(),
-              isDisabled: !all.douyin.switch || all.app.livePhotoMode === 'livephoto_only',
-              radio: [
-                components.radio.create('liveImageMergeMode:radio-1', {
-                  label: '连续',
-                  value: 'continuous',
-                  description: 'BGM 接续播放，结束后自动循环'
-                }),
-                components.radio.create('liveImageMergeMode:radio-2', {
-                  label: '独立',
-                  value: 'independent',
-                  description: '每张图 BGM 从头开始'
-                })
-              ]
-            }),
-            components.input.number('liveRecordSeconds', {
-              label: '直播录制时长（秒）',
-              description: '解析直播间时录制直播片段的时长，仅在发送内容包含「视频文件」时生效',
-              defaultValue: all.douyin.liveRecordSeconds.toString(),
-              isDisabled: !all.douyin.switch || !all.douyin.sendContent.includes('video'),
-              rules: [{ min: 1, max: 120 }]
-            }),
-            components.radio.group('liveQuality', {
-              label: '直播清晰度',
-              description: '抖音直播拉流清晰度，auto 会优先选择最高可用清晰度，不可用时自动回退',
-              orientation: 'horizontal',
-              defaultValue: all.douyin.liveQuality.toString(),
-              isDisabled: !all.douyin.switch || !all.douyin.sendContent.includes('video'),
-              radio: [
-                components.radio.create('liveQuality:radio-1', {
-                  label: '自动',
-                  value: 'auto'
-                }),
-                components.radio.create('liveQuality:radio-2', {
-                  label: '超清',
-                  value: 'FULL_HD1'
-                }),
-                components.radio.create('liveQuality:radio-3', {
-                  label: '高清',
-                  value: 'HD1'
-                }),
-                components.radio.create('liveQuality:radio-4', {
-                  label: '标清',
-                  value: 'SD1'
-                }),
-                components.radio.create('liveQuality:radio-5', {
-                  label: '流畅',
-                  value: 'SD2'
-                })
-              ]
             }),
             components.radio.group('videoQuality', {
               label: '画质偏好',
@@ -200,96 +199,99 @@ export const DouyinWeb = (all: ConfigType) => {
               isDisabled: all.douyin.videoQuality !== 'adapt' || !all.douyin.switch,
               rules: [{ min: 1, max: 20000 }]
             }),
-            components.radio.group('videoInfoMode', {
-              label: '视频信息返回形式',
-              defaultValue: all.douyin.videoInfoMode,
-              isDisabled: !all.douyin.switch,
-              radio: [
-                components.radio.create('videoInfoMode:radio-2', {
-                  label: '图片模式',
-                  value: 'image'
-                }),
-                components.radio.create('videoInfoMode:radio-1', {
-                  label: '文本模式',
-                  value: 'text'
-                })
-              ]
-            }),
-            components.switch.create('longTitleFullText', {
-              label: '长标题发送全文',
-              description: '主动解析非文章、非直播作品时，标题超过配置阈值后，图片模式渲染全文卡，文本模式直接发送全文',
-              defaultSelected: all.douyin.longTitleFullText,
-              isDisabled: !all.douyin.switch
-            }),
-            components.input.number('longTitleFullTextThreshold', {
-              label: '长标题触发字数',
-              description: '按 Unicode 字素计算，标题长度大于该值时触发，默认 25',
-              defaultValue: all.douyin.longTitleFullTextThreshold.toString(),
-              isDisabled: !all.douyin.switch || !all.douyin.longTitleFullText,
-              rules: [{ min: 1, max: 10000 }]
-            }),
-            components.checkbox.group('displayContent', {
-              label: '视频信息的内容',
-              description: '若什么都不选，则不会返回任何视频相关信息',
+            components.radio.group('liveQuality', {
+              label: '直播清晰度',
+              description: '抖音直播拉流清晰度，auto 会优先选择最高可用清晰度，不可用时自动回退',
               orientation: 'horizontal',
-              defaultValue: all.douyin.displayContent,
-              isDisabled: !all.douyin.switch || (all.douyin.switch && all.douyin.videoInfoMode === 'image'),
-              checkbox: [
-                components.checkbox.create('displayContent:checkbox:1', {
-                  label: '封面',
-                  value: 'cover'
+              defaultValue: all.douyin.liveQuality.toString(),
+              isDisabled: !all.douyin.switch || !all.douyin.sendContent.includes('video'),
+              radio: [
+                components.radio.create('liveQuality:radio-1', {
+                  label: '自动',
+                  value: 'auto'
                 }),
-                components.checkbox.create('displayContent:checkbox:2', {
-                  label: '标题',
-                  value: 'title'
+                components.radio.create('liveQuality:radio-2', {
+                  label: '超清',
+                  value: 'FULL_HD1'
                 }),
-                components.checkbox.create('displayContent:checkbox:3', {
-                  label: '作者',
-                  value: 'author'
+                components.radio.create('liveQuality:radio-3', {
+                  label: '高清',
+                  value: 'HD1'
                 }),
-                components.checkbox.create('displayContent:checkbox:4', {
-                  label: '视频统计信息',
-                  value: 'stats'
+                components.radio.create('liveQuality:radio-4', {
+                  label: '标清',
+                  value: 'SD1'
+                }),
+                components.radio.create('liveQuality:radio-5', {
+                  label: '流畅',
+                  value: 'SD2'
                 })
               ]
             }),
-            components.divider.create('divider-dy-permission', {
-              description: '权限设置',
+            components.input.number('liveRecordSeconds', {
+              label: '直播录制时长（秒）',
+              description: '解析直播间时录制直播片段的时长，仅在发送内容包含「视频文件」时生效',
+              defaultValue: all.douyin.liveRecordSeconds.toString(),
+              isDisabled: !all.douyin.switch || !all.douyin.sendContent.includes('video'),
+              rules: [{ min: 1, max: 120 }]
+            }),
+            components.divider.create('divider-douyin-live-bgm', {
+              description: 'Live 图配乐',
               descPosition: 20
             }),
-            components.radio.group('loginPerm', {
-              label: '谁可以触发扫码登录',
-              description: '修改后需重启',
+            components.radio.group('liveImageMergeMode', {
+              label: '合辑 Live 图 BGM 合并方式',
               orientation: 'horizontal',
-              defaultValue: all.douyin.loginPerm,
+              defaultValue: all.douyin.liveImageMergeMode.toString(),
+              isDisabled: !all.douyin.switch || all.app.livePhotoMode === 'livephoto_only',
               radio: [
-                components.radio.create('permission:radio-1', {
-                  label: '所有人',
-                  value: 'all'
+                components.radio.create('liveImageMergeMode:radio-1', {
+                  label: '连续',
+                  value: 'continuous',
+                  description: 'BGM 接续播放，结束后自动循环'
                 }),
-                components.radio.create('permission:radio-2', {
-                  label: '管理员',
-                  value: 'admin'
-                }),
-                components.radio.create('permission:radio-3', {
-                  label: '主人',
-                  value: 'master'
-                }),
-                components.radio.create('permission:radio-4', {
-                  label: '群主',
-                  value: 'group.owner'
-                }),
-                components.radio.create('permission:radio-5', {
-                  label: '群管理员',
-                  value: 'group.admin'
+                components.radio.create('liveImageMergeMode:radio-2', {
+                  label: '独立',
+                  value: 'independent',
+                  description: '每张图 BGM 从头开始'
                 })
               ]
             }),
-            components.divider.create('divider-dy-danmaku', {
-              description: '弹幕烧录相关',
+            components.divider.create('divider-douyin-comment', {
+              description: '评论详情',
               descPosition: 20
             }),
-            components.switch.create('burnDanmaku', {
+            components.input.number('numcomment', {
+              label: '评论解析数量',
+              defaultValue: all.douyin.numcomment.toString(),
+              rules: [{ min: 1 }],
+              isDisabled: !all.douyin.sendContent.includes('comment') || !all.douyin.switch
+            }),
+            components.input.number('subCommentLimit', {
+              label: '次级评论解析数量',
+              description: '每条评论最多请求的次级评论数量',
+              defaultValue: all.douyin.subCommentLimit.toString(),
+              rules: [{ min: 1, max: 20 }],
+              isDisabled: !all.douyin.sendContent.includes('comment') || !all.douyin.switch
+            }),
+            components.switch.create('douyin:commentImageCollection', {
+              label: '是否收集评论区的图片',
+              description: '开启后将收集评论区的图片，以合并转发的形式返回',
+              defaultSelected: all.douyin.commentImageCollection,
+              isDisabled: !all.douyin.sendContent.includes('comment') || !all.douyin.switch
+            })
+          ]
+        }),
+        components.accordion.createItem('cfg:douyin:advanced', {
+          title: '弹幕烧录与扫码权限',
+          className: 'ml-4 mr-4',
+          subtitle: '进阶 · 弹幕硬编码参数（重编码耗时较高）及扫码登录权限',
+          children: [
+            components.divider.create('divider-douyin-danmaku', {
+              description: '弹幕烧录',
+              descPosition: 20
+            }),
+            components.switch.create('douyin:burnDanmaku', {
               label: '弹幕烧录',
               description: '将弹幕硬编码到视频画面中。开启后视频需要重新编码，耗时较长',
               defaultSelected: all.douyin.burnDanmaku,
@@ -393,11 +395,46 @@ export const DouyinWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.divider.create('divider-dy-1', {
-              description: '抖音推送相关',
+            components.divider.create('divider-douyin-permission', {
+              description: '登录权限',
               descPosition: 20
             }),
-            components.switch.create('push:switch', {
+            components.radio.group('loginPerm', {
+              label: '谁可以触发扫码登录',
+              description: '修改后需重启',
+              orientation: 'horizontal',
+              defaultValue: all.douyin.loginPerm,
+              radio: [
+                components.radio.create('permission:radio-1', {
+                  label: '所有人',
+                  value: 'all'
+                }),
+                components.radio.create('permission:radio-2', {
+                  label: '管理员',
+                  value: 'admin'
+                }),
+                components.radio.create('permission:radio-3', {
+                  label: '主人',
+                  value: 'master'
+                }),
+                components.radio.create('permission:radio-4', {
+                  label: '群主',
+                  value: 'group.owner'
+                }),
+                components.radio.create('permission:radio-5', {
+                  label: '群管理员',
+                  value: 'group.admin'
+                })
+              ]
+            })
+          ]
+        }),
+        components.accordion.createItem('cfg:douyin:push', {
+          title: '定时推送设置',
+          className: 'ml-4 mr-4',
+          subtitle: '订阅推送 · 博主更新推送开关、定时任务与推送画质',
+          children: [
+            components.switch.create('douyin:push:switch', {
               label: '推送开关',
               description: '推送开关，修改后需重启；使用「#设置抖音推送 + 抖音号」配置推送列表',
               defaultSelected: all.douyin.push.switch,
@@ -448,7 +485,11 @@ export const DouyinWeb = (all: ConfigType) => {
               isDisabled: !all.douyin.push.switch,
               rules: [{ min: 0, max: 3600 }]
             }),
-            components.switch.create('push:parsedynamic', {
+            components.divider.create('divider-douyin-push-content', {
+              description: '推送内容与画质',
+              descPosition: 20
+            }),
+            components.switch.create('douyin:push:parsedynamic', {
               label: '作品解析',
               description: '触发推送时是否一同解析该作品',
               defaultSelected: all.douyin.push.parsedynamic,

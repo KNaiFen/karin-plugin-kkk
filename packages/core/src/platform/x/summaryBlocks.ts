@@ -1,3 +1,5 @@
+import { escapeHtmlAttribute } from '@/module/utils/html'
+
 import {
   createExternalPostMeta,
   createExternalPostStats,
@@ -28,15 +30,11 @@ const appendQuotedBlocks = (
   const nested = relation === '引用' ? status.quotedStatus : status.retweetedStatus
   if (!nested) return
 
-  const summary = truncateExternalPostText(nested.text || '该关联推文暂无可提取文本内容', 320)
   blocks.push({
     type: 'html',
-    html: `<blockquote><p><strong>${relation} @${nested.author.screenName}</strong></p><p>${summary}</p></blockquote>`
+    html: `<blockquote><p><strong>${relation} @${escapeHtmlAttribute(nested.author.screenName)}</strong></p></blockquote>`
   })
-
-  if (nested.text) {
-    blocks.push({ type: 'text', text: nested.text })
-  }
+  blocks.push({ type: 'text', text: nested.text || '该关联推文暂无可提取文本内容' })
 
   for (const image of nested.images) {
     blocks.push({ type: 'image', url: image, alt: `${relation}推文图片` })

@@ -10,7 +10,7 @@ import { DefaultLayout } from '../../layouts/DefaultLayout'
  */
 const DouyinHeader: React.FC<{ useDarkTheme?: boolean }> = ({ useDarkTheme }) => {
   return (
-    <div className='flex items-center px-12 py-15'>
+    <div className='flex items-center px-12 py-15' data-page-avoid-split>
       <div className='w-[39%] h-50 bg-cover bg-center bg-fixed'>
         <img
           src={useDarkTheme ? '/image/douyin/dylogo-light.svg' : '/image/douyin/dylogo-dark.svg'}
@@ -30,7 +30,7 @@ const DouyinHeader: React.FC<{ useDarkTheme?: boolean }> = ({ useDarkTheme }) =>
  */
 const CoverSection: React.FC<{ imageUrl: string }> = ({ imageUrl }) => {
   return (
-    <div className='flex flex-col items-center my-5'>
+    <div className='flex flex-col items-center my-5' data-page-avoid-split>
       <div className='flex flex-col items-center overflow-hidden shadow-large rounded-[25px] w-[90%] relative'>
         <img
           className='rounded-[25px] object-contain w-full h-full'
@@ -274,7 +274,7 @@ export const DouyinVideoWork: React.FC<Omit<DouyinVideoWorkProps, 'templateType'
           </div>
 
           {/* 底部信息区域 */}
-          <div className='flex justify-between items-start px-20 pb-20'>
+          <div className='flex justify-between items-start px-20 pb-20' data-page-avoid-split>
             {/* 左侧：用户信息 */}
             <UserInfoSection {...props} />
 

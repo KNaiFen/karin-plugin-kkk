@@ -7,17 +7,22 @@ import {
 } from '@/module/summaryParse/bilibiliVideoIdentity'
 import { amagiClient } from '@/module/utils/amagiClient'
 import { Config } from '@/module/utils/Config'
+import { normalizeExternalPostUrl } from '@/module/utils/html'
 import { getBilibiliID } from '@/platform/bilibili'
 import {
   fetchBilibiliDynamicBundle,
   fetchBilibiliOneVideoBundle
 } from '@/platform/bilibili/bundle'
 import { collectBilibiliCdnBackupUrls } from '@/platform/bilibili/cdnSelector'
+import { dedupeImageUrls } from '@/platform/imageDedupe'
 import type { ParsedPost, ParsedPostVideo } from '@/platform/parsedPost'
 
 import { buildAuthor, buildParsedPost, buildVideo, createHeaders, imageBlocks, textBlock, toMeta, toStats } from '../shared'
 
-export const resolveBilibiliParsedPost = async (url: string): Promise<ParsedPost> => {
+export type BilibiliParsedPostOptions = { includeSubtitles?: boolean }
+
+export const resolveBilibiliParsedPost = async (url: string, options?: BilibiliParsedPostOptions): Promise<ParsedPost> => {
+  const includeSubtitles = options?.includeSubtitles !== false
   const idData = await getBilibiliID(url)
 
   if (idData.type === 'one_video') {
@@ -28,7 +33,7 @@ export const resolveBilibiliParsedPost = async (url: string): Promise<ParsedPost
     }, {
       infoData: true,
       playUrlData: true,
-      subtitles: true
+      subtitles: includeSubtitles
     })
     const infoData = bundle.infoData!
     const video = infoData.data.data
@@ -40,7 +45,7 @@ export const resolveBilibiliParsedPost = async (url: string): Promise<ParsedPost
     const page = bundle.selectedPage ?? 1
     const selectedPage = Array.isArray(video.pages) ? video.pages[Math.max(0, page - 1)] : null
     const durationSeconds = Number(selectedPage?.duration ?? video.duration ?? 0) || undefined
-    const subtitles = bundle.subtitles ?? []
+    const subtitles = includeSubtitles ? bundle.subtitles ?? [] : []
     const playUrlData = bundle.playUrlData!
     const dashVideo = playUrlData.data.data.dash?.video?.[0]
     const dashAudio = playUrlData.data.data.dash?.audio?.[0]
@@ -103,7 +108,7 @@ export const resolveBilibiliParsedPost = async (url: string): Promise<ParsedPost
       dynamicDetail: true,
       avVideoInfo: true,
       avPlayUrlData: true,
-      avSubtitles: true
+      avSubtitles: includeSubtitles
     })
     const detail = bundle.dynamicDetail!
     const item = detail.data.item
@@ -122,10 +127,12 @@ export const resolveBilibiliParsedPost = async (url: string): Promise<ParsedPost
       || moduleDynamic.major?.archive?.desc
       || moduleDynamic.desc?.text
       || ''
-    const images = [
-      ...(moduleDynamic.major?.opus?.pics?.map((pic: { url?: string }) => pic.url).filter(Boolean) ?? []),
-      ...(moduleDynamic.major?.draw?.items?.map((pic: { src?: string; url?: string }) => pic.src || pic.url).filter(Boolean) ?? [])
-    ].map((image: string) => ({ url: image }))
+    const opusPics: Array<{ url?: string }> = moduleDynamic.major?.opus?.pics ?? []
+    const opusImages = opusPics.map(pic => normalizeExternalPostUrl(pic.url)).filter(url => /^https?:\/\//i.test(url))
+    const drawItems: Array<{ src?: string; url?: string }> = moduleDynamic.major?.draw?.items ?? []
+    const imageUrls = opusImages.length ? opusImages : drawItems
+      .map(pic => [pic.src, pic.url].map(normalizeExternalPostUrl).find(url => /^https?:\/\//i.test(url)) ?? '')
+    const images = dedupeImageUrls(imageUrls).map(url => ({ url }))
 
     let avVideos: ParsedPostVideo[] = []
     if (dynamicType === DynamicType.AV && moduleDynamic.major?.archive?.bvid) {
@@ -144,7 +151,7 @@ export const resolveBilibiliParsedPost = async (url: string): Promise<ParsedPost
           asrSourceType: dashAudio?.base_url ? 'audio' : undefined,
           asrSourceUrl: dashAudio?.base_url,
           asrSourceBackupUrls: dashAudio ? collectBilibiliCdnBackupUrls(dashAudio) : [],
-          subtitles: bundle.avSubtitles ?? [],
+          subtitles: includeSubtitles ? bundle.avSubtitles ?? [] : [],
           headers: createHeaders({
             ...baseHeaders,
             Cookie: Config.cookies.bilibili,

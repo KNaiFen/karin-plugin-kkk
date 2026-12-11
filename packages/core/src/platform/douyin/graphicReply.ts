@@ -1,3 +1,4 @@
+import { exactImageIdentity } from '../imageDedupe'
 import { normalizeDouyinArticleContent } from './articleContent'
 import { resolveDouyinPlayableMusicUrls } from './workType'
 
@@ -41,6 +42,16 @@ const pickGraphicImageUrl = (item: Record<string, any>): string => {
   )
 }
 
+const dedupeBaseImages = (images: DouyinGraphicBaseImage[]): DouyinGraphicBaseImage[] => {
+  const seen = new Set<string>()
+  return images.filter(({ url }) => {
+    const key = exactImageIdentity(url)
+    if (!key || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 export const resolveDouyinMusicUrl = (music: Record<string, any> | null | undefined): string => {
   return resolveDouyinPlayableMusicUrls(music)[0] ?? ''
 }
@@ -71,7 +82,7 @@ export const buildDouyinGraphicReplyPlan = (
       title: article.title || title,
       isArticleLike: true,
       isLiveGraphic: false,
-      baseImages,
+      baseImages: dedupeBaseImages(baseImages),
       liveItems: [],
       bgmUrl: bgmCandidates[0] ?? '',
       bgmBackupUrls: bgmCandidates.slice(1)
@@ -106,7 +117,7 @@ export const buildDouyinGraphicReplyPlan = (
     title,
     isArticleLike: false,
     isLiveGraphic: liveItems.length > 0,
-    baseImages,
+    baseImages: dedupeBaseImages(baseImages),
     liveItems,
     bgmUrl: bgmCandidates[0] ?? '',
     bgmBackupUrls: bgmCandidates.slice(1)

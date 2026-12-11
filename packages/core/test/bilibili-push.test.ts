@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   loggerWarn: vi.fn(),
   getBot: vi.fn(),
   getGroupSubscriptions: vi.fn(),
+  isDynamicPushed: vi.fn(async (_id: string, _uid: number, groupId: string) => groupId === 'group-A'),
   karinSendMsg: vi.fn(),
   shouldFilter: vi.fn()
 }))
@@ -117,11 +118,8 @@ vi.mock('@/module', () => ({
 }))
 
 vi.mock('@/module/utils/amagiClient', () => ({
-  AmagiBase: class {
-    amagi = {}
-
-    reloadConfig () {}
-  },
+  amagiClient: {},
+  reloadAmagiConfig: vi.fn(),
   bilibiliFetcher: {}
 }))
 
@@ -145,19 +143,17 @@ vi.mock('@/module/db', () => ({
   bilibiliDB: {
     addDynamicCache: state.addDynamicCache,
     getGroupSubscriptions: state.getGroupSubscriptions,
-    isDynamicPushed: vi.fn(async () => false),
+    isDynamicPushed: state.isDynamicPushed,
     shouldFilter: state.shouldFilter,
     syncConfigSubscriptions: vi.fn()
   },
   cleanOldDynamicCache: vi.fn(async () => 0)
 }))
 
-vi.mock('@/module/utils/Render', () => ({
+vi.mock('@/module/utils/Render', async importOriginal => ({
+  ...await importOriginal<typeof import('@/module/utils/Render')>(),
   applyWatermarkToImages: (images: unknown[]) => images,
-  Render: vi.fn(async () => [{ type: 'image', file: 'rendered-card' }]),
-  sendRenderedImagesToContact: vi.fn(async (_event: unknown, images: unknown[], options: Record<string, any>) => {
-    return await options.sendDirect(images)
-  })
+  Render: vi.fn(async () => [{ type: 'image', file: 'rendered-card' }])
 }))
 
 vi.mock('@/module/utils/ImageHelper', () => ({
@@ -237,6 +233,7 @@ vi.mock('@/platform/bilibili/dynamic-text', () => ({
 }))
 
 const { Bilibilipush } = await import('../src/platform/bilibili/push')
+const { extractArticleImages } = await import('../src/platform/bilibili/bilibili')
 
 const createArticlePushData = () => ({
   'dynamic-1': {
@@ -369,12 +366,48 @@ describe('Bilibili push reliability', () => {
     )
   })
 
+  it('caches uncertain card delivery before a later polling round can resend it', async () => {
+    const sendMsg = vi.fn()
+    state.getBot.mockReturnValue({ account: { name: 'bot' }, sendMsg })
+    state.karinSendMsg.mockResolvedValueOnce({ ambiguousDelivery: true })
+    await createPush().getdata(createArticlePushData())
+    expect(state.karinSendMsg).toHaveBeenCalledTimes(1)
+    expect(sendMsg).not.toHaveBeenCalled()
+    expect(state.addDynamicCache).toHaveBeenCalledExactlyOnceWith('dynamic-1', 123456, 'group-1', 'DYNAMIC_TYPE_ARTICLE')
+    expect(state.loggerWarn).toHaveBeenCalledWith(expect.stringContaining('投递回执不确定'))
+  })
+
+  it('caches the article when its original-image forward times out after the card arrives', async () => {
+    vi.mocked(extractArticleImages).mockReturnValueOnce(['https://image.example/one.jpg', 'https://image.example/two.jpg'])
+    const sendForwardMsg = vi.fn().mockRejectedValue(new Error('sendApi', { cause: '请求超时' }))
+    state.getBot.mockReturnValue({ account: { name: 'bot' }, sendForwardMsg })
+    await createPush().getdata(createArticlePushData())
+    expect(sendForwardMsg).toHaveBeenCalledTimes(1)
+    expect(state.addDynamicCache).toHaveBeenCalledExactlyOnceWith('dynamic-1', 123456, 'group-1', 'DYNAMIC_TYPE_ARTICLE')
+    expect(state.loggerWarn).toHaveBeenCalledWith(expect.stringContaining('请求超时'))
+  })
+
   it('returns the send result from force push', async () => {
     const push = new Bilibilipush({ msg: '全部', selfId: 'bot-1', groupId: 'group-1' } as any)
     const getdata = vi.spyOn(push, 'getdata').mockResolvedValue(true as any)
 
     await expect(push.forcepush(createArticlePushData())).resolves.toBe(true)
     expect(getdata).toHaveBeenCalled()
+  })
+
+  it.each(['group-A', 'group-B'])('deduplicates a manual push for the selected group %s', async groupId => {
+    state.getGroupSubscriptions.mockResolvedValue([{ host_mid: 123456 }])
+    const push = new Bilibilipush({ msg: '#强制B站推送', selfId: 'bot-1', groupId } as any, true)
+    const data = createArticlePushData()
+    data['dynamic-1'].targets = [
+      { groupId: 'group-A', botId: 'bot-1' },
+      { groupId: 'group-B', botId: 'bot-1' }
+    ]
+    const send = vi.spyOn(push, 'getdata').mockResolvedValue(true)
+    await push.forcepush(data)
+    expect(state.isDynamicPushed.mock.calls).toEqual([['dynamic-1', 123456, groupId]])
+    if (groupId === 'group-A') expect(send).not.toHaveBeenCalled()
+    else expect(send).toHaveBeenCalledWith({ 'dynamic-1': expect.objectContaining({ targets: [{ groupId, botId: 'bot-1' }] }) })
   })
 
   it('skips push action while risk cooldown is active', async () => {

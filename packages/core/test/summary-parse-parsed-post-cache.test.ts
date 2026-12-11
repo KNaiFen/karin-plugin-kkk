@@ -264,16 +264,18 @@ describe('summary parse parsed post cache', () => {
     vi.clearAllMocks()
     state.files.clear()
 
-    state.existsSync.mockImplementation((value: string) => state.files.has(value))
+    const normalizeMockPath = (value: string): string => value.replace(/\\/g, '/')
+
+    state.existsSync.mockImplementation((value: string) => state.files.has(normalizeMockPath(value)))
     state.readFileSync.mockImplementation((value: string) => {
-      const content = state.files.get(value)
+      const content = state.files.get(normalizeMockPath(value))
       if (content === undefined) {
         throw new Error(`missing file: ${value}`)
       }
       return content
     })
     state.writeFileSync.mockImplementation((value: string, content: string) => {
-      state.files.set(value, content)
+      state.files.set(normalizeMockPath(value), content)
     })
 
     state.getBilibiliID.mockImplementation(async (url: string) => ({

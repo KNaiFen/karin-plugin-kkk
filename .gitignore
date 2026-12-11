@@ -29,9 +29,6 @@ napcat.quick.bat
 
 node_modules/
 
-# 玩具
-packages/next-web/
-
 # AI Agent
 .codex/
 .claude/
@@ -45,7 +42,6 @@ docs/superpowers/
 # Local configuration, private records and verification output
 .agents/
 .gkd/
-AGENTS.md
 .vscode/
 .codegraph/
 .playwright-cli/

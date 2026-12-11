@@ -187,7 +187,7 @@ describe('GuestCookieManager refresh policy', () => {
     await expect(pending).resolves.toEqual({ status: 'resolved', value: true })
   })
 
-  it('retries only the pending client reload after a reload failure', async () => {
+  it('retries only the pending client reload during scheduled refresh even with a fresh cookie', async () => {
     const reloadError = new Error('reload failed')
     const reload = vi.fn()
       .mockRejectedValueOnce(reloadError)
@@ -200,6 +200,14 @@ describe('GuestCookieManager refresh policy', () => {
     const saveState = vi.fn()
     const { manager, cookies, writes, auditEvents } = createManager({
       fetchPageCookies,
+      isPlatformActive: platform => platform === 'xiaohongshu',
+      loadState: () => ({
+        xiaohongshu: {
+          cookie: 'a1=old; webId=old; web_session=old',
+          source: 'auto',
+          updatedAt: 999
+        }
+      }),
       reload,
       saveState
     })
@@ -215,12 +223,13 @@ describe('GuestCookieManager refresh policy', () => {
       platform: 'xiaohongshu'
     }))
 
-    await expect(manager.refreshPlatform('xiaohongshu', 'scheduled')).resolves.toBe(true)
+    await expect(manager.refreshAll('scheduled')).resolves.toBe(true)
 
     expect(fetchPageCookies).toHaveBeenCalledTimes(1)
     expect(reload).toHaveBeenCalledTimes(2)
     expect(writes).toHaveLength(1)
     expect(saveState).toHaveBeenCalledTimes(1)
+    expect(manager.getLastRefreshAt('xiaohongshu')).toBe(1_000)
   })
 
   it('overwrites an existing platform cookie during scheduled refresh', async () => {
@@ -391,6 +400,21 @@ describe('GuestCookieManager refresh policy', () => {
 })
 
 describe('GuestCookieManager scheduling and freshness', () => {
+  it('skips fresh cookies on schedule but still refreshes them and inactive platforms manually', async () => {
+    const { manager, writes } = createManager({
+      isPlatformActive: platform => platform === 'xiaohongshu',
+      getConfig: () => resolveGuestCookieRuntimeConfig({ weibo: { switch: false } })
+    })
+    await expect(manager.refreshPlatform('xiaohongshu', 'manual')).resolves.toBe(true)
+    writes.length = 0
+
+    await expect(manager.refreshAll('scheduled')).resolves.toBe(false)
+    expect(writes).toEqual([])
+
+    await expect(manager.refreshAll('manual')).resolves.toBe(true)
+    expect(writes.map(write => write.platform)).toEqual(['douyin', 'xiaohongshu', 'tiktok', 'heybox', 'zhihu'])
+  })
+
   it('exposes safe defaults for guest cookie pages and parse test URLs', () => {
     const config = resolveGuestCookieRuntimeConfig()
 

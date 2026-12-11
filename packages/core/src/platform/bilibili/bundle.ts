@@ -15,6 +15,8 @@ import {
   resolveSharedJsonCacheWithMerge,
   writeSharedJsonCache } from '@/module/utils/sharedCache'
 import {
+  getBilibiliDynamicCommentOid,
+  getBilibiliDynamicCommentType,
   getBilibiliDynamicItem,
   getBilibiliDynamicType,
   normalizeBilibiliDynamicDetailResult
@@ -243,29 +245,6 @@ const getDynamicType = (bundle: BilibiliDynamicBundle | null): string => {
   return String(bundle?.dynamicType ?? getBilibiliDynamicType(bundle?.dynamicDetail) ?? '').trim()
 }
 
-const buildDynamicCommentType = (dynamicType: string): number => {
-  const mapping: Record<string, number> = {
-    [DynamicType.AV]: 1,
-    [DynamicType.DRAW]: 11,
-    [DynamicType.ARTICLE]: 12,
-    [DynamicType.LIVE_RCMD]: 17,
-    [DynamicType.FORWARD]: 17,
-    [DynamicType.WORD]: 17,
-    DYNAMIC_TYPE_COMMON_SQUARE: 17,
-    DYNAMIC_TYPE_MEDIALIST: 19
-  }
-  return mapping[dynamicType] ?? 1
-}
-
-const buildDynamicCommentOid = (detail: Result<BiliDynamicInfoUnion>): string => {
-  const item = getBilibiliDynamicItem(detail)
-  const dynamicType = String(item?.type ?? '').trim()
-  if (dynamicType === DynamicType.WORD || dynamicType === DynamicType.FORWARD) {
-    return String(item?.id_str ?? '')
-  }
-  return String(item?.basic?.rid_str ?? item?.id_str ?? '')
-}
-
 const normalizeDynamicBundle = (bundle: BilibiliDynamicBundle): BilibiliDynamicBundle => {
   const normalizedDetail = normalizeBilibiliDynamicDetailResult(bundle.dynamicDetail)
   const normalizedType = String(bundle.dynamicType ?? getBilibiliDynamicType(normalizedDetail) ?? '').trim()
@@ -323,8 +302,8 @@ const loadDynamicBundle = async (
   if (need.commentsData && !cached?.commentsData && dynamicDetail) {
     next.commentsData = await softFetch(
       () => amagiClient.bilibili.fetcher.fetchComments({
-        type: buildDynamicCommentType(dynamicType),
-        oid: buildDynamicCommentOid(dynamicDetail),
+        type: getBilibiliDynamicCommentType(dynamicType),
+        oid: getBilibiliDynamicCommentOid(dynamicDetail),
         number: Math.max(Number(Config.bilibili.numcomment ?? 0), DYNAMIC_COMMENT_FETCH_COUNT),
         typeMode: 'strict'
       }),

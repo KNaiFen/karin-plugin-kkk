@@ -46,7 +46,7 @@ vi.mock('node:fs', async () => {
       readdirSync: vi.fn(() => ['app.yaml', 'request.yaml']),
       readFileSync: vi.fn((filePath: string) => {
         state.readCount++
-        const normalizedPath = String(filePath).replace(/\/$/, '')
+        const normalizedPath = String(filePath).replace(/\\/g, '/').replace(/\/$/, '')
         if (state.files.has(normalizedPath)) return state.files.get(normalizedPath)!
 
         const error = new Error(`ENOENT: ${normalizedPath}`) as NodeJS.ErrnoException

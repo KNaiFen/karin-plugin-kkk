@@ -16,6 +16,7 @@ const BilibiliWordContent: React.FC<BilibiliWordContentProps> = (props) => {
       <div className='flex flex-col px-20 w-full leading-relaxed'>
         <div
           className='text-[60px] tracking-[0.5px] leading-[1.6] whitespace-pre-wrap text-foreground mb-5 select-text'
+          data-page-block
           style={{
             wordBreak: 'break-word',
             overflowWrap: 'break-word'

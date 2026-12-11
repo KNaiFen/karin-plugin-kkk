@@ -1,4 +1,4 @@
-import karin, { logger } from 'node-karin'
+import karin, { logger, type Message } from 'node-karin'
 
 import {
   Common,
@@ -20,6 +20,7 @@ import {
 import { getStatisticsDB } from '@/module/db'
 import { SUMMARY_COMMAND_PREFIX } from '@/module/summaryParse/link'
 import { logSummaryMessage } from '@/module/summaryParse/progress'
+import type { SummaryParsePlatform } from '@/module/summaryParse/types'
 import { Config } from '@/module/utils/Config'
 import { wrapWithErrorHandler } from '@/module/utils/ErrorHandler'
 import { recordFailureTraceStep } from '@/module/utils/ErrorTrace'
@@ -166,7 +167,15 @@ const plainTitleTypes = {
   weibo: ['video', 'image', 'text'] as const
 }
 
-const defaultParsePriority = () => Config.app.videoTool ? -Infinity : 800
+const defaultParsePriority = () => {
+  const { videoTool, priority }: { videoTool: boolean, priority: unknown } = Config.app
+  if (videoTool) return -Infinity
+
+  const value = typeof priority === 'number' || (typeof priority === 'string' && priority.trim())
+    ? Number(priority)
+    : NaN
+  return Number.isFinite(value) ? value : 800
+}
 const tiktokParsePriority = () => Config.tiktok.videoTool ? -Infinity : Config.tiktok.priority
 const DETAILED_SUMMARY_PARSE_PRIORITY = -1000001
 const TRANSCRIPT_ORIGINAL_PRIORITY = -1000002
@@ -198,46 +207,7 @@ const handleSummaryParse = wrapWithErrorHandler(async (e, next) => {
       const replayMessage = `${link.url} [summary-parse]`
       e.msg = replayMessage
 
-      switch (link.platform) {
-        case 'douyin':
-          await handleDouyin(e, next)
-          break
-        case 'bilibili':
-          await handleBilibili(e, next)
-          break
-        case 'tiktok':
-          await handleTikTok(e, next)
-          break
-        case 'kuaishou':
-          await handleKuaishou(e, next)
-          break
-        case 'xiaohongshu':
-          await handleXiaohongshu(e, next)
-          break
-        case 'heybox':
-          await handleHeybox(e, next)
-          break
-        case 'github':
-          await handleGithub(e, next)
-          break
-        case 'x':
-          await handleX(e, next)
-          break
-        case 'zhihu':
-          await handleZhihu(e, next)
-          break
-        case 'tieba':
-          await handleTieba(e, next)
-          break
-        case 'wechat':
-          await handleWechat(e, next)
-          break
-        case 'weibo':
-          await handleWeibo(e, next)
-          break
-        default:
-          break
-      }
+      await replayParsedLink(link.platform, e, next)
     }
   }
 
@@ -267,46 +237,7 @@ const handleDetailedSummaryParse = wrapWithErrorHandler(async (e, next) => {
       const replayMessage = `${link.url} [detailed-summary-parse]`
       e.msg = replayMessage
 
-      switch (link.platform) {
-        case 'douyin':
-          await handleDouyin(e, next)
-          break
-        case 'bilibili':
-          await handleBilibili(e, next)
-          break
-        case 'tiktok':
-          await handleTikTok(e, next)
-          break
-        case 'kuaishou':
-          await handleKuaishou(e, next)
-          break
-        case 'xiaohongshu':
-          await handleXiaohongshu(e, next)
-          break
-        case 'heybox':
-          await handleHeybox(e, next)
-          break
-        case 'github':
-          await handleGithub(e, next)
-          break
-        case 'x':
-          await handleX(e, next)
-          break
-        case 'zhihu':
-          await handleZhihu(e, next)
-          break
-        case 'tieba':
-          await handleTieba(e, next)
-          break
-        case 'wechat':
-          await handleWechat(e, next)
-          break
-        case 'weibo':
-          await handleWeibo(e, next)
-          break
-        default:
-          break
-      }
+      await replayParsedLink(link.platform, e, next)
     }
   }
 
@@ -339,46 +270,7 @@ const handleTranscriptOriginal = wrapWithErrorHandler(async (e, next) => {
       const replayMessage = `${link.url} [transcript-original-parse]`
       e.msg = replayMessage
 
-      switch (link.platform) {
-        case 'douyin':
-          await handleDouyin(e, next)
-          break
-        case 'bilibili':
-          await handleBilibili(e, next)
-          break
-        case 'tiktok':
-          await handleTikTok(e, next)
-          break
-        case 'kuaishou':
-          await handleKuaishou(e, next)
-          break
-        case 'xiaohongshu':
-          await handleXiaohongshu(e, next)
-          break
-        case 'heybox':
-          await handleHeybox(e, next)
-          break
-        case 'github':
-          await handleGithub(e, next)
-          break
-        case 'x':
-          await handleX(e, next)
-          break
-        case 'zhihu':
-          await handleZhihu(e, next)
-          break
-        case 'tieba':
-          await handleTieba(e, next)
-          break
-        case 'wechat':
-          await handleWechat(e, next)
-          break
-        case 'weibo':
-          await handleWeibo(e, next)
-          break
-        default:
-          break
-      }
+      await replayParsedLink(link.platform, e, next)
     }
   }
 
@@ -765,33 +657,55 @@ const handleWeibo = wrapWithErrorHandler(async (e, next) => {
   businessName: '微博解析'
 })
 
-// 包装引用解析函数（支持 #解析 和 #弹幕解析）
-const handlePrefix = wrapWithErrorHandler(async (e, next) => {
+const parsedLinkHandlers = {
+  douyin: handleDouyin,
+  bilibili: handleBilibili,
+  tiktok: handleTikTok,
+  kuaishou: handleKuaishou,
+  xiaohongshu: handleXiaohongshu,
+  heybox: handleHeybox,
+  github: handleGithub,
+  x: handleX,
+  zhihu: handleZhihu,
+  tieba: handleTieba,
+  wechat: handleWechat,
+  weibo: handleWeibo
+} satisfies Record<SummaryParsePlatform, typeof handleDouyin>
+
+const replayParsedLink = (
+  platform: SummaryParsePlatform,
+  ...args: Parameters<typeof handleDouyin>
+) => parsedLinkHandlers[platform]?.(...args)
+
+const readQuotedMessage = wrapWithErrorHandler(e => Common.getReplyMessage(e), {
+  businessName: '引用解析',
+  showProgress: false
+})
+
+const downloadQuotedDouyinCdn = wrapWithErrorHandler(async e => {
+  logger.debug('检测到抖音 CDN 下载链接，直接下载视频')
+  const videoId = e.msg.match(/video_id=([^&]+)/)?.[1] ?? Date.now().toString()
+  await downloadVideo(e, {
+    video_url: e.msg,
+    title: {
+      timestampTitle: `tmp_${Date.now()}.mp4`,
+      originTitle: `抖音视频_${videoId}.mp4`
+    }
+  })
+  return true
+}, {
+  businessName: '引用解析'
+})
+
+const handlePrefix = async (e: Message, next?: () => unknown) => {
   const originalMsg = e.msg
-  e.msg = await Common.getReplyMessage(e)
-  
-  // 保留原始命令前缀，用于判断是否为弹幕解析
-  if (/^#?弹幕解析/.test(originalMsg)) {
-    e.msg = '#弹幕解析 ' + e.msg
-  }
-  
-  // 检查是否是抖音 CDN 下载链接（推送配置中渲染的二维码）
+  const quotedMessage = await readQuotedMessage(e)
+  if (quotedMessage === undefined) return
+  e.msg = /^#?弹幕解析/.test(originalMsg) ? '#弹幕解析 ' + quotedMessage : quotedMessage
+
   if (reg.douyinCDN.test(e.msg)) {
-    // 这是一个 CDN 下载链接，需要直接下载而不是解析
-    logger.debug('检测到抖音 CDN 下载链接，直接下载视频')
-    const videoIdMatch = e.msg.match(/video_id=([^&]+)/)
-    const videoId = videoIdMatch ? videoIdMatch[1] : Date.now().toString()
-    
-    await downloadVideo(e, {
-      video_url: e.msg,
-      title: { 
-        timestampTitle: `tmp_${Date.now()}.mp4`, 
-        originTitle: `抖音视频_${videoId}.mp4` 
-      }
-    })
-    return true
+    return await downloadQuotedDouyinCdn(e)
   } else if (reg.douyin.test(e.msg)) {
-    // 正常的抖音分享链接
     return await handleDouyin(e, next)
   } else if (reg.tiktok.test(e.msg)) {
     return await handleTikTok(e, next)
@@ -816,9 +730,7 @@ const handlePrefix = wrapWithErrorHandler(async (e, next) => {
   } else if (reg.weibo.test(e.msg)) {
     return await handleWeibo(e, next)
   }
-}, {
-  businessName: '引用解析'
-})
+}
 
 // 注册命令
 const douyin = karin.command(reg.douyin, handleDouyin, {

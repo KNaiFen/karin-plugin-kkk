@@ -26,7 +26,7 @@ const OriginalUserInfo: React.FC<{
   decoration_card?: DecorationCardData
 }> = (props) => {
   return (
-    <div className='flex justify-between items-center pl-8 pr-0'>
+    <div className='flex justify-between items-center pl-8 pr-0' data-page-avoid-split>
       <div className='flex gap-10 items-center min-w-0'>
         <div className='relative shrink-0'>
           <EnhancedImage
@@ -66,7 +66,7 @@ const OriginalUserInfo: React.FC<{
  */
 const OriginalAVContent: React.FC<{ content: OriginalContentAV }> = ({ content }) => {
   return (
-    <div className='px-12 py-8 mt-4 w-full rounded-8xl bg-surface-secondary'>
+    <div className='px-12 py-8 mt-4 w-full rounded-8xl bg-surface-secondary' data-page-avoid-split>
 
       <div className='h-10' />
 
@@ -81,7 +81,7 @@ const OriginalAVContent: React.FC<{ content: OriginalContentAV }> = ({ content }
       <div className='h-15' />
 
       <div className='flex flex-col items-center'>
-        <div className='flex overflow-hidden relative flex-col items-center w-full rounded-4xl rounded-10 aspect-video shadow-large'>
+        <div className='flex overflow-hidden relative flex-col items-center w-full rounded-4xl rounded-10 aspect-video shadow-large' data-page-avoid-split>
           <EnhancedImage
             src={content.cover}
             alt='视频封面'
@@ -121,7 +121,7 @@ const OriginalAVContent: React.FC<{ content: OriginalContentAV }> = ({ content }
  */
 const OriginalDrawContent: React.FC<{ content: OriginalContentDraw }> = ({ content }) => {
   return (
-    <div className='px-12 py-12 mt-4 w-full rounded-8xl bg-surface-secondary'>
+    <div className='px-12 py-12 mt-4 w-full rounded-8xl bg-surface-secondary' data-page-avoid-split>
       <OriginalUserInfo
         avatar_url={content.avatar_url}
         frame={content.frame}
@@ -131,7 +131,7 @@ const OriginalDrawContent: React.FC<{ content: OriginalContentDraw }> = ({ conte
       />
 
       <div className='py-4'>
-        <div className='text-5xl leading-relaxed text-foreground wrap-break-word'>
+        <div className='text-5xl leading-relaxed text-foreground wrap-break-word' data-page-block>
           {content.title && (
             <span className='text-6xl font-bold'>{content.title}<br /><br /></span>
           )}
@@ -149,7 +149,7 @@ const OriginalDrawContent: React.FC<{ content: OriginalContentDraw }> = ({ conte
 
       {content.image_url && content.image_url.length === 1
         ? (
-          <div className='flex justify-center py-11 pb-0'>
+          <div className='flex justify-center py-11 pb-0' data-page-avoid-split>
             <div className='flex overflow-hidden flex-col items-center w-full rounded-4xl shadow-large'>
               <EnhancedImage
                 src={content.image_url[0].image_src}
@@ -179,7 +179,7 @@ const OriginalDrawContent: React.FC<{ content: OriginalContentDraw }> = ({ conte
               ].filter(Boolean).join(' ')
 
               return (
-                <div key={index} className={cornerClasses}>
+                <div key={index} className={cornerClasses} data-page-avoid-split>
                   <EnhancedImage
                     src={img.image_src}
                     alt={`图片${index + 1}`}
@@ -199,7 +199,7 @@ const OriginalDrawContent: React.FC<{ content: OriginalContentDraw }> = ({ conte
  */
 const OriginalWordContent: React.FC<{ content: OriginalContentWord }> = ({ content }) => {
   return (
-    <div className='px-12 py-8 mt-4 w-full rounded-8xl bg-surface-secondary'>
+    <div className='px-12 py-8 mt-4 w-full rounded-8xl bg-surface-secondary' data-page-avoid-split>
       <OriginalUserInfo
         avatar_url={content.avatar_url}
         frame={content.frame}
@@ -209,7 +209,7 @@ const OriginalWordContent: React.FC<{ content: OriginalContentWord }> = ({ conte
       />
 
       <div className='py-4'>
-        <div className='text-5xl leading-relaxed text-foreground wrap-break-word'>
+        <div className='text-5xl leading-relaxed text-foreground wrap-break-word' data-page-block>
           {content.text && renderRichTextToReact(content.text, {
             at: { className: 'text-[#006A9E] dark:text-[#58B0D5]' },
             topic: { className: 'text-[#006A9E] dark:text-[#58B0D5]' },
@@ -231,7 +231,7 @@ const OriginalWordContent: React.FC<{ content: OriginalContentWord }> = ({ conte
  */
 const OriginalLiveRcmdContent: React.FC<{ content: OriginalContentLiveRcmd }> = ({ content }) => {
   return (
-    <div className='px-12 py-8 mt-4 w-full rounded-8xl bg-surface-secondary'>
+    <div className='px-12 py-8 mt-4 w-full rounded-8xl bg-surface-secondary' data-page-avoid-split>
       <OriginalUserInfo
         avatar_url={content.avatar_url}
         frame={content.frame}
@@ -241,7 +241,7 @@ const OriginalLiveRcmdContent: React.FC<{ content: OriginalContentLiveRcmd }> = 
       />
 
       <div className='flex flex-col items-center py-11'>
-        <div className='flex overflow-hidden relative flex-col items-center w-full rounded-10 aspect-video shadow-large'>
+        <div className='flex overflow-hidden relative flex-col items-center w-full rounded-10 aspect-video shadow-large' data-page-avoid-split>
           <EnhancedImage
             src={content.cover}
             alt='直播封面'
@@ -279,7 +279,7 @@ const BilibiliForwardContent: React.FC<BilibiliForwardDynamicProps['data']> = (p
     <>
       {/* 转发文本内容 */}
       <div className='flex flex-col px-20 w-full'>
-        <div className='relative items-center text-5xl tracking-wider wrap-break-word text-foreground leading-relaxed'>
+        <div className='relative items-center text-5xl tracking-wider wrap-break-word text-foreground leading-relaxed' data-page-block>
           {props.text && renderRichTextToReact(props.text, {
             at: { className: 'text-[#006A9E] dark:text-[#58B0D5]' },
             topic: { className: 'text-[#006A9E] dark:text-[#58B0D5]' },
@@ -297,7 +297,7 @@ const BilibiliForwardContent: React.FC<BilibiliForwardDynamicProps['data']> = (p
         <div className='flex flex-col items-center px-20 w-full'>
           {props.imgList.map((img, idx) => (
             <React.Fragment key={`${img}-${idx}`}>
-              <div className='flex overflow-hidden relative flex-col items-center rounded-3xl shadow-large'>
+              <div className='flex overflow-hidden relative flex-col items-center rounded-3xl shadow-large' data-page-avoid-split>
                 <EnhancedImage
                   src={img}
                   alt={`图片${idx + 1}`}

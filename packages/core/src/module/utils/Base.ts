@@ -12,7 +12,7 @@ import {
   normalizeSharedCacheExtension } from '@/module/utils/sharedCache'
 import type { pushlistConfig } from '@/types/config/pushlist'
 
-import { AmagiBase } from './amagiClient'
+import { amagiClient, reloadAmagiConfig } from './amagiClient'
 import { Common } from './Common'
 import { compressVideo, getMediaDuration } from './FFmpeg'
 import { recordLongTaskCompletionAnchor } from './LongTaskCompletionNotify'
@@ -74,7 +74,7 @@ type CompletedDownloadResult = SharedDownloadResult & {
   completedAt: number
 }
 
-const DOUYIN_WRAPPED_VIDEO_PATH_PATTERN = /^\/aweme\/v1\/playwm?\/?$/i
+const DOUYIN_WRAPPED_VIDEO_PATH_PATTERN = /^\/aweme\/v1\/play(?:wm)?\/?$/i
 
 const isDouyinWrappedVideoDownloadUrl = (value: string): boolean => {
   if (!value) return false
@@ -139,9 +139,10 @@ export type downLoadFileOptions = {
 
 /**
  * 基础基类
- * @remarks 提供事件上下文与通用请求头，继承自 `AmagiBase` 以复用 Amagi 客户端。
+ * @remarks 提供事件上下文、通用请求头和共享 Amagi 客户端。
  */
-export class Base extends AmagiBase {
+export class Base {
+  amagi: typeof amagiClient = amagiClient
   /** 事件对象 */
   e: Message
   /** 请求头 */
@@ -152,9 +153,12 @@ export class Base extends AmagiBase {
    * @param e 消息事件对象
    */
   constructor (e: Message) {
-    super()
     this.e = e
     this.headers = { ...(baseHeaders ?? {}) }
+  }
+
+  reloadConfig () {
+    reloadAmagiConfig()
   }
 }
 
@@ -669,6 +673,8 @@ export const downloadFile = async (videoUrl: string, opt: downLoadFileOptions): 
       throttle: throttleConfig,
       networkOptions: opt.networkOptions
     }).downloadStream((downloadedBytes, totalBytes) => {
+      if (!process.stdout.isTTY) return
+
       // 定义进度条长度及生成进度条字符串的函数
       const barLength = 45
       const generateProgressBar = (progressPercentage: number) => {

@@ -230,12 +230,6 @@ export interface appConfig {
    */
   livePhotoMode: 'video_and_livephoto' | 'video_only' | 'livephoto_only'
 
-  /** 扫码登录时使用的地址类型，可选值：'lan'（局域网IP）、'external'（外部地址） */
-  qrLoginAddrType: 'lan' | 'external'
-
-  /** 外部访问地址（当 qrLoginAddrType 为 'external' 时使用，可以是公网IP或域名） */
-  qrLoginExternalAddr: string
-
   /** 解析总结配置 */
   summaryParse: summaryParseConfig
 

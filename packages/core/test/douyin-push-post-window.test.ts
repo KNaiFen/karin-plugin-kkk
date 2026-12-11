@@ -132,19 +132,8 @@ vi.mock('@/module/db', () => ({
 }))
 
 vi.mock('@/module/utils/amagiClient', () => ({
-  AmagiBase: class {
-    amagi: any
-
-    constructor () {
-      this.amagi = {
-        douyin: {
-          fetcher: {}
-        }
-      }
-    }
-
-    reloadConfig () {}
-  },
+  amagiClient: { douyin: { fetcher: {} } },
+  reloadAmagiConfig: vi.fn(),
   douyinFetcher: {
     fetchUserProfile: vi.fn()
   }
@@ -503,5 +492,23 @@ describe('Douyin push post lookback window', () => {
       'post_sec-user-a_shared-aweme-id',
       'post_sec-user-b_shared-aweme-id'
     ]))
+  })
+
+  it('ignores a post beyond cache retention only during scheduled pushes', async () => {
+    state.hasHistory.mockResolvedValue(true)
+    state.fetchUserVideoList.mockResolvedValue({
+      data: { aweme_list: [createAweme('expired-post', nowSeconds - 8 * 86400)] }
+    })
+    const subscription = [{
+      sec_uid: 'sec-user',
+      remark: '测试用户',
+      group_id: ['group-1:bot-1'],
+      pushTypes: ['post']
+    }] as any
+
+    await expect(new DouYinpush().getDynamicList(subscription)).resolves.toEqual({})
+    expect(state.addAwemeCache).not.toHaveBeenCalled()
+    const manual = new DouYinpush({ msg: '#强制抖音推送全部' } as any, true)
+    expect(Object.keys(await manual.getDynamicList(subscription))).toEqual(['post_sec-user_expired-post'])
   })
 })

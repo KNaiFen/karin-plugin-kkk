@@ -41,8 +41,8 @@ const mainSrcPrefixes = [
 
 export default defineConfig({
   define: {
-    __dirname: 'new URL(\'.\', import.meta.url).pathname',
-    __filename: 'new URL(\'\', import.meta.url).pathname',
+    __dirname: '(decodeURIComponent(new URL(\'.\', import.meta.url).pathname).replace(/^\\/([A-Za-z]:\\/)/, \'$1\'))',
+    __filename: '(decodeURIComponent(new URL(\'\', import.meta.url).pathname).replace(/^\\/([A-Za-z]:\\/)/, \'$1\'))',
     __REQUIRE_KARIN_VERSION__: JSON.stringify(karinVersion),
     __VERSION__: JSON.stringify(amagiPkg.version)
   },
@@ -119,7 +119,6 @@ export default defineConfig({
   resolve: {
     conditions: ['node'],
     alias: [
-      { find: 'express', replacement: 'node-karin/express' },
       { find: 'ws', replacement: 'node-karin/ws' },
       { find: 'axios', replacement: 'node-karin/axios' },
       { find: '@', replacement: resolve(__dirname, './src') },

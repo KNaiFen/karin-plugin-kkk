@@ -1,84 +1,95 @@
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import express from 'node-karin/express'
 import YAML from 'node-karin/yaml'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
-const state = vi.hoisted(() => ({
-  userAppYaml: '',
-  defaultAppYaml: '',
-  writes: [] as Array<{ path: string, content: string }>
-}))
+const state = vi.hoisted(() => ({ workspace: '', defaults: '' }))
 
-vi.mock('node-karin', () => ({
-  copyConfigSync: vi.fn(),
-  filesByExt: vi.fn((_dir: string, _ext: string, mode: string) => mode === 'name' ? ['app.yaml'] : []),
-  logger: {
-    debug: vi.fn(),
-    error: vi.fn()
-  },
-  requireFileSync: vi.fn(),
+vi.mock('node-karin', async importOriginal => ({
+  ...await importOriginal<typeof import('node-karin')>(),
   watch: vi.fn()
 }))
 
 vi.mock('node-karin/root', () => ({
-  karinPathBase: '/tmp/karin-base'
+  get karinPathBase () { return state.workspace }
 }))
 
 vi.mock('@/root', () => ({
   Root: {
     pluginName: 'karin-plugin-kkk',
-    pluginPath: '/tmp/plugin-root'
+    get pluginPath () { return state.defaults }
   }
 }))
 
-vi.mock('node:fs', async () => {
-  const actual = await vi.importActual<typeof import('node:fs')>('node:fs')
-  return {
-    default: {
-      ...actual.default,
-      readFileSync: vi.fn((filePath: string) => {
-        if (String(filePath).includes('/config/app.yaml')) return state.userAppYaml
-        return state.defaultAppYaml
-      }),
-      writeFileSync: vi.fn((filePath: string, content: string) => {
-        state.writes.push({ path: String(filePath), content: String(content) })
-      }),
-      readdirSync: vi.fn(() => ['app.yaml'])
-    }
+vi.mock('../src/module/db', () => ({
+  getDouyinDB: vi.fn(async () => ({})),
+  getBilibiliDB: vi.fn(async () => ({}))
+}))
+
+it('migrates old YAML on disk and round trips complete GET payloads through PUT', async () => {
+  state.workspace = mkdtempSync(path.join(tmpdir(), 'kkk-retired-config-'))
+  state.defaults = fileURLToPath(new URL('..', import.meta.url))
+  const userDir = path.join(state.workspace, 'karin-plugin-kkk', 'config')
+  const fixtures = {
+    app: {
+      retired: { APIServer: true, APIServerPort: 4567, APIServerMount: false, qrLoginAddrType: 'external', qrLoginExternalAddr: 'old.example.test' },
+      keep: { priority: 612, videoTool: false }
+    },
+    douyin: {
+      retired: { tip: true, subCommentDepth: 3, realCommentCount: false, textMode: false },
+      keep: { subCommentLimit: 8 }
+    },
+    bilibili: { retired: { tip: true }, keep: { realCommentCount: true } },
+    kuaishou: { retired: { tip: true }, keep: { switch: false } },
+    xiaohongshu: { retired: { tip: true }, keep: { switch: false } }
   }
-})
+  const app = express()
+  const server = createServer(app)
 
-describe('app config legacy api server key migration', () => {
-  beforeEach(() => {
-    vi.resetModules()
-    state.writes = []
-    state.defaultAppYaml = YAML.stringify({
-      videoTool: true,
-      priority: 800,
-      removeCache: true,
-      renderScale: 100,
-      Theme: 0,
-      RenderWaitTime: 60
-    })
-    state.userAppYaml = YAML.stringify({
-      APIServer: true,
-      APIServerPort: 4567,
-      APIServerMount: false,
-      videoTool: false,
-      priority: 600
-    })
-  })
+  try {
+    mkdirSync(userDir, { recursive: true })
+    cpSync(path.join(state.defaults, 'config/default_config'), userDir, { recursive: true })
+    for (const [name, { retired, keep }] of Object.entries(fixtures)) {
+      const file = path.join(userDir, name + '.yaml')
+      const doc = YAML.parseDocument(readFileSync(file, 'utf8'))
+      for (const [key, value] of Object.entries({ ...retired, ...keep })) doc.set(key, value)
+      writeFileSync(file, doc.toString())
+    }
 
-  it('removes legacy APIServer keys from app config during init while keeping other values', async () => {
-    const { Config } = await import('../src/module/utils/Config')
+    const { getConfigModule, updateConfigModule } = await import('../src/module/server/api/config')
+    app.use(express.json())
+    app.get('/config/:module', getConfigModule)
+    app.put('/config/:module', updateConfigModule)
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('未分配 HTTP 测试端口')
 
-    void Config.app.videoTool
+    for (const [name, { retired, keep }] of Object.entries(fixtures)) {
+      const url = 'http://127.0.0.1:' + address.port + '/config/' + name
+      const get = await fetch(url)
+      expect(get.status).toBe(200)
+      const { data } = await get.json()
+      const migrated = YAML.parse(readFileSync(path.join(userDir, name + '.yaml'), 'utf8'))
+      for (const key of Object.keys(retired)) {
+        expect(data).not.toHaveProperty(key)
+        expect(migrated).not.toHaveProperty(key)
+      }
+      expect(data).toMatchObject(keep)
 
-    expect(state.writes).toHaveLength(1)
-    const written = YAML.parse(state.writes[0]!.content) as Record<string, unknown>
-
-    expect(written).not.toHaveProperty('APIServer')
-    expect(written).not.toHaveProperty('APIServerPort')
-    expect(written).not.toHaveProperty('APIServerMount')
-    expect(written.videoTool).toBe(false)
-    expect(written.priority).toBe(600)
-  })
+      const put = await fetch(url, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(data)
+      })
+      expect(put.status, await put.text()).toBe(200)
+    }
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    rmSync(state.workspace, { recursive: true, force: true })
+  }
 })

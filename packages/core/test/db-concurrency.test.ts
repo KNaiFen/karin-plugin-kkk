@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   tempRoot: '',
+  openDbs: [] as Array<{ close: () => Promise<void> }>,
   loggerDebug: vi.fn(),
   loggerInfo: vi.fn(),
   loggerWarn: vi.fn(),
@@ -58,9 +59,11 @@ describe('database concurrency safety', () => {
     vi.clearAllMocks()
     state.tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kkk-db-concurrency-'))
     state.config.pushlist.douyin = []
+    state.config.pushlist.bilibili = []
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    await Promise.all(state.openDbs.splice(0).map(db => db.close()))
     if (state.tempRoot) {
       fs.rmSync(state.tempRoot, { recursive: true, force: true })
       state.tempRoot = ''
@@ -70,6 +73,7 @@ describe('database concurrency safety', () => {
   it('upserts parse statistics without unique constraint failures under concurrent first writes', async () => {
     const { StatisticsDBBase } = await import('../src/module/db/statistics')
     const db = await new StatisticsDBBase().init()
+    state.openDbs.push(db)
 
     const results = await Promise.allSettled(Array.from({ length: 12 }, () =>
       db.recordParse('group-1', 'user-1', 'douyin')
@@ -86,6 +90,7 @@ describe('database concurrency safety', () => {
   it('creates douyin subscription/cache rows safely under concurrent first writes', async () => {
     const { DouyinDBBase } = await import('../src/module/db/douyin')
     const db = await new DouyinDBBase().init()
+    state.openDbs.push(db)
 
     const subscribeResults = await Promise.allSettled(Array.from({ length: 10 }, () =>
       db.subscribeDouyinUser('group-1', 'bot-1', 'sec-1', 'short-1', '主播')
@@ -105,6 +110,7 @@ describe('database concurrency safety', () => {
   it('creates bilibili subscription/cache rows safely under concurrent first writes', async () => {
     const { BilibiliDBBase } = await import('../src/module/db/bilibili')
     const db = await new BilibiliDBBase().init()
+    state.openDbs.push(db)
 
     const subscribeResults = await Promise.allSettled(Array.from({ length: 10 }, () =>
       db.subscribeBilibiliUser('group-1', 'bot-1', 1001, 'UP主')
@@ -121,80 +127,134 @@ describe('database concurrency safety', () => {
     expect(repeatedSubscription.host_mid).toBe(1001)
   })
 
-  it('recovers legacy AwemeCaches_old tables during init', async () => {
-    const { DouyinDBBase } = await import('../src/module/db/douyin')
-    const dbFile = path.join(state.tempRoot, 'karin-plugin-kkk-test/data/douyin.db')
+  it.each(['douyin', 'bilibili'] as const)('migrates the %s legacy database without losing rows or indexes', async platform => {
+    const douyin = platform === 'douyin'
+    const userTable = douyin ? 'DouyinUsers' : 'BilibiliUsers'
+    const userColumn = douyin ? 'sec_uid' : 'host_mid'
+    const userId = douyin ? 'author' : 1001
+    const missingAuthor = douyin ? 'missing' : 1002
+    const cache = douyin ? 'AwemeCaches_old' : 'DynamicCaches'
+    const finalCache = douyin ? 'AwemeCaches' : 'DynamicCaches'
+    const postColumn = douyin ? 'aweme_id' : 'dynamic_id'
+    const date = '2026-01-02T00:00:00.000Z'
+    state.config.pushlist[platform] = [{
+      ...(douyin ? { sec_uid: userId } : { host_mid: userId }),
+      remark: '作者',
+      group_id: ['group-A:bot-1', 'group-A:bot-2']
+    }] as any
+
+    const dbFile = path.join(state.tempRoot, `karin-plugin-kkk-test/data/${platform}.db`)
     fs.mkdirSync(path.dirname(dbFile), { recursive: true })
-    state.config.pushlist.douyin = [{
-      switch: true,
-      sec_uid: 'sec-live',
-      short_id: '',
-      group_id: ['group-live:bot-live'],
-      remark: '恢复主播',
-      pushTypes: ['post']
-    }]
-    const sqlite3 = (await import('node-karin/sqlite3')).default
+    const { default: sqlite3 } = await import('node-karin/sqlite3')
+    const { sqliteQueries } = await import('../src/module/db/sqlite')
     const raw = new sqlite3.Database(dbFile)
+    state.openDbs.push({ close: () => new Promise<void>((resolve, reject) => raw.close(error => error ? reject(error) : resolve())) })
+    const { runQuery, allQuery, getQuery } = sqliteQueries(raw)
+    await runQuery('CREATE TABLE Bots (id TEXT PRIMARY KEY, createdAt TEXT, updatedAt TEXT)')
+    await runQuery('CREATE TABLE Groups (id TEXT, botId TEXT, createdAt TEXT, updatedAt TEXT, PRIMARY KEY (id, botId), FOREIGN KEY (botId) REFERENCES Bots(id))')
+    await runQuery('INSERT INTO Bots (id) VALUES (?), (?)', ['bot-1', 'bot-2'])
+    await runQuery('INSERT INTO Groups (id, botId) VALUES (?, ?), (?, ?)', ['group-A', 'bot-1', 'group-A', 'bot-2'])
+    const userType = douyin ? 'TEXT' : 'INTEGER'
+    await runQuery(`CREATE TABLE ${userTable} (${userColumn} ${userType} PRIMARY KEY, ${douyin ? 'short_id TEXT, living INTEGER,' : ''} remark TEXT, filterMode TEXT, createdAt TEXT, updatedAt TEXT)`)
+    await runQuery(`INSERT INTO ${userTable} (${userColumn}, remark) VALUES (?, ?)`, [userId, '作者'])
+    await runQuery(`CREATE TABLE GroupUserSubscriptions (
+      groupId TEXT, ${userColumn} ${userType}, createdAt TEXT, updatedAt TEXT,
+      PRIMARY KEY (groupId, ${userColumn}), FOREIGN KEY (groupId) REFERENCES Groups(id),
+      FOREIGN KEY (${userColumn}) REFERENCES ${userTable}(${userColumn})
+    )`)
+    await runQuery(`INSERT INTO GroupUserSubscriptions (rowid, groupId, ${userColumn}, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)`, [15, 'group-A', userId, date, date])
+    await runQuery(`CREATE INDEX idx_legacy_subscriptions ON GroupUserSubscriptions (${userColumn})`)
+    await runQuery(`CREATE TABLE ${cache} (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, ${postColumn} TEXT NOT NULL, ${userColumn} ${userType} NOT NULL, groupId TEXT NOT NULL,
+      ${douyin ? '' : 'dynamic_type TEXT,'} createdAt TEXT, updatedAt TEXT,
+      FOREIGN KEY (${userColumn}) REFERENCES ${userTable}(${userColumn}),
+      FOREIGN KEY (groupId) REFERENCES Groups(id), UNIQUE (${postColumn}, ${userColumn}, groupId)
+    )`)
+    await runQuery(`INSERT INTO ${cache} (id, ${postColumn}, ${userColumn}, groupId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?)`,
+      [40, 'known-post', userId, 'group-A', date, date, 41, 'orphan-post', missingAuthor, 'group-A', '2026-02-02T00:00:00.000Z', date])
+    if (!douyin) await runQuery('CREATE INDEX idx_legacy_cache ON DynamicCaches (groupId, createdAt)')
+    await expect(allQuery('PRAGMA foreign_key_check')).rejects.toThrow('foreign key mismatch')
 
-    await new Promise<void>((resolve, reject) => {
-      raw.serialize(() => {
-        raw.run('CREATE TABLE DouyinUsers (sec_uid TEXT PRIMARY KEY, short_id TEXT, remark TEXT, living INTEGER DEFAULT 0, filterMode TEXT DEFAULT \'blacklist\', createdAt TEXT DEFAULT CURRENT_TIMESTAMP, updatedAt TEXT DEFAULT CURRENT_TIMESTAMP)', (err) => {
-          if (err) return reject(err)
-          raw.run('CREATE TABLE Groups (id TEXT NOT NULL, botId TEXT NOT NULL, createdAt TEXT DEFAULT CURRENT_TIMESTAMP, updatedAt TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (id, botId))', (groupErr) => {
-            if (groupErr) return reject(groupErr)
-            raw.run('CREATE TABLE GroupUserSubscriptions (groupId TEXT, sec_uid TEXT, createdAt TEXT DEFAULT CURRENT_TIMESTAMP, updatedAt TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (groupId, sec_uid))', (subscriptionErr) => {
-              if (subscriptionErr) return reject(subscriptionErr)
-              raw.run(`
-            CREATE TABLE AwemeCaches_old (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              aweme_id TEXT NOT NULL,
-              sec_uid TEXT NOT NULL,
-              groupId TEXT NOT NULL,
-              pushType TEXT DEFAULT 'post',
-              createdAt TEXT DEFAULT CURRENT_TIMESTAMP,
-              updatedAt TEXT DEFAULT CURRENT_TIMESTAMP
-            )
-          `, (createErr) => {
-                if (createErr) return reject(createErr)
-                raw.run('INSERT INTO DouyinUsers (sec_uid, short_id, remark) VALUES (?, ?, ?)', ['sec-live', '', '恢复主播'], (userErr) => {
-                  if (userErr) return reject(userErr)
-                  raw.run('INSERT INTO Groups (id, botId) VALUES (?, ?)', ['group-live', 'bot-live'], (insertGroupErr) => {
-                    if (insertGroupErr) return reject(insertGroupErr)
-                    raw.run('INSERT INTO GroupUserSubscriptions (groupId, sec_uid) VALUES (?, ?)', ['group-live', 'sec-live'], (insertSubscriptionErr) => {
-                      if (insertSubscriptionErr) return reject(insertSubscriptionErr)
-                      raw.run(
-                        'INSERT INTO AwemeCaches_old (aweme_id, sec_uid, groupId, pushType) VALUES (?, ?, ?, ?)',
-                        ['aweme-live', 'sec-live', 'group-live', 'post'],
-                        (insertErr) => insertErr ? reject(insertErr) : resolve()
-                      )
-                    })
-                  })
-                })
-              })
-            })
-          })
-        })
-      })
-    })
-    await new Promise<void>((resolve) => raw.close(() => resolve()))
+    for (let startup = 0; startup < 2; startup++) {
+      if (douyin) {
+        const { DouyinDBBase } = await import('../src/module/db/douyin')
+        const db = await new DouyinDBBase().init()
+        state.openDbs.push(db)
+        expect(await db.hasHistory(String(userId), 'group-A', 'post')).toBe(true)
+        const queryPlan = await getQuery<{ detail: string }>('EXPLAIN QUERY PLAN SELECT 1 FROM AwemeCaches WHERE sec_uid = ? AND groupId = ? AND pushType = ? LIMIT 1', [userId, 'group-A', 'post'])
+        expect(queryPlan?.detail).toMatch(/SEARCH .*idx_aweme_history/)
+        expect(await db.listAwemeCaches('group-A')).toMatchObject([{ id: 41, remark: null, pushType: 'post' }, { id: 40, remark: '作者', pushType: 'post', createdAt: date }])
+        expect(await db.listAwemeCaches('another-group')).toEqual([])
+        expect(await getQuery('SELECT 1 FROM sqlite_master WHERE name = ?', [cache])).toBeUndefined()
+      } else {
+        const { BilibiliDBBase } = await import('../src/module/db/bilibili')
+        const db = await new BilibiliDBBase().init()
+        state.openDbs.push(db)
+        expect(await db.listDynamicCaches('group-A')).toMatchObject([{ id: 41, remark: null }, { id: 40, remark: '作者', createdAt: date }])
+        expect(await db.listDynamicCaches('another-group')).toEqual([])
+        expect(await getQuery('SELECT 1 FROM sqlite_master WHERE name = ?', ['idx_legacy_cache'])).toBeDefined()
+      }
+      expect(await allQuery('SELECT rowid, groupId, createdAt, updatedAt FROM GroupUserSubscriptions')).toEqual([{ rowid: 15, groupId: 'group-A', createdAt: date, updatedAt: date }])
+      expect(await getQuery('SELECT 1 FROM sqlite_master WHERE name = ?', ['idx_legacy_subscriptions'])).toBeDefined()
+      expect(await allQuery('PRAGMA foreign_key_check')).toEqual([{ table: finalCache, rowid: 41, parent: userTable, fkid: 0 }])
+    }
+  })
 
-    const recovered = await new DouyinDBBase().init()
-    const inspect = new sqlite3.Database(dbFile)
-    const awemeRows = await new Promise<any[]>((resolve, reject) => {
-      inspect.all('SELECT aweme_id, sec_uid, groupId, pushType FROM AwemeCaches', (err, rows) => {
-        if (err) reject(err)
-        else resolve(rows as any[])
+  it('initializes in parallel and shares the same rejection and next retry between callers', async () => {
+    const { DouyinDBBase } = await import('../src/module/db/douyin')
+    const { BilibiliDBBase } = await import('../src/module/db/bilibili')
+    const { StatisticsDBBase } = await import('../src/module/db/statistics')
+    const gate = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    let count = 0
+    const markStarted = () => {
+      if (++count === 3) started.resolve()
+      return gate.promise
+    }
+    const initError = new Error('temporary initialization failure')
+    const retry = Promise.withResolvers<DouyinDBBase>()
+    const douyin = vi.spyOn(DouyinDBBase.prototype, 'init')
+      .mockImplementationOnce(async () => {
+        await markStarted()
+        throw initError
       })
+      .mockImplementationOnce(() => retry.promise)
+      .mockImplementationOnce(async function (this: DouyinDBBase) { return this })
+    const bilibili = vi.spyOn(BilibiliDBBase.prototype, 'init').mockImplementation(async function (this: BilibiliDBBase) {
+      await markStarted()
+      return this
     })
-    await new Promise<void>((resolve) => inspect.close(() => resolve()))
-    expect(awemeRows).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        aweme_id: 'aweme-live',
-        sec_uid: 'sec-live',
-        groupId: 'group-live',
-        pushType: 'post'
-      })
-    ]))
-    expect(await recovered.isAwemePushed('aweme-live', 'sec-live', 'group-live', 'post')).toBe(true)
+    const statistics = vi.spyOn(StatisticsDBBase.prototype, 'init').mockImplementation(async function (this: StatisticsDBBase) {
+      await markStarted()
+      return this
+    })
+    try {
+      const modulePromise = import('../src/module/db')
+      await started.promise
+      gate.resolve()
+      const db = await modulePromise
+      expect(state.loggerError).toHaveBeenCalledWith('[DB] 启动初始化失败:', initError)
+      const first = db.getDouyinDB()
+      const second = db.getDouyinDB()
+      expect(first).toBe(second)
+      const pending = Promise.allSettled([first, second])
+      retry.reject(initError)
+      expect(await pending).toEqual([
+        { status: 'rejected', reason: initError },
+        { status: 'rejected', reason: initError }
+      ])
+      expect(await db.initAllDatabases()).toEqual({ douyinDB: db.douyinDB, bilibiliDB: db.bilibiliDB, statisticsDB: db.statisticsDB })
+      for (const getDB of [db.getDouyinDB, db.getBilibiliDB, db.getStatisticsDB]) {
+        expect(getDB()).toBe(getDB())
+      }
+      expect(douyin).toHaveBeenCalledTimes(3)
+      expect(bilibili).toHaveBeenCalledTimes(1)
+      expect(statistics).toHaveBeenCalledTimes(1)
+    } finally {
+      gate.resolve()
+      douyin.mockRestore()
+      bilibili.mockRestore()
+      statistics.mockRestore()
+    }
   })
 })

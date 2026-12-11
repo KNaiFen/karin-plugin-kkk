@@ -36,13 +36,15 @@ vi.mock('@/module/utils/Config', () => ({
   }
 }))
 
+const normalizeMockPath = (filePath: string): string => filePath.replace(/\\/g, '/')
+
 vi.mock('node:fs', () => ({
   default: {
-    existsSync: (filePath: string) => state.files.has(filePath),
+    existsSync: (filePath: string) => state.files.has(normalizeMockPath(filePath)),
     mkdirSync: vi.fn(),
-    readFileSync: (filePath: string) => state.files.get(filePath) ?? '',
+    readFileSync: (filePath: string) => state.files.get(normalizeMockPath(filePath)) ?? '',
     writeFileSync: (filePath: string, content: string) => {
-      state.files.set(filePath, String(content))
+      state.files.set(normalizeMockPath(filePath), String(content))
     },
     readdirSync: vi.fn(() => []),
     statSync: vi.fn(() => ({ isDirectory: () => false, birthtimeMs: Date.now(), mtimeMs: Date.now() })),
@@ -67,6 +69,7 @@ vi.mock('node-karin/axios', () => ({
 }))
 
 vi.mock('@/module/utils/amagiClient', () => ({
+  runWithoutGuestCookieRecovery: (fn: () => Promise<unknown>) => fn(),
   amagiClient: {
     douyin: {
       fetcher: {
@@ -179,7 +182,7 @@ describe('fetchDouyinOneWork shared bundle cache', () => {
     expect(state.parseWork).toHaveBeenCalledTimes(0)
     expect(state.fetchBrowserHtmlWork).toHaveBeenCalledTimes(1)
     expect(Array.from(state.files.keys())).toContain(
-      '/tmp/shared-cache/work-bundle/douyin_one_work_v4_718181.json'
+      '/tmp/shared-cache/work-bundle/douyin_one_work_v6_718181.json'
     )
   })
 })

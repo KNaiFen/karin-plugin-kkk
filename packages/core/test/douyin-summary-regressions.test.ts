@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => {
   const parseWork = vi.fn()
@@ -41,6 +45,14 @@ const state = vi.hoisted(() => {
     replyPlainVideoTitle,
     processImageUrl,
     reply,
+    record: vi.fn((file: string) => ({ type: 'record', file })),
+    downloadFile: vi.fn(),
+    composeLiveVideo: vi.fn(),
+    fetchMusicInfo: vi.fn(),
+    render: vi.fn(),
+    sendGraphicBgm: undefined as boolean | undefined,
+    removeCache: true,
+    tempDir: '/tmp/',
     resolveDouyinParsedPostFromWorkData
   }
 })
@@ -113,11 +125,12 @@ vi.mock('node-karin', () => ({
     yellow: (value: unknown) => String(value)
   },
   Message: class {},
-  mkdirSync: vi.fn(),
+  mkdirSync: (directory: string) => fs.mkdirSync(directory, { recursive: true }),
   segment: {
     image: vi.fn((file: string) => ({ type: 'image', file })),
-    record: vi.fn(),
-    text: vi.fn((text: string) => ({ type: 'text', text }))
+    record: state.record,
+    text: vi.fn((text: string) => ({ type: 'text', text })),
+    video: (file: string) => ({ type: 'video', file })
   }
 }))
 
@@ -125,10 +138,12 @@ vi.mock('@/module/utils/Config', () => ({
   Config: {
     app: {
       parseTip: false,
-      removeCache: true
+      get removeCache () { return state.removeCache },
+      livePhotoMode: 'video_and_livephoto'
     },
     douyin: {
       sendContent: ['info'],
+      get sendGraphicBgm () { return state.sendGraphicBgm },
       displayContent: ['title', 'stats'],
       videoInfoMode: 'text',
       plainTitleReply: {
@@ -168,6 +183,7 @@ vi.mock('@/module/utils', () => ({
       douyin: {
         fetcher: {
           parseWork: state.parseWork,
+          fetchMusicInfo: state.fetchMusicInfo,
           fetchWorkComments: vi.fn(async () => ({ comments: [] })),
           fetchUserProfile: vi.fn(async () => ({
             success: true,
@@ -176,6 +192,7 @@ vi.mock('@/module/utils', () => ({
                 ip_location: '',
                 follower_count: 0,
                 total_favorited: 0,
+                unique_id: 'user',
                 aweme_count: 0,
                 gender: 0,
                 user_age: 0
@@ -194,21 +211,24 @@ vi.mock('@/module/utils', () => ({
   buildGoogleMotionPhoto: vi.fn(),
   Common: {
     tempDri: {
-      images: '/tmp/',
-      video: '/tmp/'
-    }
+      get images () { return state.tempDir },
+      get video () { return state.tempDir }
+    },
+    removeFile: vi.fn(async () => undefined)
   },
   Count: (value: unknown) => String(value),
   createPlainVideoTitleContext: vi.fn(() => ({ enabled: false, platformLabel: '抖音', sent: false })),
-  downloadFile: vi.fn(),
+  downloadFile: state.downloadFile,
   downloadVideo: vi.fn(),
   fetchDouyinWorkByBrowser: state.fetchDouyinWorkByBrowser,
   fileInfo: class {},
-  loopVideoWithTransition: vi.fn(),
-  Networks: class {},
+  loopVideoWithTransition: state.composeLiveVideo,
+  Networks: class {
+    async getData () { return Buffer.from('image') }
+  },
   processImageUrl: state.processImageUrl,
   recordFailureTraceStep: vi.fn(),
-  Render: vi.fn(),
+  Render: state.render,
   replyPlainVideoTitle: state.replyPlainVideoTitle,
   replyRenderedImages: vi.fn(),
   uploadFile: vi.fn()
@@ -344,5 +364,126 @@ describe('douyin parsed post regressions', () => {
     })
     expect(payload.some((item: any) => item.type === 'image')).toBe(false)
     expect(payload.some((item: any) => item.text?.includes('作者'))).toBe(false)
+  })
+})
+
+describe('douyin graphic background audio', () => {
+  const bgmUrl = 'https://example.com/background.mp3'
+  const imageUrl = 'https://example.com/graphic.jpg'
+  const liveUrl = 'https://example.com/live.mp4'
+  let directory: string
+  let bgmPath: string
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kkk-douyin-graphic-'))
+    state.tempDir = directory + '/'
+    bgmPath = path.join(directory, 'background.mp3')
+    fs.writeFileSync(bgmPath, 'audio')
+    state.downloadFile.mockReset().mockImplementation(async (url: string) => ({
+      filepath: url === bgmUrl ? bgmPath : path.join(directory, path.basename(url)),
+      totalBytes: 5
+    }))
+    state.composeLiveVideo.mockImplementation(async ({ outputPath }: { outputPath: string }) => {
+      fs.writeFileSync(outputPath, 'video')
+      return { success: true }
+    })
+    state.render.mockResolvedValue([])
+    state.removeCache = true
+    state.sendGraphicBgm = undefined
+  })
+
+  afterEach(() => {
+    fs.rmSync(directory, { recursive: true, force: true })
+    state.tempDir = '/tmp/'
+  })
+
+  const handle = async (id: ConstructorParameters<typeof DouYin>[1]) => {
+    const event = { reply: state.reply, messageId: '1' } as unknown as ConstructorParameters<typeof DouYin>[0]
+    expect(await new DouYin(event, id).DouyinHandler(id)).toBe(true)
+  }
+
+  const parseGraphic = (hasLivePhoto = false) => {
+    state.fetchDouyinOneWork.mockResolvedValue({
+      htmlWork: { awemeId: '123', subtype: 'image' },
+      workData: {
+        data: {
+          aweme_detail: {
+            ...workData.data.aweme_detail,
+            aweme_type: 68,
+            images: [hasLivePhoto
+              ? { clip_type: 5, url_list: [imageUrl], video: { play_addr: { url_list: [liveUrl] } } }
+              : { clip_type: 2, url_list: [imageUrl] }],
+            music: { play_url: { url_list: [bgmUrl] } }
+          }
+        }
+      },
+      source: 'html',
+      enrichment: null
+    })
+    return handle({ type: 'one_work', aweme_id: '123' })
+  }
+
+  it.each([true, false])('sends the base image without downloading BGM when disabled and removeCache=%s', async (removeCache) => {
+    state.sendGraphicBgm = false
+    state.removeCache = removeCache
+
+    await parseGraphic()
+
+    expect(state.reply).toHaveBeenCalledWith({ type: 'image', file: imageUrl })
+    expect(state.downloadFile).not.toHaveBeenCalled()
+    expect(state.record).not.toHaveBeenCalled()
+  })
+
+  it('passes BGM to Live Photo video composition without sending a voice message', async () => {
+    state.sendGraphicBgm = false
+
+    await parseGraphic(true)
+
+    expect(state.downloadFile.mock.calls.filter(([url]) => url === bgmUrl)).toHaveLength(1)
+    expect(state.composeLiveVideo).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      inputPath: path.join(directory, 'live.mp4'),
+      bgmPath
+    }))
+    expect(state.reply).toHaveBeenCalledWith({ type: 'video', file: expect.stringContaining('file://') })
+    expect(state.record).not.toHaveBeenCalled()
+  })
+
+  it.each([true, undefined])('downloads and sends graphic audio when sendGraphicBgm is %s', async (value) => {
+    state.sendGraphicBgm = value
+
+    await parseGraphic()
+
+    expect(state.downloadFile).toHaveBeenCalledExactlyOnceWith(bgmUrl, expect.objectContaining({
+      title: expect.stringMatching(/^Douyin_BGM_/)
+    }))
+    expect(state.record).toHaveBeenCalledExactlyOnceWith('base64://YXVkaW8=', false)
+    expect(state.reply).toHaveBeenCalledWith({ type: 'record', file: 'base64://YXVkaW8=' })
+  })
+
+  it('continues to send standalone music as voice when graphic background audio is disabled', async () => {
+    state.sendGraphicBgm = false
+    state.fetchMusicInfo.mockResolvedValue({
+      data: {
+        music_info: {
+          sec_uid: 'author',
+          title: '独立音乐',
+          id: 123,
+          user_count: 0,
+          owner_nickname: '作者甲',
+          cover_hd: { url_list: [imageUrl] },
+          avatar_large: { url_list: [imageUrl] },
+          play_url: { uri: bgmUrl }
+        }
+      }
+    })
+
+    await handle({ type: 'music_work', music_id: '123' })
+
+    expect(state.downloadFile).toHaveBeenCalledExactlyOnceWith(bgmUrl, expect.objectContaining({
+      title: expect.stringMatching(/^Douyin_Music_/)
+    }))
+    expect(state.record).toHaveBeenCalledExactlyOnceWith('base64://YXVkaW8=', false)
+    expect(state.reply).toHaveBeenCalledWith({ type: 'record', file: 'base64://YXVkaW8=' })
   })
 })

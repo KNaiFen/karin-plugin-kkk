@@ -1,3 +1,4 @@
+import type { Message } from 'node-karin'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -61,7 +62,7 @@ vi.mock('@/module/utils/Config', () => ({
   }
 }))
 
-const { replyRenderedImages, sendRenderedImagesToContact } = await import('../src/module/utils/Render')
+const { formatDeliveryError, isAmbiguousDeliveryTimeoutError, replyRenderedImages, sendRenderedImagesToContact } = await import('../src/module/utils/Render')
 const {
   initLongTaskCompletionNotify,
   notifyLongTaskCompletionIfNeeded
@@ -162,6 +163,51 @@ describe('replyRenderedImages', () => {
 describe('sendRenderedImagesToContact', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it.each([
+    new Error('Karin sendApi', { cause: '请求超时' }),
+    new Error('OneBot sendApi', { cause: { retcode: 1200, wording: 'action timeout', message: 'Timeout: NTEvent' } }),
+    new Error('Timeout: NTEvent')
+  ])('stops forward and direct fallbacks for uncertain delivery: %s', async error => {
+    const sendForwardMsg = vi.fn().mockRejectedValue(error)
+    const reply = vi.fn().mockRejectedValue(error)
+    const sendDirect = vi.fn().mockRejectedValue(error)
+    const event = {
+      bot: { account: { selfId: 'bot', name: 'bot' }, sendForwardMsg },
+      contact: { scene: 'group', peer: '1000' },
+      reply
+    } as unknown as Message
+    await expect(replyRenderedImages(event, createImages(4))).resolves.toBe(true)
+    expect(reply).not.toHaveBeenCalled()
+    await expect(sendRenderedImagesToContact(event, createImages(4), { sendDirect })).resolves.toEqual({ ambiguousDelivery: true })
+    expect(sendDirect).not.toHaveBeenCalled()
+    expect(sendForwardMsg).toHaveBeenCalledTimes(2)
+
+    await expect(replyRenderedImages(event, createImages(2))).resolves.toBe(true)
+    await expect(sendRenderedImagesToContact(event, createImages(2), { sendDirect })).resolves.toEqual({ ambiguousDelivery: true })
+    expect(reply).toHaveBeenCalledTimes(1)
+    expect(sendDirect).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps an earlier timeout when subsequent individual replies all fail', async () => {
+    const event = {} as Pick<Message, 'bot' | 'contact'>
+    const sendDirect = vi.fn()
+      .mockRejectedValueOnce(new Error('batch failed'))
+      .mockRejectedValueOnce(new Error('socket hang up'))
+      .mockRejectedValueOnce(new Error('image rejected'))
+    await expect(sendRenderedImagesToContact(event, createImages(2), { sendDirect })).resolves.toEqual({ ambiguousDelivery: true })
+    expect(sendDirect).toHaveBeenCalledTimes(3)
+  })
+
+  it('includes OneBot fields and excludes known pre-send connection failures', () => {
+    const cause: { retcode: number; wording: string; cause?: unknown } = { retcode: 1200, wording: 'request timeout' }
+    const error = new Error('sendApi', { cause })
+    cause.cause = error
+    expect(formatDeliveryError(error)).toContain('retcode=1200 wording=request timeout')
+    expect(isAmbiguousDeliveryTimeoutError(error)).toBe(true)
+    expect(isAmbiguousDeliveryTimeoutError(new Error('request timeout', { cause: { code: 'ECONNREFUSED' } }))).toBe(false)
+    expect(isAmbiguousDeliveryTimeoutError(new Error('request timeout', { cause: { code: 'ENOTFOUND' } }))).toBe(false)
   })
 
   it('falls back to sequential direct sends for contact sender when grouped send fails', async () => {

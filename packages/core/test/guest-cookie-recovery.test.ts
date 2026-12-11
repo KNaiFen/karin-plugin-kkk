@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   refreshPlatform: vi.fn(async () => true),
+  getLastRefreshAt: vi.fn(() => 0),
   warn: vi.fn()
 }))
 
 vi.mock('../src/module/utils/GuestCookieManager', () => ({
   guestCookieManager: {
+    getLastRefreshAt: state.getLastRefreshAt,
     refreshPlatform: (...args: unknown[]) => state.refreshPlatform(...args)
   }
 }))
@@ -31,6 +33,7 @@ describe('guest cookie recovery', () => {
     resetGuestCookieRecoveryState()
     state.refreshPlatform.mockReset()
     state.refreshPlatform.mockResolvedValue(true)
+    state.getLastRefreshAt.mockReset().mockReturnValue(0)
     state.warn.mockReset()
   })
 
@@ -78,6 +81,41 @@ describe('guest cookie recovery', () => {
 
     expect(second).toHaveBeenCalledTimes(1)
     expect(state.refreshPlatform).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not refresh or retry when the manager had just refreshed before the request', async () => {
+    state.getLastRefreshAt.mockReturnValue(Date.now() - 1_000)
+    const error = new Error('微博详情接口要求登录')
+    const operation = vi.fn().mockRejectedValue(error)
+
+    await expect(retryWithGuestCookieRecovery('weibo', operation)).rejects.toBe(error)
+    expect(state.refreshPlatform).not.toHaveBeenCalled()
+    expect(operation).toHaveBeenCalledTimes(1)
+  })
+
+  it('reuses a manager refresh completed during the request and retries once', async () => {
+    const operation = vi.fn()
+      .mockImplementationOnce(async () => {
+        state.getLastRefreshAt.mockReturnValue(Date.now())
+        throw new Error('微博详情接口要求登录')
+      })
+      .mockResolvedValueOnce('ok')
+    const afterRefresh = vi.fn()
+
+    await expect(retryWithGuestCookieRecovery('weibo', operation, { afterRefresh })).resolves.toBe('ok')
+    expect(state.refreshPlatform).not.toHaveBeenCalled()
+    expect(afterRefresh).toHaveBeenCalledTimes(1)
+    expect(operation).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses the custom refresher independently of the manager timestamp', async () => {
+    state.getLastRefreshAt.mockReturnValue(Date.now())
+    const operation = vi.fn().mockRejectedValueOnce(new Error('微博详情接口要求登录')).mockResolvedValueOnce('ok')
+    const refresh = vi.fn().mockResolvedValue(true)
+
+    await expect(retryWithGuestCookieRecovery('weibo', operation, { refresh })).resolves.toBe('ok')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(state.getLastRefreshAt).not.toHaveBeenCalled()
   })
 
   it('lets every request overlapping the same successful refresh retry once', async () => {

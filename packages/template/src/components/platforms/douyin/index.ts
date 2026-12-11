@@ -1,6 +1,5 @@
 export { DouyinArticleWork } from './ArticleWork'
 export { DouyinComment } from './Comment'
-export { DouyinDynamic } from './Dynamic'
 export { DouyinFavoriteList } from './FavoriteList'
 export { DouyinImageWork } from './ImageWork'
 export { DouyinLive } from './Live'

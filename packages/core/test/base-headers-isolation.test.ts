@@ -49,9 +49,7 @@ vi.mock('@/module/utils/Config', () => ({
 }))
 
 vi.mock('../src/module/utils/amagiClient', () => ({
-  AmagiBase: class {
-    amagi = {}
-  }
+  amagiClient: {}
 }))
 
 vi.mock('../src/module/utils/LongTaskCompletionNotify', () => ({

@@ -3,9 +3,10 @@ import { $includes, $not, $or } from './schema'
 
 export const xConfigSchema: SectionSchema = {
   key: 'x',
-  title: 'X 相关',
+  title: 'X / Twitter',
   subtitle: '此处为 X / Twitter 相关的用户偏好设置',
   fields: [
+    { type: 'divider', title: '基础解析与渲染卡片' },
     {
       key: 'switch',
       type: 'switch',
@@ -25,6 +26,7 @@ export const xConfigSchema: SectionSchema = {
         { label: '视频文件', value: 'video' }
       ]
     },
+    { type: 'divider', title: '渲染图卡片' },
     {
       key: 'renderCard.enable',
       type: 'switch',
@@ -39,6 +41,7 @@ export const xConfigSchema: SectionSchema = {
       description: '仅在渲染图发送模式下生效，开启后会把解析出的原图并入同一个图片合集',
       disabled: $or($not('switch'), $not($includes('sendContent', 'info')), $not('renderCard.enable'))
     },
+    { type: 'divider', title: '纯链接补发标题' },
     {
       key: 'plainTitleReply.switch',
       type: 'switch',
@@ -59,7 +62,7 @@ export const xConfigSchema: SectionSchema = {
         { label: '文字推文', value: 'text' }
       ]
     },
-    { type: 'divider', title: 'X 专用代理配置（可选）' },
+    { type: 'divider', title: 'X 专用代理（可选）' },
     {
       key: 'proxy.switch',
       type: 'switch',

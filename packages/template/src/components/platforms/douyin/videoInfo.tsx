@@ -50,7 +50,7 @@ export const DouyinVideoInfo: React.FC<Omit<DouyinVideoInfoProps, 'templateType'
     return (
       <DefaultLayout {...props} className="relative">
         {/* 全局背景氛围层 */}
-        <div className="absolute inset-0 overflow-hidden -z-10">
+        <div className="absolute inset-0 overflow-hidden -z-10" data-page-ignore>
           <img
             src={props.data.image_url}
             alt=""
@@ -91,7 +91,7 @@ export const DouyinVideoInfo: React.FC<Omit<DouyinVideoInfoProps, 'templateType'
         </div>
 
         <div className="relative w-full overflow-hidden text-foreground">
-          <div className="relative z-10">
+          <div className="relative z-10" data-page-avoid-split>
             {/* 顶部 */}
             <div className="flex items-center justify-between px-16 pt-20 pb-16 gap-12">
               {/* 作者 */}
@@ -129,7 +129,7 @@ export const DouyinVideoInfo: React.FC<Omit<DouyinVideoInfoProps, 'templateType'
             </div>
 
             {/* 封面 */}
-            <div className="relative -mt-16">
+            <div className="relative -mt-16" data-page-avoid-split>
               <img
                 src={props.data.image_url}
                 alt="Cover"
@@ -139,7 +139,7 @@ export const DouyinVideoInfo: React.FC<Omit<DouyinVideoInfoProps, 'templateType'
             </div>
 
             {/* 底部 */}
-            <div className="relative -mt-36 px-16 pb-12">
+            <div className="relative -mt-36 px-16 pb-12" data-page-avoid-split>
               {/* 时长 */}
               <div className="flex items-center justify-between mb-10">
                 {/* 时长 */}

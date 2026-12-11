@@ -8,14 +8,14 @@ export const WechatWeb = (all: ConfigType) => {
 
   return [
     components.accordion.create('wechat', {
-      label: '微信公众号相关',
+      label: '微信公众号',
       children: [
         components.accordion.createItem('cfg:wechat', {
-          title: '微信公众号相关',
+          title: '微信公众号解析设置',
           className: 'ml-4 mr-4',
-          subtitle: '此处为微信公众号文章解析设置',
+          subtitle: '常用 · 文章内容、渲染卡片与纯链接补发标题',
           children: [
-            components.switch.create('switch', {
+            components.switch.create('wechat:switch', {
               label: '解析开关',
               description: '微信公众号解析开关，此开关为单独开关',
               defaultSelected: all.wechat.switch
@@ -37,19 +37,27 @@ export const WechatWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.switch.create('renderCard:enable', {
+            components.divider.create('divider-wechat-render-card', {
+              description: '渲染图卡片',
+              descPosition: 20
+            }),
+            components.switch.create('wechat:renderCard:enable', {
               label: '启用渲染图发送',
               description: '开启后 info 走渲染图；关闭后改为文字摘要 + 单独图片',
               defaultSelected: all.wechat.renderCard.enable,
               isDisabled: !all.wechat.switch || !all.wechat.sendContent.includes('info')
             }),
-            components.switch.create('renderCard:includeImages', {
+            components.switch.create('wechat:renderCard:includeImages', {
               label: '原图并入渲染图合集',
               description: '仅在渲染图发送模式下生效，开启后会把解析出的原图并入同一个图片合集',
               defaultSelected: all.wechat.renderCard.includeImages,
               isDisabled: !all.wechat.switch || !all.wechat.sendContent.includes('info') || !all.wechat.renderCard.enable
             }),
-            components.switch.create('plainTitleReply:switch', {
+            components.divider.create('divider-wechat-plain-title', {
+              description: '纯链接补发标题',
+              descPosition: 20
+            }),
+            components.switch.create('wechat:plainTitleReply:switch', {
               label: '纯链接补发标题',
               description: '消息内容只有微信公众号链接时，解析成功后额外发送「【微信公众号】作者：标题」',
               defaultSelected: plainTitleReply.switch,

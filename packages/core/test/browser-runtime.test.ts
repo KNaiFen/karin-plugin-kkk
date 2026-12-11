@@ -108,7 +108,7 @@ describe('browser runtime', () => {
     expect(options.download).toMatchObject({
       enable: true,
       browser: 'chrome-headless-shell',
-      dir: path.join('/repo', '.cache', 'kkk-browser-test')
+      dir: path.resolve('/repo', '.cache/kkk-browser-test')
     })
   })
 

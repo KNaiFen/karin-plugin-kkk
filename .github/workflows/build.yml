@@ -36,11 +36,11 @@ on:
     branches:
       - main
     paths-ignore:
-      - 'packages/docs/**'
+      - 'docs/**'
   pull_request:
     types: [opened, reopened, synchronize]
     paths-ignore:
-      - 'packages/docs/**'
+      - 'docs/**'
 
 env:
   APP_NAME: karin-plugin-kkk

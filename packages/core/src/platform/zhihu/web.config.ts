@@ -8,14 +8,14 @@ export const ZhihuWeb = (all: ConfigType) => {
 
   return [
     components.accordion.create('zhihu', {
-      label: '知乎相关',
+      label: '知乎',
       children: [
         components.accordion.createItem('cfg:zhihu', {
-          title: '知乎相关',
+          title: '知乎解析设置',
           className: 'ml-4 mr-4',
-          subtitle: '此处为知乎回答解析设置',
+          subtitle: '常用 · 回答内容、渲染卡片与纯链接补发标题',
           children: [
-            components.switch.create('switch', {
+            components.switch.create('zhihu:switch', {
               label: '解析开关',
               description: '知乎解析开关，此开关为单独开关',
               defaultSelected: all.zhihu.switch
@@ -41,19 +41,27 @@ export const ZhihuWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.switch.create('renderCard:enable', {
+            components.divider.create('divider-zhihu-render-card', {
+              description: '渲染图卡片',
+              descPosition: 20
+            }),
+            components.switch.create('zhihu:renderCard:enable', {
               label: '启用渲染图发送',
               description: '开启后 info 走渲染图；关闭后改为文字摘要 + 单独图片',
               defaultSelected: all.zhihu.renderCard.enable,
               isDisabled: !all.zhihu.switch || !all.zhihu.sendContent.includes('info')
             }),
-            components.switch.create('renderCard:includeImages', {
+            components.switch.create('zhihu:renderCard:includeImages', {
               label: '原图并入渲染图合集',
               description: '仅在渲染图发送模式下生效，开启后会把解析出的原图并入同一个图片合集',
               defaultSelected: all.zhihu.renderCard.includeImages,
               isDisabled: !all.zhihu.switch || !all.zhihu.sendContent.includes('info') || !all.zhihu.renderCard.enable
             }),
-            components.switch.create('plainTitleReply:switch', {
+            components.divider.create('divider-zhihu-plain-title', {
+              description: '纯链接补发标题',
+              descPosition: 20
+            }),
+            components.switch.create('zhihu:plainTitleReply:switch', {
               label: '纯链接补发标题',
               description: '消息内容只有知乎链接时，解析成功后额外发送「【知乎】作者：标题」',
               defaultSelected: plainTitleReply.switch,

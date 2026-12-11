@@ -92,6 +92,15 @@ describe('pack smoke helpers', () => {
     expect(buildSmokeRequestPath('douyin', 'handler')).toBe('/api/kkk/v1/platforms/douyin/simulate-handler-by-url')
   })
 
+  it('selects only douyin for full handler smoke and rejects explicit unsupported platforms', () => {
+    const samples = selectSmokeSamples({ full: true, mode: 'handler' })
+    expect(samples.length).toBeGreaterThan(0)
+    expect(new Set(samples.map(sample => sample.platform))).toEqual(new Set(['douyin']))
+    expect(() => selectSmokeSamples({ full: true, mode: 'handler', explicitPlatforms: ['douyin', 'github'] }))
+      .toThrow('平台 github 暂未支持 handler 回放诊断')
+    expect(() => buildSmokeRequestPath('github', 'handler')).toThrow('平台 github 暂未支持 handler 回放诊断')
+  })
+
   it('forces pack smoke puppeteer to use an explicit local browser when available', () => {
     expect(buildPackSmokePuppeteerConfig('')).toBeNull()
 

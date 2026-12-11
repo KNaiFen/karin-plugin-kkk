@@ -433,6 +433,11 @@ describe('diagnostic parse-by-url', () => {
     expect(res.payload?.message).toContain('未能提取')
   })
 
+  it('rejects unsupported handler replay before resolving a link', async () => {
+    await expect(runDiagnosticSimulateHandlerByUrl('bilibili', { input: 'https://www.bilibili.com/video/BV1xx411c7mD' }))
+      .rejects.toThrow('平台 bilibili 暂未支持 handler 回放诊断')
+  })
+
   it('exposes simulate-handler-by-url through the request handler', async () => {
     state.getDouyinID.mockResolvedValue({
       type: 'one_work',

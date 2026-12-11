@@ -2,6 +2,7 @@ import axios from 'node-karin/axios'
 
 import { Config } from '@/module/utils/Config'
 
+import { exactImageIdentity } from '../imageDedupe'
 import { getPbPageReqType, getPbPageResType } from './protobuf'
 
 type UnknownRecord = Record<string, unknown>
@@ -172,6 +173,7 @@ const resolveCheckedUrl = (url: string): string => {
 
 const parseContentParts = (contents: unknown[]): TiebaContentPart[] => {
   const parts: TiebaContentPart[] = []
+  const seenImages = new Set<string>()
 
   for (const content of contents) {
     const type = numberField(content, 'type')
@@ -198,7 +200,11 @@ const parseContentParts = (contents: unknown[]): TiebaContentPart[] => {
         stringField(content, 'cdn_src', 'cdnSrc'),
         stringField(content, 'src')
       )
-      if (url) parts.push({ type: 'image', url })
+      const key = exactImageIdentity(url)
+      if (key && !seenImages.has(key)) {
+        seenImages.add(key)
+        parts.push({ type: 'image', url })
+      }
       continue
     }
     if (type === 4) {

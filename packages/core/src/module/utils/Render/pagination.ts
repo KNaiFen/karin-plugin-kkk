@@ -58,7 +58,7 @@ export const clampNumber = (
   return Math.min(max, Math.max(min, value))
 }
 
-const detectImageBufferFormat = (buffer: Buffer): ImageBufferFormat => {
+export const detectImageBufferFormat = (buffer: Buffer): ImageBufferFormat => {
   if (buffer.length >= PNG_SIGNATURE.length && buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
     return 'png'
   }
@@ -444,6 +444,18 @@ const annotatePageBadge = (
 
 const getRowInkScores = (decoded: DecodedImageBuffer): number[] => {
   const scores = new Array<number>(decoded.height).fill(0)
+  const samples = [[], [], []] as number[][]
+  const edgeWidth = Math.min(4, Math.floor(decoded.width / 2))
+  for (let y = 0; y < decoded.height; y += Math.max(1, Math.floor(decoded.height / 512))) {
+    for (let x = 0; x < edgeWidth; x++) {
+      for (const column of [x, decoded.width - x - 1]) {
+        const offset = (y * decoded.width + column) * 4
+        if (decoded.data[offset + 3] <= 24) continue
+        for (let channel = 0; channel < 3; channel++) samples[channel].push(decoded.data[offset + channel])
+      }
+    }
+  }
+  const [red, green, blue] = samples.map(values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 255)
 
   for (let y = 0; y < decoded.height; y++) {
     let score = 0
@@ -455,7 +467,7 @@ const getRowInkScores = (decoded: DecodedImageBuffer): number[] => {
       const alpha = decoded.data[idx + 3]
 
       if (alpha <= 24) continue
-      if (r >= 245 && g >= 245 && b >= 245) continue
+      if (Math.max(Math.abs(r - red), Math.abs(g - green), Math.abs(b - blue)) <= 18) continue
 
       score += 1
     }
@@ -615,6 +627,10 @@ export const paginateRenderedImageBuffer = (
   if (!paginationOptions.enabled) {
     return [{ buffer, format }]
   }
+
+  const { width, height } = getImageMetadata(buffer)
+  if (width && height && (height / width <= paginationOptions.triggerAspectRatio ||
+    height <= Math.floor(width * paginationOptions.maxAspectRatio))) return [{ buffer, format }]
 
   const decoded = decodeImageBuffer(buffer, format)
   if (!decoded || decoded.width <= 0 || decoded.height <= 0) {

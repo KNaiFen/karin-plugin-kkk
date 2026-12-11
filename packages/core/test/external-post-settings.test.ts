@@ -178,8 +178,9 @@ describe('external post settings exposure', () => {
     ]
 
     for (const page of pages) {
-      expect(collectComponentKeys(page)).toContain('renderCard:enable')
-      expect(collectComponentKeys(page)).toContain('renderCard:includeImages')
+      const platform = page[0].key
+      expect(collectComponentKeys(page)).toContain(`${platform}:renderCard:enable`)
+      expect(collectComponentKeys(page)).toContain(`${platform}:renderCard:includeImages`)
     }
   })
 
@@ -191,11 +192,11 @@ describe('external post settings exposure', () => {
     config.x.renderCard.enable = false
     config.tieba.switch = false
 
-    expect(findComponentByKey(HeyboxWeb(config as any), 'renderCard:includeImages')?.isDisabled).toBe(true)
-    expect(findComponentByKey(GithubWeb(config as any), 'renderCard:includeImages')?.isDisabled).toBe(true)
-    expect(findComponentByKey(ZhihuWeb(config as any), 'renderCard:includeImages')?.isDisabled).toBe(true)
-    expect(findComponentByKey(XWeb(config as any), 'renderCard:includeImages')?.isDisabled).toBe(true)
-    expect(findComponentByKey(TiebaWeb(config as any), 'renderCard:includeImages')?.isDisabled).toBe(true)
-    expect(findComponentByKey(WeiboWeb(config as any), 'renderCard:includeImages')?.isDisabled).toBe(false)
+    expect(findComponentByKey(HeyboxWeb(config as any), 'heybox:renderCard:includeImages')?.isDisabled).toBe(true)
+    expect(findComponentByKey(GithubWeb(config as any), 'github:renderCard:includeImages')?.isDisabled).toBe(true)
+    expect(findComponentByKey(ZhihuWeb(config as any), 'zhihu:renderCard:includeImages')?.isDisabled).toBe(true)
+    expect(findComponentByKey(XWeb(config as any), 'x:renderCard:includeImages')?.isDisabled).toBe(true)
+    expect(findComponentByKey(TiebaWeb(config as any), 'tieba:renderCard:includeImages')?.isDisabled).toBe(true)
+    expect(findComponentByKey(WeiboWeb(config as any), 'weibo:renderCard:includeImages')?.isDisabled).toBe(false)
   })
 })

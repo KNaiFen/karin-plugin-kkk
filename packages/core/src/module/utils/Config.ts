@@ -16,8 +16,15 @@ import { mergeConfigObjects, normalizeDottedConfigObject } from './configPath'
 type ConfigDirType = 'config' | 'default_config'
 type ConfigSnapshot = Partial<{ [K in keyof ConfigType]: ConfigType[K] }>
 
+const retiredConfigKeys: Partial<Record<keyof ConfigType, readonly string[]>> = {
+  app: ['APIServer', 'APIServerPort', 'APIServerMount', 'qrLoginAddrType', 'qrLoginExternalAddr'],
+  douyin: ['subCommentDepth', 'realCommentCount', 'textMode', 'tip'],
+  bilibili: ['tip'],
+  kuaishou: ['tip'],
+  xiaohongshu: ['tip']
+}
+
 class Cfg {
-  private readonly legacyAppKeys = ['APIServer', 'APIServerPort', 'APIServerMount'] as const
 
   /** 用户配置文件路径 */
   private dirCfgPath: string
@@ -43,24 +50,8 @@ class Cfg {
     for (const file of files) {
       const config = YAML.parseDocument(fs.readFileSync(`${this.dirCfgPath}/${file}`, 'utf8'))
       const defConfig = YAML.parseDocument(fs.readFileSync(`${this.defCfgPath}/${file}`, 'utf8'))
-      let differences = false
-
-      if (file === 'app.yaml') {
-        differences = this.removeLegacyAppConfigKeys(config.contents) || differences
-      }
-
-      const merged = this.mergeObjectsWithPriority(config, defConfig)
-      differences = merged.differences || differences
-      const { result } = merged
-
-      if (file === 'app.yaml' && YAML.isMap(result.contents)) {
-        const summaryParseNode = result.contents.get('summaryParse', true)
-        if (YAML.isMap(summaryParseNode) && summaryParseNode.has('prompt')) {
-          differences = true
-          summaryParseNode.delete('prompt')
-        }
-        differences = this.removeLegacyAppConfigKeys(result.contents) || differences
-      }
+      const name = path.basename(file, '.yaml') as keyof ConfigType
+      const { result, differences } = this.mergeObjectsWithPriority(config, defConfig, name)
 
       if (differences) {
         fs.writeFileSync(`${this.dirCfgPath}/${file}`, result.toString({ lineWidth: -1 }))
@@ -173,7 +164,9 @@ class Cfg {
       if (typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('配置文件顶层必须是对象')
       }
-      return normalizeDottedConfigObject(parsed) as ConfigType[T]
+      const normalized = normalizeDottedConfigObject(parsed) as Record<string, unknown>
+      for (const key of retiredConfigKeys[name] ?? []) delete normalized[key]
+      return normalized as ConfigType[T]
     } catch (error) {
       if (optional && (error as NodeJS.ErrnoException)?.code === 'ENOENT') {
         return {}
@@ -313,10 +306,8 @@ class Cfg {
       this.deepMergeYaml(doc.contents, newConfigNode)
       if (name === 'app' && YAML.isMap(doc.contents)) {
         doc.contents.delete('multiPageHeight')
-        for (const legacyKey of this.legacyAppKeys) {
-          doc.contents.delete(legacyKey)
-        }
       }
+      this.removeRetiredConfigKeys(name, doc.contents)
 
       // 4. 写回文件；快照重建或数据库同步失败时恢复原内容与快照。
       const nextContent = doc.toString({ lineWidth: -1 })
@@ -475,27 +466,21 @@ class Cfg {
     }
   }
 
-  private removeLegacyAppConfigKeys (node: unknown): boolean {
-    if (!YAML.isMap(node)) {
-      return false
-    }
-
+  private removeRetiredConfigKeys (name: keyof ConfigType, node: unknown): boolean {
+    if (!YAML.isMap(node)) return false
     let removed = false
-    for (const legacyKey of this.legacyAppKeys) {
-      if (node.has(legacyKey)) {
-        node.delete(legacyKey)
-        removed = true
-      }
+    for (const key of retiredConfigKeys[name] ?? []) {
+      if (node.delete(key)) removed = true
     }
-
     return removed
   }
 
   mergeObjectsWithPriority (
     userDoc: YAML.Document.Parsed,
-    defaultDoc: YAML.Document.Parsed
+    defaultDoc: YAML.Document.Parsed,
+    name: keyof ConfigType
   ): { result: YAML.Document.Parsed; differences: boolean } {
-    let differences = false
+    let differences = this.removeRetiredConfigKeys(name, userDoc.contents)
 
     /** 合并 YAML 对象，确保注释保留 */
     const mergeYamlNodes = (target: any, source: any) => {
@@ -527,19 +512,14 @@ class Cfg {
     // 执行合并操作
     mergeYamlNodes(defaultDoc.contents, userDoc.contents)
 
-    if (YAML.isMap(defaultDoc.contents)) {
+    if (name === 'app' && YAML.isMap(defaultDoc.contents)) {
       const summaryParseNode = defaultDoc.contents.get('summaryParse', true)
       if (YAML.isMap(summaryParseNode) && summaryParseNode.has('prompt')) {
         differences = true
         summaryParseNode.delete('prompt')
       }
-      for (const legacyKey of this.legacyAppKeys) {
-        if (defaultDoc.contents.has(legacyKey)) {
-          differences = true
-          defaultDoc.contents.delete(legacyKey)
-        }
-      }
     }
+    differences = this.removeRetiredConfigKeys(name, defaultDoc.contents) || differences
 
     return { differences, result: defaultDoc }
   }

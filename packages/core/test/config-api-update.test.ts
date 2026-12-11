@@ -183,6 +183,7 @@ const state = vi.hoisted(() => ({
       douyin: [],
       bilibili: []
     },
+    douyin: { switch: true },
     bilibili: {
       push: {
         riskCooldownEnabled: true,
@@ -1204,6 +1205,47 @@ describe('config api update', () => {
     expect(state.modifyPro).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])('accepts sendGraphicBgm=%s in Douyin PUT and PATCH', async (value) => {
+    const putRes = createResponse()
+    await updateConfigModule({
+      params: { module: 'douyin' },
+      body: { sendGraphicBgm: value }
+    } as Parameters<typeof updateConfigModule>[0], putRes as unknown as Parameters<typeof updateConfigModule>[1])
+
+    expect(putRes.statusCode).toBe(200)
+    expect(state.modifyPro).toHaveBeenCalledWith('douyin', expect.objectContaining({ sendGraphicBgm: value }))
+
+    const patchRes = createResponse()
+    state.modify.mockResolvedValueOnce(true)
+    await patchConfigItem({
+      params: { module: 'douyin' },
+      body: { key: 'sendGraphicBgm', value }
+    } as Parameters<typeof patchConfigItem>[0], patchRes as unknown as Parameters<typeof patchConfigItem>[1])
+
+    expect(patchRes.statusCode).toBe(200)
+    expect(state.modify).toHaveBeenCalledWith('douyin', 'sendGraphicBgm', value)
+  })
+
+  it('rejects a string sendGraphicBgm in Douyin PUT and PATCH before persistence', async () => {
+    const putRes = createResponse()
+    await updateConfigModule({
+      params: { module: 'douyin' },
+      body: { sendGraphicBgm: 'false' }
+    } as Parameters<typeof updateConfigModule>[0], putRes as unknown as Parameters<typeof updateConfigModule>[1])
+    const patchRes = createResponse()
+    await patchConfigItem({
+      params: { module: 'douyin' },
+      body: { key: 'sendGraphicBgm', value: 'false' }
+    } as Parameters<typeof patchConfigItem>[0], patchRes as unknown as Parameters<typeof patchConfigItem>[1])
+
+    for (const res of [putRes, patchRes]) {
+      expect(res.statusCode).toBe(400)
+      expect(res.payload?.message).toContain('sendGraphicBgm')
+    }
+    expect(state.modify).not.toHaveBeenCalled()
+    expect(state.modifyPro).not.toHaveBeenCalled()
+  })
+
   it('validates alias patch values against runtime schema constraints', async () => {
     const res = createResponse()
 
@@ -1239,15 +1281,11 @@ describe('config api update', () => {
   it('accepts douyin runtime paths returned by GET during PUT round trips', async () => {
     const douyin = {
       switch: true,
-      tip: true,
       sendContent: ['info', 'comment', 'video'],
       plainTitleReply: { switch: true, types: ['video', 'image', 'article', 'live'] },
       numcomment: 5,
       subCommentLimit: 5,
-      subCommentDepth: 3,
-      realCommentCount: false,
       commentImageCollection: true,
-      textMode: false,
       liveImageMergeMode: 'continuous',
       liveRecordSeconds: 10,
       liveQuality: 'auto',

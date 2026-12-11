@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   axiosGet: vi.fn(),
+  launch: vi.fn(),
   getBrowserLaunchOptions: vi.fn(() => ({}))
 }))
 
@@ -36,6 +37,10 @@ vi.mock('@/module/utils/BrowserRuntime', () => ({
   createInjectedPage: vi.fn(),
   getBrowserLaunchOptions: (...args: unknown[]) => state.getBrowserLaunchOptions(...args),
   getBrowserProxyCredentials: vi.fn()
+}))
+
+vi.mock('@snapka/puppeteer', () => ({
+  snapka: { launch: state.launch }
 }))
 
 const { fetchWechatArticleHtml, isWechatVerifyPage, parseWechatArticleHtml } = await import('../src/platform/wechat/api')
@@ -204,6 +209,18 @@ describe('wechat parser', () => {
     expect(detail.text).toContain('第一段文字。')
   })
 
+  it('deduplicates tracking variants while retaining the first URL and unknown query parameters', () => {
+    const base = 'https://mmbiz.qpic.cn/mmbiz_jpg/test-image/640?wx_fmt=jpeg'
+    const first = base + '&wxfrom=1&token=signed'
+    const distinct = base + '&token=second'
+    const html = articleHtml
+      .replace(base, first.replaceAll('&', '&amp;'))
+      .replace('第二段文字，包含', '<img data-src="' + base + '&amp;token=signed&amp;wx_lazy=1#preview"><img src="' + distinct + '">第二段文字，包含')
+    const detail = parseWechatArticleHtml('https://mp.weixin.qq.com/s/example', html)
+    expect(detail.images).toEqual([first, distinct])
+    expect(detail.contentBlocks.filter(block => block.type === 'image').map(block => block.url)).toEqual([first, distinct])
+  })
+
   it('parses raw WeChat image-message payloads without a legacy article container', () => {
     const detail = parseWechatArticleHtml(imageMessageUrl, rawImageMessageHtml)
 
@@ -269,5 +286,19 @@ describe('wechat parser', () => {
 
     expect(isWechatVerifyPage(verifyHtml)).toBe(true)
     expect(() => parseWechatArticleHtml('https://mp.weixin.qq.com/s/tAJ1B8ClOjQ41TWYJbIFTA', verifyHtml)).toThrow('微信公众号文章访问被微信验证页拦截')
+  })
+
+  it.each([
+    ['verification page', '<html><body>环境异常，完成验证后即可继续访问</body></html>'],
+    ['missing content', '<html><body>没有文章</body></html>'],
+    ['HTTP error', new Error('direct request failed')]
+  ])('launches the browser once after %s and propagates its failure', async (_label, result) => {
+    if (result instanceof Error) state.axiosGet.mockRejectedValueOnce(result)
+    else state.axiosGet.mockResolvedValueOnce({ data: result })
+    const browserError = new Error('browser launch failed')
+    state.launch.mockRejectedValue(browserError)
+
+    await expect(fetchWechatArticleHtml(imageMessageUrl)).rejects.toBe(browserError)
+    expect(state.launch).toHaveBeenCalledTimes(1)
   })
 })

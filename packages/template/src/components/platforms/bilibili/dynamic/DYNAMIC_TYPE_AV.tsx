@@ -23,7 +23,7 @@ const BilibiliVideoContent: React.FC<Omit<BilibiliVideoDynamicProps, 'templateTy
         {/* 视频封面 */}
         {props.data.image_url && (
           <>
-            <div className='items-center'>
+            <div className='items-center' data-page-avoid-split>
               <div className='flex overflow-hidden relative flex-col flex-1 items-center rounded-5xl shadow-large'>
                 <EnhancedImage
                   src={props.data.image_url}
@@ -47,7 +47,7 @@ const BilibiliVideoContent: React.FC<Omit<BilibiliVideoDynamicProps, 'templateTy
         {/* 视频信息 */}
         <div className='flex flex-col w-full leading-relaxed'>
           {/* 视频标题 */}
-          <div className='relative items-center text-6xl font-bold tracking-wider wrap-break-word text-foreground leading-tight'>
+          <div className='relative items-center text-6xl font-bold tracking-wider wrap-break-word text-foreground leading-tight' data-page-avoid-split>
             {props.data.text && renderRichTextToReact(props.data.text, {
               at: { className: 'text-[#006A9E] dark:text-[#58B0D5]' },
               topic: { className: 'text-[#006A9E] dark:text-[#58B0D5]' },
@@ -62,7 +62,7 @@ const BilibiliVideoContent: React.FC<Omit<BilibiliVideoDynamicProps, 'templateTy
           <div className='h-10' />
 
           {/* 视频描述 */}
-          <div className='text-5xl text-muted leading-normal wrap-break-word break-keep'>
+          <div className='text-5xl text-muted leading-normal wrap-break-word break-keep' data-page-block>
             {props.data.desc && renderRichTextToReact(props.data.desc, {
               at: { className: 'text-[#006A9E] dark:text-[#58B0D5]' },
               topic: { className: 'text-[#006A9E] dark:text-[#58B0D5]' },
@@ -77,7 +77,7 @@ const BilibiliVideoContent: React.FC<Omit<BilibiliVideoDynamicProps, 'templateTy
           <div className='h-20' />
 
           {/* 视频统计信息 */}
-          <div className='flex flex-col gap-8 text-foreground/70'>
+          <div className='flex flex-col gap-8 text-foreground/70' data-page-avoid-split>
             <div className='flex gap-12 items-center text-5xl font-light tracking-normal'>
               <div className='flex gap-3 items-center'>
                 <CoinIcon size={52} />
@@ -138,7 +138,7 @@ const BilibiliVideoStaff: React.FC<Omit<BilibiliVideoDynamicProps, 'templateType
   if (otherStaff.length === 0) return null
 
   return (
-    <div className='flex flex-col px-20 w-full'>
+    <div className='flex flex-col px-20 w-full' data-page-avoid-split>
       <div
         ref={listRef}
         className='flex overflow-hidden gap-8 py-1 w-full'
@@ -206,6 +206,7 @@ export const BilibiliVideoDynamic: React.FC<Omit<BilibiliVideoDynamicProps, 'tem
             <div className='relative items-center text-5xl tracking-wider wrap-break-word text-foreground'>
               <div
                 className='text-[60px] tracking-[0.5px] leading-[1.6] whitespace-pre-wrap text-foreground select-text'
+                data-page-block
                 style={{
                   wordBreak: 'break-word',
                   overflowWrap: 'break-word'

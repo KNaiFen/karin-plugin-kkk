@@ -8,14 +8,14 @@ export const WeiboWeb = (all: ConfigType) => {
 
   return [
     components.accordion.create('weibo', {
-      label: '微博相关',
+      label: '微博',
       children: [
         components.accordion.createItem('cfg:weibo', {
-          title: '微博相关',
+          title: '微博解析设置',
           className: 'ml-4 mr-4',
-          subtitle: '此处为微博内容解析设置',
+          subtitle: '常用 · 内容输出、渲染卡片与纯链接补发标题',
           children: [
-            components.switch.create('switch', {
+            components.switch.create('weibo:switch', {
               label: '解析开关',
               description: '微博解析开关，此开关为单独开关',
               defaultSelected: all.weibo.switch
@@ -41,19 +41,27 @@ export const WeiboWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.switch.create('renderCard:enable', {
+            components.divider.create('divider-weibo-render-card', {
+              description: '渲染图卡片',
+              descPosition: 20
+            }),
+            components.switch.create('weibo:renderCard:enable', {
               label: '启用渲染图发送',
               description: '开启后 info 走渲染图；关闭后改为文字摘要 + 单独图片',
               defaultSelected: all.weibo.renderCard.enable,
               isDisabled: !all.weibo.switch || !all.weibo.sendContent.includes('info')
             }),
-            components.switch.create('renderCard:includeImages', {
+            components.switch.create('weibo:renderCard:includeImages', {
               label: '原图并入渲染图合集',
               description: '仅在渲染图发送模式下生效，开启后会把解析出的原图并入同一个图片合集',
               defaultSelected: all.weibo.renderCard.includeImages,
               isDisabled: !all.weibo.switch || !all.weibo.sendContent.includes('info') || !all.weibo.renderCard.enable
             }),
-            components.switch.create('plainTitleReply:switch', {
+            components.divider.create('divider-weibo-plain-title', {
+              description: '纯链接补发标题',
+              descPosition: 20
+            }),
+            components.switch.create('weibo:plainTitleReply:switch', {
               label: '纯链接补发标题',
               description: '消息内容只有微博链接时，解析成功后额外发送「【微博】作者：标题」',
               defaultSelected: plainTitleReply.switch,

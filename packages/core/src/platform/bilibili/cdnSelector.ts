@@ -8,16 +8,22 @@ export type BilibiliCdnUrlCarrier = {
 
 const lowPriorityBilibiliCdnHosts = [
   'mcdn.bilivideo.cn',
-  'pcdn.bilivideo.cn'
+  'pcdn.bilivideo.cn',
+  'szbdyd.com'
 ]
 
 const lowPriorityBilibiliCdnSuffixes = lowPriorityBilibiliCdnHosts.map(host => `.${host}`)
 
 export const isBilibiliLowPriorityCdnUrl = (url: string): boolean => {
   try {
-    const hostname = new URL(url).hostname.toLowerCase()
+    const parsed = new URL(url)
+    const hostname = parsed.hostname.toLowerCase()
     return lowPriorityBilibiliCdnHosts.includes(hostname) ||
-      lowPriorityBilibiliCdnSuffixes.some(suffix => hostname.endsWith(suffix))
+      lowPriorityBilibiliCdnSuffixes.some(suffix => hostname.endsWith(suffix)) ||
+      hostname.includes('.mcdn.') ||
+      hostname.includes('.pcdn.') ||
+      [...parsed.searchParams.keys()].some(key => key.toLowerCase() === 'mcdnid') ||
+      (parsed.port !== '' && parsed.port !== '80' && parsed.port !== '443')
   } catch {
     const normalized = url.toLowerCase()
     return lowPriorityBilibiliCdnHosts.some(host => normalized.includes(host)) ||

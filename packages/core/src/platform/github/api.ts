@@ -3,6 +3,7 @@ import axios from 'node-karin/axios'
 
 import { baseHeaders, buildConfiguredRequestOptions } from '@/module'
 import { Config } from '@/module/utils/Config'
+import { decodeHtmlEntities } from '@/module/utils/html'
 import { executeSafeAxiosRequest } from '@/module/utils/OutboundRequest'
 
 import type {
@@ -97,16 +98,6 @@ const toOptionalTrimmed = (value: unknown): string | undefined => {
 const toNumber = (value: unknown): number | undefined => {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : undefined
-}
-
-const decodeHtmlEntities = (value: string): string => {
-  return value
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, '\'')
 }
 
 const decodeBase64Utf8 = (value: string): string => {
@@ -352,9 +343,9 @@ export const extractGithubRepositoryMetadataFromHtml = (
   }
 }
 
-export const fetchGithubRepositoryPage = async (
+const fetchGithubRepositoryPageHtml = async (
   idData: GithubRepositoryIdData
-): Promise<GithubRepositoryHtmlFallback> => {
+): Promise<string> => {
   if (idData.type !== 'repository' || !idData.owner || !idData.repo) {
     throw new Error('暂不支持解析该 GitHub 链接')
   }
@@ -375,31 +366,10 @@ export const fetchGithubRepositoryPage = async (
     profile: 'github-page'
   })
 
-  return extractGithubRepositoryMetadataFromHtml(String(response.data ?? ''), `${GITHUB_WEB_ORIGIN}/${idData.owner}/${idData.repo}`)
+  return String(response.data ?? '')
 }
 
-export const fetchGithubReadmeHtmlFromPage = async (
-  idData: GithubRepositoryIdData
-): Promise<string | undefined> => {
-  if (idData.type !== 'repository' || !idData.owner || !idData.repo) return undefined
-
-  const requestOptions = buildGithubConfiguredRequestOptions('github-page')
-
-  const { response } = await executeSafeAxiosRequest<string>({
-    url: `${GITHUB_WEB_ORIGIN}/${encodeURIComponent(idData.owner)}/${encodeURIComponent(idData.repo)}`,
-    method: 'GET',
-    headers: {
-      ...requestOptions.headers,
-      ...createGithubPageHeaders()
-    },
-    timeout: requestOptions.timeout,
-    proxy: requestOptions.proxy,
-    responseType: 'text'
-  }, {
-    profile: 'github-page'
-  })
-
-  const pageHtml = String(response.data ?? '')
+const extractGithubReadmeHtml = (pageHtml: string, idData: GithubRepositoryIdData): string | undefined => {
   const rawReadmeHtml = extractGithubReadmeBodyHtml(pageHtml)
   if (!rawReadmeHtml) return undefined
 
@@ -416,6 +386,13 @@ export const fetchGithubReadmeHtmlFromPage = async (
   }
 
   return normalized
+}
+
+export const fetchGithubReadmeHtmlFromPage = async (
+  idData: GithubRepositoryIdData
+): Promise<string | undefined> => {
+  if (idData.type !== 'repository' || !idData.owner || !idData.repo) return undefined
+  return extractGithubReadmeHtml(await fetchGithubRepositoryPageHtml(idData), idData)
 }
 
 export const fetchGithubRepositoryCompositeDetail = async (
@@ -460,12 +437,9 @@ export const fetchGithubRepositoryCompositeDetail = async (
   }
 
   try {
-    repository = await fetchGithubRepositoryPage(idData)
-    try {
-      readmeHtml = await fetchGithubReadmeHtmlFromPage(idData)
-    } catch {
-      readmeHtml = undefined
-    }
+    const pageHtml = await fetchGithubRepositoryPageHtml(idData)
+    repository = extractGithubRepositoryMetadataFromHtml(pageHtml, `${GITHUB_WEB_ORIGIN}/${idData.owner}/${idData.repo}`)
+    readmeHtml = extractGithubReadmeHtml(pageHtml, idData)
     return {
       source: 'html',
       repository,

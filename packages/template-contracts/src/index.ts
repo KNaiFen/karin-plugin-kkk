@@ -105,9 +105,6 @@ export type {
   DouyinSubComment
 } from './types/platforms/douyin/comment'
 export type {
-  DouyinDynamicProps
-} from './types/platforms/douyin/dynamic'
-export type {
   DouyinFavoriteListProps
 } from './types/platforms/douyin/favorite-list'
 export type {
@@ -154,8 +151,11 @@ export type {
   KuaishouVideoInfoHeaderProps
 } from './types/platforms/kuaishou/comment'
 export type {
+  ExternalPostCardData,
   ExternalPostCardProps,
-  ExternalPostContentBlock
+  ExternalPostContentBlock,
+  ExternalPostPagination,
+  ExternalPostPlatformKey
 } from './types/platforms/other/externalPost'
 export type {
   BusinessError,
@@ -169,9 +169,6 @@ export type {
 export type {
   LivePhotoTipProps
 } from './types/platforms/other/livePhotoTip'
-export type {
-  QrLoginProps
-} from './types/platforms/other/qrlogin'
 export type {
   GlobalStatisticsProps,
   GroupStatisticsProps

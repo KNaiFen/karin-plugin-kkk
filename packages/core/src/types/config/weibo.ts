@@ -1,12 +1,7 @@
+import type { externalRenderCardConfig } from './externalRenderCard'
 import type { plainTitleReplyConfigCompat } from './plainTitleReply'
 
-export interface externalRenderCardConfig {
-  /** 是否启用渲染图发送 */
-  enable: boolean
-
-  /** 渲染图发送成功后，是否继续附带发送原图 */
-  includeImages: boolean
-}
+export type { externalRenderCardConfig } from './externalRenderCard'
 
 /** 微博配置 */
 export interface weiboConfig {

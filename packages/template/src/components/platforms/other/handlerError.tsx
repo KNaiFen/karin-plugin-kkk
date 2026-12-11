@@ -195,7 +195,7 @@ const getAdapterLogo = (adapterName: unknown): React.ReactNode => {
 }
 
 const SectionTitle: React.FC<{ icon: React.ReactNode; en: string; zh: string; color: string }> = ({ icon, en, zh, color }) => (
-  <div className='flex items-center gap-5 mb-6'>
+  <div className='flex items-center gap-5 mb-6' data-page-keep-with-next>
     {icon}
     <div className='flex flex-col leading-tight'>
       <span className='text-xl font-semibold tracking-[0.2em] uppercase' style={{ color }}>{en}</span>
@@ -322,7 +322,7 @@ export const handlerError: React.FC<Omit<ApiErrorProps, 'templateType' | 'templa
       {/* 内容层 */}
       <div className='relative z-10 flex flex-col h-full p-16'>
         {/* 顶部状态栏 */}
-        <div className='flex items-center justify-between mb-14'>
+        <div className='flex items-center justify-between mb-14' data-page-avoid-split>
           {/* 优化后的左侧状态标签 */}
           <div className='flex items-center'>
             {/* 左侧装饰竖条 */}
@@ -403,7 +403,7 @@ export const handlerError: React.FC<Omit<ApiErrorProps, 'templateType' | 'templa
         </div>
 
         {/* 主标题 */}
-        <div className='mb-20'>
+        <div className='mb-20' data-page-avoid-split>
           <h1 className='text-[120px] font-black leading-none tracking-tight mb-10' style={{ color: accentColor }}>
             {errorTitle}
           </h1>
@@ -414,6 +414,7 @@ export const handlerError: React.FC<Omit<ApiErrorProps, 'templateType' | 'templa
         {data.isVerification && qrCodeDataUrl && (
           <div
             className='mb-16 p-12 rounded-[40px]'
+            data-page-avoid-split
             style={{ backgroundColor: isDark ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.6)' }}
           >
             <div className='flex items-center gap-6 mb-10'>
@@ -495,6 +496,7 @@ export const handlerError: React.FC<Omit<ApiErrorProps, 'templateType' | 'templa
                 return (
                   <fieldset
                     key={index}
+                    data-page-block
                     className={`relative rounded-3xl ${theme.bgClass} border-2 ${theme.borderClass} p-6`}
                   >
                     {/* 时间戳 */}
@@ -539,7 +541,7 @@ export const handlerError: React.FC<Omit<ApiErrorProps, 'templateType' | 'templa
           style={{ borderTop: `2px solid ${isDark ? 'rgba(248,113,113,0.15)' : 'rgba(252,165,165,0.3)'}` }}
         >
           {/* 版本信息网格 */}
-          <div className='grid grid-cols-2 gap-10 mb-12'>
+          <div className='grid grid-cols-2 gap-10 mb-12' data-page-avoid-split>
             <div className='flex items-center gap-6'>
               <img src='/image/frame-logo.png' className='h-16 w-auto' alt='Framework' />
               <div>
@@ -665,6 +667,7 @@ export const handlerError: React.FC<Omit<ApiErrorProps, 'templateType' | 'templa
           {/* 帮助提示 */}
           <div
             className='p-10 rounded-[36px]'
+            data-page-avoid-split
             style={{ backgroundColor: isDark ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.5)' }}
           >
             <div className='flex items-end justify-between mb-6'>

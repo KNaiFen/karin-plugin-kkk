@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   addAwemeCache: vi.fn(async () => ({})),
+  getLiveStatus: vi.fn(),
+  isAwemePushed: vi.fn(),
+  updateLiveStatus: vi.fn(),
   getBot: vi.fn(),
   getDouyinID: vi.fn(async () => ({ type: 'one_work' })),
   loggerWarn: vi.fn(),
@@ -51,18 +54,22 @@ vi.mock('@/module/utils/Base', () => ({
     desc (_detailData: unknown, value: string) {
       return value
     }
-
-    reloadConfig () {}
   }
+}))
+
+vi.mock('@/module/utils/amagiClient', () => ({
+  reloadAmagiConfig: vi.fn()
 }))
 
 vi.mock('@/module/db', () => ({
   cleanOldDynamicCache: vi.fn(async () => 0),
   douyinDB: {
     addAwemeCache: state.addAwemeCache,
+    getLiveStatus: state.getLiveStatus,
+    isAwemePushed: state.isAwemePushed,
     shouldFilter: state.shouldFilter,
     syncConfigSubscriptions: vi.fn(),
-    updateLiveStatus: vi.fn()
+    updateLiveStatus: state.updateLiveStatus
   }
 }))
 
@@ -146,8 +153,12 @@ vi.mock('../src/platform/douyin/push/favorite', () => ({
   processFavoriteList: vi.fn()
 }))
 
-vi.mock('../src/platform/douyin/push/live', () => ({
-  processLiveStream: vi.fn()
+vi.mock('@/module', () => ({
+  douyinDB: {
+    getLiveStatus: state.getLiveStatus,
+    isAwemePushed: state.isAwemePushed,
+    updateLiveStatus: state.updateLiveStatus
+  }
 }))
 
 vi.mock('../src/platform/douyin/push/post', () => ({
@@ -159,6 +170,7 @@ vi.mock('../src/platform/douyin/push/recommend', () => ({
 }))
 
 const { DouYinpush } = await import('../src/platform/douyin/push')
+const { processLiveStream } = await import('../src/platform/douyin/push/live')
 
 const createFavoritePushItem = (awemeId: string, targets = [{ groupId: 'group-1', botId: 'bot-1' }]) => ({
   remark: '订阅者',
@@ -338,5 +350,58 @@ describe('Douyin push send reliability', () => {
     expect(state.sendRenderedImagesToContact).toHaveBeenCalledTimes(2)
     expect(state.addAwemeCache).toHaveBeenCalledWith('aweme-targets', 'subscriber-sec', 'group-success', 'favorite')
     expect(state.addAwemeCache).not.toHaveBeenCalledWith('aweme-targets', 'subscriber-sec', 'group-failed', 'favorite')
+  })
+
+  it('retries only the unsent live group and never adds a cache-filtered group back during manual push', async () => {
+    const sentGroups = new Set<string>()
+    state.addAwemeCache.mockImplementation(async (_id?: string, _uid?: string, groupId?: string) => {
+      sentGroups.add(groupId!)
+      return {}
+    })
+    state.isAwemePushed.mockImplementation(async (_id, _uid, groupId) => sentGroups.has(groupId))
+    state.getLiveStatus.mockResolvedValueOnce({ living: false }).mockResolvedValue({ living: true })
+    const profile = { data: { user: {
+      ...createFavoritePushItem('fixture').Detail_Data.user_info.data.user,
+      sec_uid: 'subscriber-sec',
+      aweme_count: 1,
+      live_status: 1,
+      room_id_str: 'actual-room',
+      room_data: { owner: { web_rid: 'web-room' } }
+    } } }
+    const amagi = { douyin: { fetcher: { fetchLiveRoomInfo: vi.fn(async () => ({
+      data: { data: { data: [{
+        stream_url: {},
+        cover: { url_list: ['cover'] },
+        room_view_stats: { display_value: 1 },
+        stats: { total_user_str: 1 },
+        like_count: 1
+      }] } }
+    })) } } }
+    const targets = [
+      { groupId: 'group-A', botId: 'bot-1' },
+      { groupId: 'group-B', botId: 'bot-1' }
+    ]
+    const collect = () => processLiveStream('subscriber-sec', profile, { remark: '主播' }, targets, amagi, op => op(), async () => profile)
+    const push = new DouYinpush({ msg: '#强制抖音推送', groupId: 'group-A', selfId: 'bot-1' } as any)
+    state.sendRenderedImagesToContact.mockResolvedValueOnce({ message_id: 'received-A' }).mockRejectedValueOnce(new Error('failed-B'))
+
+    await push.getdata({ live: (await collect())! })
+    expect(state.addAwemeCache.mock.calls).toEqual([['actual-room', 'subscriber-sec', 'group-A', 'live']])
+    const retry = (await collect())!
+    expect(retry.targets).toEqual([targets[1]])
+    await push.forcepush({ live: retry })
+    expect(state.sendRenderedImagesToContact).toHaveBeenCalledTimes(2)
+    await push.getdata({ live: retry })
+    expect(state.addAwemeCache).toHaveBeenLastCalledWith('actual-room', 'subscriber-sec', 'group-B', 'live')
+    expect(await collect()).toBeNull()
+  })
+
+  it('records uncertain push delivery in the target cache', async () => {
+    state.sendRenderedImagesToContact.mockResolvedValueOnce({ ambiguousDelivery: true })
+    await expect(new DouYinpush({} as ConstructorParameters<typeof DouYinpush>[0]).getdata({
+      'favorite_subscriber-sec_aweme-uncertain': createFavoritePushItem('aweme-uncertain')
+    })).resolves.toBe(true)
+    expect(state.addAwemeCache).toHaveBeenCalledExactlyOnceWith('aweme-uncertain', 'subscriber-sec', 'group-1', 'favorite')
+    expect(state.loggerWarn).toHaveBeenCalledWith(expect.stringContaining('投递回执不确定'))
   })
 })

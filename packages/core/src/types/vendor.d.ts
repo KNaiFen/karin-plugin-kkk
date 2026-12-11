@@ -13,9 +13,9 @@ declare module 'opencc-js' {
 
   type Converter = (input: string) => string
 
-  const OpenCC: {
-    Converter(options: ConverterOptions): Converter
-  }
+  export function Converter(options: ConverterOptions): Converter
+
+  const OpenCC: { Converter: typeof Converter }
 
   export default OpenCC
 }

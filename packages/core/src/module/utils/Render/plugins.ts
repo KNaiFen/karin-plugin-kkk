@@ -304,8 +304,9 @@ export const createPosterPalettePlugin = (): Plugin => {
       for (const candidate of candidates) {
         try {
           const response = await fetch(candidate, {
+            signal: AbortSignal.timeout(5000),
             headers: {
-              accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
+              accept: 'image/png,image/jpeg,*/*;q=0.5'
             }
           })
 

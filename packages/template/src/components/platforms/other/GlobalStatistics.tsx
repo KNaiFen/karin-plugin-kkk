@@ -296,7 +296,7 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
 
         {/* 核心数据卡片 */}
         <div className="mb-40">
-          <div className="flex items-center gap-8 mb-16">
+          <div className="flex items-center gap-8 mb-16" data-page-keep-with-next>
             <div className="w-5 h-24 rounded-full bg-indigo-500" />
             <div className="flex flex-col">
               <h2 className="text-[5rem] font-black tracking-tight leading-none text-foreground/90">
@@ -314,7 +314,7 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
               { title: '使用用户', titleEn: 'USERS', value: totalUsers, unit: '人' },
               { title: '总解析', titleEn: 'PARSES', value: totalParses, unit: '次' }
             ].map((card) => (
-              <div key={card.titleEn} className="relative rounded-3xl bg-surface/40 backdrop-blur-md border-2 border-border/40 overflow-hidden">
+              <div key={card.titleEn} className="relative rounded-3xl bg-surface/40 backdrop-blur-md border-2 border-border/40 overflow-hidden" data-page-avoid-split>
                 <div className="p-6 border-border/40">
                   <div className="text-3xl font-black text-foreground/90">
                     {card.title}
@@ -338,8 +338,8 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
 
         {/* 折线图统计 */}
         {lineChartDataWithIndex.length > 0 && (
-          <div className="mb-40">
-            <div className="flex items-center gap-8 mb-16">
+          <div className="mb-40" data-page-avoid-split>
+            <div className="flex items-center gap-8 mb-16" data-page-keep-with-next>
               <div className="w-5 h-24 rounded-full bg-blue-500" />
               <div className="flex flex-col">
                 <h2 className="text-[5rem] font-black tracking-tight leading-none text-foreground/90">
@@ -367,7 +367,7 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
                       tickLabels: {
                         fontSize: 24,
                         fill: useDarkTheme ? '#d4d4d8' : '#52525b',
-                        fontFamily: 'HarmonyOSHans-Regular',
+                        fontFamily: 'var(--kkk-sans-font)',
                         angle: -45,
                         textAnchor: 'end',
                         verticalAnchor: 'middle'
@@ -386,7 +386,7 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
                         style={{
                           fontSize: 24,
                           fill: useDarkTheme ? '#a1a1aa' : '#71717a',
-                          fontFamily: 'HarmonyOSHans-Regular'
+                          fontFamily: 'var(--kkk-sans-font)'
                         }}
                       />
                     }
@@ -404,7 +404,7 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
                         style={{
                           fontSize: 24,
                           fill: useDarkTheme ? '#a1a1aa' : '#71717a',
-                          fontFamily: 'HarmonyOSHans-Regular'
+                          fontFamily: 'var(--kkk-sans-font)'
                         }}
                       />
                     }
@@ -413,7 +413,7 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
                       tickLabels: {
                         fontSize: 28,
                         fill: useDarkTheme ? '#d4d4d8' : '#52525b',
-                        fontFamily: 'HarmonyOSHans-Regular'
+                        fontFamily: 'var(--kkk-sans-font)'
                       },
                       grid: { stroke: useDarkTheme ? '#52525b' : '#d4d4d8', strokeWidth: 1 }
                     }}
@@ -448,7 +448,7 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
                         style={{
                           fontSize: 10,
                           fill: useDarkTheme ? '#d4d4d8' : '#52525b',
-                          fontFamily: 'HarmonyOSHans-Regular'
+                          fontFamily: 'var(--kkk-sans-font)'
                         }}
                         dy={25}
                       />
@@ -464,7 +464,7 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
                         style={{
                           fontSize: 10,
                           fill: useDarkTheme ? '#d4d4d8' : '#52525b',
-                          fontFamily: 'HarmonyOSHans-Regular'
+                          fontFamily: 'var(--kkk-sans-font)'
                         }}
                         dy={-15}
                       />
@@ -477,8 +477,8 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
         )}
 
         {/* 平台详情 - 饼图 */}
-        <div className="mb-40">
-          <div className="flex items-center gap-8 mb-16">
+        <div className="mb-40" data-page-avoid-split>
+          <div className="flex items-center gap-8 mb-16" data-page-keep-with-next>
             <div className="w-5 h-24 rounded-full bg-violet-500" />
             <div className="flex flex-col">
               <h2 className="text-[5rem] font-black tracking-tight leading-none text-foreground/90">
@@ -518,7 +518,7 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
                   style={{
                     labels: {
                       fontSize: 40,
-                      fontFamily: 'HarmonyOSHans-Regular',
+                      fontFamily: 'var(--kkk-sans-font)',
                       fontWeight: 'bold',
                       fill: useDarkTheme ? '#fff' : '#000'
                     }
@@ -563,7 +563,7 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
 
         {/* 群组排行榜 */}
         <div>
-          <div className="flex items-center gap-8 mb-16">
+          <div className="flex items-center gap-8 mb-16" data-page-keep-with-next>
             <div className="w-5 h-24 rounded-full bg-yellow-500" />
             <div className="flex flex-col">
               <h2 className="text-[5rem] font-black tracking-tight leading-none text-foreground/90">
@@ -580,6 +580,7 @@ export const GlobalStatistics: React.FC<GlobalStatisticsProps> = (props) => {
               return (
                 <div
                   key={group.groupId}
+                  data-page-avoid-split
                   className="relative p-12 rounded-3xl bg-surface/40 backdrop-blur-md border-2 border-border/40 flex items-center gap-10"
                 >
                   {/* 群组头像 */}

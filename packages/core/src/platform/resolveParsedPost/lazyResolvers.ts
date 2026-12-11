@@ -2,11 +2,13 @@ import type { DouyinWorkResult } from '@/module/utils'
 import type { getDouyinID } from '@/platform/douyin/getID'
 import type { ParsedPost } from '@/platform/parsedPost'
 
+import type { BilibiliParsedPostOptions } from './resolvers/bilibili'
+
 type DouyinIdData = Awaited<ReturnType<typeof getDouyinID>>
 
-export const resolveBilibiliParsedPost = async (url: string): Promise<ParsedPost> => {
+export const resolveBilibiliParsedPost = async (url: string, options?: BilibiliParsedPostOptions): Promise<ParsedPost> => {
   const { resolveBilibiliParsedPost: resolver } = await import('./resolvers/bilibili')
-  return resolver(url)
+  return resolver(url, options)
 }
 
 export const resolveDouyinParsedPost = async (url: string): Promise<ParsedPost> => {

@@ -38,7 +38,7 @@ export interface RenderRequest<T = Record<string, unknown>> {
     hasUpdate?: boolean
   },
   /** 水印比特大小 */
-  watermarkTextBitSize: number
+  watermarkTextBitSize?: number
   /** 渲染数据 */
   data: T & {
     /** 是否使用深色主题 */
@@ -77,7 +77,7 @@ export interface BaseComponentProps<T = Record<string, any>> extends Pick<Render
 /**
  * 抖音平台组件ID
  */
-type DouyinComponentIds = 'article-work' | 'comment' | 'dynamic' | 'favorite-list' | 'image-work' | 'live' | 'long-text-work' | 'musicinfo' | 'recommend-list' | 'user_profile' | 'userlist' | 'video-work' | 'videoInfo' | 'user_videolist' | 'qrcodeImg'
+type DouyinComponentIds = 'article-work' | 'comment' | 'favorite-list' | 'image-work' | 'live' | 'long-text-work' | 'musicinfo' | 'recommend-list' | 'user_profile' | 'userlist' | 'video-work' | 'videoInfo' | 'qrcodeImg'
 
 /**
  * B站平台组件ID
@@ -108,7 +108,7 @@ type XiaohongshuComponentIds = 'noteInfo' | 'comment'
 /**
  * 其他平台组件ID
  */
-type OtherComponentIds = 'help' | 'handlerError' | 'changelog' | 'version_warning' | 'qrlogin' | 'live-photo-tip' | 'external-post'
+type OtherComponentIds = 'help' | 'handlerError' | 'changelog' | 'version_warning' | 'live-photo-tip' | 'external-post'
 
 /**
  * 统计平台组件ID
@@ -132,7 +132,6 @@ export type DynamicRenderPath =
 interface PathToDataTypeMap {
   // 抖音相关路径
   'douyin/comment': import('./platforms/douyin').DouyinCommentProps['data']
-  'douyin/dynamic': import('./platforms/douyin').DouyinDynamicProps['data']
   'douyin/favorite-list': import('./platforms/douyin').DouyinFavoriteListProps['data']
   'douyin/image-work': import('./platforms/douyin').DouyinImageWorkProps['data']
   'douyin/article-work': import('./platforms/douyin').DouyinArticleWorkProps['data']
@@ -171,7 +170,6 @@ interface PathToDataTypeMap {
   'other/handlerError': import('./platforms/other/handlerError').ApiErrorProps['data']
   'other/changelog': import('./platforms/other/changelog').ChangelogProps['data']
   'other/version_warning': import('./platforms/other/VersionWarningProps').VersionWarningProps['data']
-  'other/qrlogin': import('./platforms/other/qrlogin').QrLoginProps['data']
   'other/live-photo-tip': import('./platforms/other/livePhotoTip').LivePhotoTipProps['data']
   'other/external-post': import('./platforms/other/externalPost').ExternalPostCardProps['data']
 
@@ -194,7 +192,7 @@ export type ExtractDataTypeFromPath<P extends string> = P extends keyof PathToDa
  */
 export interface DataTypeMap {
   /** 抖音平台数据类型 */
-  douyin: import('./platforms/douyin').DouyinCommentProps['data'] | import('./platforms/douyin').DouyinDynamicProps['data'] | import('./platforms/douyin').DouyinFavoriteListProps['data'] | import('./platforms/douyin').DouyinLiveProps['data'] | import('./platforms/douyin').DouyinMusicInfoProps['data'] | import('./platforms/douyin').DouyinQrcodeImgProps['data'] | import('./platforms/douyin').DouyinRecommendListProps['data'] | import('./platforms/douyin/UserVideoList').DouyinUserVideoListProps['data']
+  douyin: import('./platforms/douyin').DouyinCommentProps['data'] | import('./platforms/douyin').DouyinFavoriteListProps['data'] | import('./platforms/douyin').DouyinLiveProps['data'] | import('./platforms/douyin').DouyinMusicInfoProps['data'] | import('./platforms/douyin').DouyinQrcodeImgProps['data'] | import('./platforms/douyin').DouyinRecommendListProps['data'] | import('./platforms/douyin/UserVideoList').DouyinUserVideoListProps['data']
   /** B站平台数据类型 */
   bilibili: import('./platforms/bilibili').BilibiliCommentProps['data'] | import('./platforms/bilibili/dynamic/forward').BilibiliForwardDynamicProps['data']
   /** 快手平台数据类型 */

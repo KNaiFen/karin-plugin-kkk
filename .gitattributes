@@ -4,3 +4,6 @@
 *.tsx linguist-vendored=false linguist-detectable
 
 *.js linguist-vendored
+
+.husky/* text eol=lf
+*.sh text eol=lf

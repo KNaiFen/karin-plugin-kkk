@@ -1,3 +1,4 @@
+import type { Message } from 'node-karin'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -6,7 +7,6 @@ const state = vi.hoisted(() => ({
   warn: vi.fn(),
   refreshPlatform: vi.fn(async () => true),
   fetchXhsNoteDetail: vi.fn(),
-  searchXhsNotes: vi.fn(),
   amagiClientFactory: vi.fn(() => ({
     bilibili: {
       fetcher: {}
@@ -21,8 +21,7 @@ const state = vi.hoisted(() => ({
     },
     xiaohongshu: {
       fetcher: {
-        fetchNoteDetail: (...args: unknown[]) => state.fetchXhsNoteDetail(...args),
-        searchNotes: (...args: unknown[]) => state.searchXhsNotes(...args)
+        fetchNoteDetail: (...args: unknown[]) => state.fetchXhsNoteDetail(...args)
       }
     }
   }))
@@ -33,6 +32,8 @@ vi.mock('@ikenxuan/amagi', () => ({
 }))
 
 vi.mock('node-karin', () => ({
+  default: {},
+  segment: {},
   logger: {
     debug: state.debug,
     warn: state.warn
@@ -64,13 +65,20 @@ vi.mock('../src/module/utils/RequestConfig', () => ({
   buildConfiguredRequestOptions: vi.fn(() => ({}))
 }))
 
-const { AmagiBase } = await import('../src/module/utils/amagiClient')
+vi.mock('../src/module/utils/Common', () => ({ Common: {} }))
+vi.mock('../src/module/utils/FFmpeg', () => ({ compressVideo: vi.fn(), getMediaDuration: vi.fn() }))
+vi.mock('../src/module/utils/derivedCache', () => ({ rememberFileCacheIdentity: vi.fn() }))
+vi.mock('../src/module/utils/sharedCache', () => ({ buildSharedCachePath: vi.fn(), normalizeSharedCacheExtension: vi.fn() }))
+vi.mock('../src/module/utils/LongTaskCompletionNotify', () => ({ recordLongTaskCompletionAnchor: vi.fn() }))
+vi.mock('../src/module/utils/Network/Network', () => ({ Network: vi.fn() }))
+
+const { AmagiBase, amagiClient, bilibiliFetcher, douyinFetcher, kuaishouFetcher, reloadAmagiConfig, runWithoutGuestCookieRecovery, xiaohongshuFetcher } = await import('../src/module/utils/amagiClient')
+const { Base } = await import('../src/module/utils/Base')
 const { resetGuestCookieRecoveryState } = await import('../src/module/utils/GuestCookieRecovery')
 
 const createMockAmagiClient = (overrides: {
   parseWork?: (...args: unknown[]) => unknown
   fetchNoteDetail?: (...args: unknown[]) => unknown
-  searchNotes?: (...args: unknown[]) => unknown
 } = {}) => ({
   bilibili: {
     fetcher: {}
@@ -85,8 +93,7 @@ const createMockAmagiClient = (overrides: {
   },
   xiaohongshu: {
     fetcher: {
-      fetchNoteDetail: (...args: unknown[]) => (overrides.fetchNoteDetail ?? state.fetchXhsNoteDetail)(...args),
-      searchNotes: (...args: unknown[]) => (overrides.searchNotes ?? state.searchXhsNotes)(...args)
+      fetchNoteDetail: (...args: unknown[]) => (overrides.fetchNoteDetail ?? state.fetchXhsNoteDetail)(...args)
     }
   }
 })
@@ -100,9 +107,37 @@ describe('Amagi client config reload logging', () => {
     state.refreshPlatform.mockReset()
     state.refreshPlatform.mockResolvedValue(true)
     state.fetchXhsNoteDetail.mockReset()
-    state.searchXhsNotes.mockReset()
     state.amagiClientFactory.mockReset()
     state.amagiClientFactory.mockImplementation(() => createMockAmagiClient())
+  })
+
+  it('reloads all fetcher exports and existing Base instances without constructing clients per Base', async () => {
+    const base = new Base({} as Message)
+    expect(new Base({} as Message).amagi).toBe(amagiClient)
+    expect(base.amagi).toBe(amagiClient)
+    expect(state.amagiClientFactory).not.toHaveBeenCalled()
+
+    const createClientWithCookie = (cookie: string) => ({
+      bilibili: { fetcher: { fetchVideoInfo: () => cookie } },
+      douyin: { fetcher: { parseWork: () => cookie } },
+      kuaishou: { fetcher: { fetchVideoWork: () => cookie } },
+      xiaohongshu: { fetcher: { fetchNoteComments: () => cookie } }
+    })
+    state.amagiClientFactory.mockImplementation(({ cookies }) => createClientWithCookie(cookies.douyin))
+    reloadAmagiConfig()
+    const parseWork = base.amagi.douyin.fetcher.parseWork
+    const douyinOptions = { aweme_id: '7657916175708779685' }
+    await expect(parseWork(douyinOptions)).resolves.toBe(state.douyinCookie)
+
+    state.douyinCookie = 'new-cookie'
+    base.reloadConfig()
+    expect(state.amagiClientFactory).toHaveBeenCalledTimes(2)
+    await expect(parseWork(douyinOptions)).resolves.toBe('new-cookie')
+    await expect(amagiClient.douyin.fetcher.parseWork(douyinOptions)).resolves.toBe('new-cookie')
+    await expect(douyinFetcher.parseWork(douyinOptions)).resolves.toBe('new-cookie')
+    await expect(bilibiliFetcher.fetchVideoInfo({ bvid: 'BV17x411w7KC' })).resolves.toBe('new-cookie')
+    await expect(kuaishouFetcher.fetchVideoWork({ photoId: 'photo' })).resolves.toBe('new-cookie')
+    await expect(xiaohongshuFetcher.fetchNoteComments({ note_id: 'note-1', xsec_token: 'token' })).resolves.toBe('new-cookie')
   })
 
   it('does not log cookie content when reloading config', () => {
@@ -212,8 +247,31 @@ describe('Amagi client config reload logging', () => {
     expect(result.data.aweme_detail.aweme_id).toBe('7657916175708779685')
   })
 
-  it('refreshes xiaohongshu guest cookie and retries searchNotes with the reloaded client instance', async () => {
-    const staleSearchNotes = vi.fn().mockResolvedValueOnce({
+  it('suppresses recovery only inside the optional enrichment context', async () => {
+    const error = new Error('抖音数据获取失败')
+    const success = { success: true, code: 0, data: { aweme_detail: { aweme_id: '7657916175708779685' } } }
+    const parseWork = vi.fn().mockRejectedValueOnce(error).mockRejectedValueOnce(error).mockResolvedValueOnce(success)
+    state.amagiClientFactory.mockImplementation(() => createMockAmagiClient({ parseWork }))
+    const base = new AmagiBase()
+    const invoke = () => base.amagi.douyin.fetcher.parseWork({
+      aweme_id: '7657916175708779685',
+      typeMode: 'strict'
+    })
+
+    await expect(runWithoutGuestCookieRecovery(async () => {
+      await Promise.resolve()
+      return invoke()
+    })).rejects.toBe(error)
+    expect(state.refreshPlatform).not.toHaveBeenCalled()
+    expect(parseWork).toHaveBeenCalledTimes(1)
+
+    await expect(invoke()).resolves.toBe(success)
+    expect(state.refreshPlatform).toHaveBeenCalledExactlyOnceWith('douyin', 'ensure')
+    expect(parseWork).toHaveBeenCalledTimes(3)
+  })
+
+  it('refreshes xiaohongshu guest cookie and retries fetchNoteDetail with the reloaded client instance', async () => {
+    const staleNoteDetail = vi.fn().mockResolvedValueOnce({
       success: false,
       code: 403,
       message: '小红书 cookie 失效',
@@ -222,29 +280,29 @@ describe('Amagi client config reload logging', () => {
         errorDescription: 'a1= expired'
       }
     })
-    const freshSearchNotes = vi.fn().mockResolvedValueOnce({
+    const freshNoteDetail = vi.fn().mockResolvedValueOnce({
       success: true,
       code: 0,
       message: 'ok',
       data: {
-        items: [{ id: 'note-1' }]
+        data: { items: [{ note_card: { note_id: 'note-1' } }] }
       }
     })
 
     state.amagiClientFactory
       .mockReset()
-      .mockImplementationOnce(() => createMockAmagiClient({ searchNotes: staleSearchNotes }))
-      .mockImplementationOnce(() => createMockAmagiClient({ searchNotes: freshSearchNotes }))
+      .mockImplementationOnce(() => createMockAmagiClient({ fetchNoteDetail: staleNoteDetail }))
+      .mockImplementationOnce(() => createMockAmagiClient({ fetchNoteDetail: freshNoteDetail }))
 
     const base = new AmagiBase()
-    const result = await base.amagi.xiaohongshu.fetcher.searchNotes({
-      keyword: '海风'
-    } as any)
+    const result = await base.amagi.xiaohongshu.fetcher.fetchNoteDetail({
+      note_id: 'note-1', xsec_token: 'token'
+    })
 
-    expect(staleSearchNotes).toHaveBeenCalledTimes(1)
-    expect(freshSearchNotes).toHaveBeenCalledTimes(1)
+    expect(staleNoteDetail).toHaveBeenCalledTimes(1)
+    expect(freshNoteDetail).toHaveBeenCalledTimes(1)
     expect(state.amagiClientFactory).toHaveBeenCalledTimes(2)
     expect(state.refreshPlatform).toHaveBeenCalledWith('xiaohongshu', 'ensure')
-    expect(result.data.items[0].id).toBe('note-1')
+    expect(result.data.data.items[0].note_card.note_id).toBe('note-1')
   })
 })

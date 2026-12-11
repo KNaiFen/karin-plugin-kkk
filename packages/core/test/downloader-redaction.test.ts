@@ -9,7 +9,8 @@ const state = vi.hoisted(() => ({
   executeSafeAxiosRequest: vi.fn()
 }))
 
-vi.mock('../src/module/utils/OutboundRequest', () => ({
+vi.mock('../src/module/utils/OutboundRequest', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/module/utils/OutboundRequest')>(),
   executeSafeAxiosRequest: (...args: unknown[]) => state.executeSafeAxiosRequest(...args)
 }))
 

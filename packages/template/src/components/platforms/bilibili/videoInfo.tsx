@@ -23,7 +23,7 @@ const coverMaskStyle: React.CSSProperties = {
  * 全局氛围背景层：模糊封面 + 渐变遮罩 + 高对比杂色纹理
  */
 const AmbientBackground: React.FC<{ pic: string }> = React.memo(({ pic }) => (
-  <div className="absolute inset-0 overflow-hidden -z-10">
+  <div className="absolute inset-0 overflow-hidden -z-10" data-page-ignore>
     {/* 模糊封面背景 */}
     <img
       src={pic}
@@ -79,7 +79,7 @@ export const BilibiliVideoInfo: React.FC<Omit<BilibiliVideoInfoProps, 'templateT
 
         <div className="relative z-10">
           {/* 封面：全宽，底部极轻微溶解，不接文字 */}
-          <div style={coverMaskStyle}>
+          <div style={coverMaskStyle} data-page-avoid-split>
             <EnhancedImage
               src={props.data.pic}
               alt={props.data.title}
@@ -91,7 +91,7 @@ export const BilibiliVideoInfo: React.FC<Omit<BilibiliVideoInfoProps, 'templateT
           {/* 内容区：压在封面溶解区域之上 */}
           <div className="flex flex-col gap-10 px-16 pt-20">
             {/* 标题区 */}
-            <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-5" data-page-avoid-split>
               <h1 className="text-[80px] font-black leading-tight text-foreground tracking-tight">
                 {props.data.title}
               </h1>
@@ -121,7 +121,7 @@ export const BilibiliVideoInfo: React.FC<Omit<BilibiliVideoInfoProps, 'templateT
 
             {/* 视频简介 */}
             {props.data.desc && (
-              <div className="text-5xl leading-relaxed text-foreground/75 pb-10">
+              <div className="text-5xl leading-relaxed text-foreground/75 pb-10" data-page-block>
                 {renderRichTextToReact(props.data.desc, {
                   at: { className: 'text-[#006A9E] dark:text-[#58B0D5]' },
                   topic: { className: 'text-[#006A9E] dark:text-[#58B0D5]' },
@@ -134,7 +134,7 @@ export const BilibiliVideoInfo: React.FC<Omit<BilibiliVideoInfoProps, 'templateT
             )}
 
             {/* 互动数据：点赞 / 投币 / 收藏 / 分享 */}
-            <div className="flex justify-around items-center">
+            <div className="flex justify-around items-center" data-page-avoid-split>
               <div className="flex items-center gap-5 text-5xl">
                 <ThumbUpIcon size={90} className="text-foreground/30" />
                 <span className="tabular-nums text-foreground">{formatNumber(props.data.stat.like)}</span>
@@ -156,7 +156,7 @@ export const BilibiliVideoInfo: React.FC<Omit<BilibiliVideoInfoProps, 'templateT
             <div />
 
             {/* UP主信息：头像左，文字右，利用 flex 自然撑开宽度 */}
-            <div className="flex gap-10 items-center ml-6">
+            <div className="flex gap-10 items-center ml-6" data-page-avoid-split>
               <div className="relative shrink-0 w-56 h-56 flex items-center justify-center">
                 <EnhancedImage
                   src={props.data.owner.face}

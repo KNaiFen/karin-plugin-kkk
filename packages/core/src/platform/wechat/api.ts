@@ -11,7 +11,9 @@ import {
   getBrowserProxyCredentials
 } from '@/module/utils/BrowserRuntime'
 import { Config } from '@/module/utils/Config'
+import { decodeHtmlEntities, stripHtmlTags } from '@/module/utils/html'
 import { buildConfiguredRequestOptions } from '@/module/utils/RequestConfig'
+import { wechatImageIdentity } from '@/platform/imageDedupe'
 import type { ParsedPostBlock } from '@/platform/parsedPost'
 
 import { normalizeWechatArticleUrl } from './getID'
@@ -98,28 +100,6 @@ const decodeScriptString = (value: string): string => {
     .replace(/\\(["'\\/bfnrt])/g, (full, escaped: string) => simpleEscapes[escaped] ?? full)
 }
 
-const decodeHtmlEntities = (value: string): string => {
-  const named: Record<string, string> = {
-    amp: '&',
-    lt: '<',
-    gt: '>',
-    quot: '"',
-    apos: '\'',
-    nbsp: ' '
-  }
-
-  return value.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (full, entity: string) => {
-    const lower = entity.toLowerCase()
-    if (lower.startsWith('#x')) {
-      return decodeCodePoint(lower.slice(2), 16, full)
-    }
-    if (lower.startsWith('#')) {
-      return decodeCodePoint(lower.slice(1), 10, full)
-    }
-    return named[lower] ?? full
-  })
-}
-
 const normalizeWhitespace = (value: string): string => {
   return value
     .replace(/\u00a0/g, ' ')
@@ -133,10 +113,11 @@ const normalizeText = (value: string): string => normalizeWhitespace(decodeHtmlE
 
 const normalizeHtmlText = (value: string): string => {
   return normalizeWhitespace(
-    decodeHtmlEntities(decodeScriptString(value))
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/(?:p|div|section|article|blockquote|figure|figcaption|li|ul|ol|h[1-6])>/gi, '\n')
-      .replace(/<[^>]+>/g, ' ')
+    stripHtmlTags(
+      decodeHtmlEntities(decodeScriptString(value)),
+      /<\/(?:p|div|section|article|blockquote|figure|figcaption|li|ul|ol|h[1-6])>/gi,
+      ' '
+    )
   )
 }
 
@@ -319,8 +300,9 @@ const extractWechatImageListUrls = (
       extractTopLevelCdnUrl(source, objectStart, index + 1),
       pageUrl
     )
-    if (imageUrl && !imageSet.has(imageUrl)) {
-      imageSet.add(imageUrl)
+    const key = wechatImageIdentity(imageUrl)
+    if (imageUrl && !imageSet.has(key)) {
+      imageSet.add(key)
       images.push(imageUrl)
     }
     objectStart = -1
@@ -499,8 +481,9 @@ const buildContentBlocks = (
           extractAttribute(tag, 'src'),
         pageUrl
       )
-      if (imageUrl && !imageSet.has(imageUrl)) {
-        imageSet.add(imageUrl)
+      const key = wechatImageIdentity(imageUrl)
+      if (imageUrl && !imageSet.has(key)) {
+        imageSet.add(key)
         images.push(imageUrl)
         blocks.push({
           type: 'image',
@@ -658,23 +641,19 @@ export const fetchWechatArticleHtml = async (
 
     if (isWechatVerifyPage(html, finalUrl)) {
       logger.warn(`[Wechat] 直连命中验证页，尝试浏览器兜底：${normalizedUrl}`)
-      return await fetchWechatArticleHtmlByBrowser(normalizedUrl)
-    }
-
-    if (!hasWechatArticleContent(html)) {
+    } else if (!hasWechatArticleContent(html)) {
       logger.warn(`[Wechat] 直连未提取到正文容器，尝试浏览器兜底：${normalizedUrl}`)
-      return await fetchWechatArticleHtmlByBrowser(normalizedUrl)
-    }
-
-    return {
-      html,
-      finalUrl,
-      via: 'http'
+    } else {
+      return {
+        html,
+        finalUrl,
+        via: 'http'
+      }
     }
   } catch (error) {
     logger.warn(`[Wechat] 直连抓取失败，尝试浏览器兜底：${error instanceof Error ? error.message : String(error)}`)
-    return await fetchWechatArticleHtmlByBrowser(normalizedUrl)
   }
+  return await fetchWechatArticleHtmlByBrowser(normalizedUrl)
 }
 
 export const parseWechatArticleHtml = (

@@ -1,6 +1,6 @@
+import type { externalRenderCardConfig } from './externalRenderCard'
 import type { plainTitleReplyConfigCompat } from './plainTitleReply'
 import type { requestConfig } from './request'
-import type { externalRenderCardConfig } from './weibo'
 
 /** GitHub 配置 */
 export interface githubConfig {

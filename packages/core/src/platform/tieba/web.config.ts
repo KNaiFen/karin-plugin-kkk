@@ -8,14 +8,14 @@ export const TiebaWeb = (all: ConfigType) => {
 
   return [
     components.accordion.create('tieba', {
-      label: '贴吧相关',
+      label: '贴吧',
       children: [
         components.accordion.createItem('cfg:tieba', {
-          title: '贴吧相关',
+          title: '贴吧解析设置',
           className: 'ml-4 mr-4',
-          subtitle: '此处为贴吧帖子解析设置',
+          subtitle: '常用 · 内容输出、渲染卡片、补发标题与评论',
           children: [
-            components.switch.create('switch', {
+            components.switch.create('tieba:switch', {
               label: '解析开关',
               description: '贴吧解析开关，此开关为单独开关',
               defaultSelected: all.tieba.switch
@@ -45,19 +45,27 @@ export const TiebaWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.switch.create('renderCard:enable', {
+            components.divider.create('divider-tieba-render-card', {
+              description: '渲染图卡片',
+              descPosition: 20
+            }),
+            components.switch.create('tieba:renderCard:enable', {
               label: '启用渲染图发送',
               description: '开启后 info 走渲染图；关闭后改为文字摘要 + 单独图片',
               defaultSelected: all.tieba.renderCard.enable,
               isDisabled: !all.tieba.switch || !all.tieba.sendContent.includes('info')
             }),
-            components.switch.create('renderCard:includeImages', {
+            components.switch.create('tieba:renderCard:includeImages', {
               label: '原图并入渲染图合集',
               description: '仅在渲染图发送模式下生效，开启后会把解析出的原图并入同一个图片合集',
               defaultSelected: all.tieba.renderCard.includeImages,
               isDisabled: !all.tieba.switch || !all.tieba.sendContent.includes('info') || !all.tieba.renderCard.enable
             }),
-            components.switch.create('plainTitleReply:switch', {
+            components.divider.create('divider-tieba-plain-title', {
+              description: '补发标题与评论',
+              descPosition: 20
+            }),
+            components.switch.create('tieba:plainTitleReply:switch', {
               label: '纯链接补发标题',
               description: '消息内容只有贴吧链接时，解析成功后额外发送「【贴吧】作者：标题」',
               defaultSelected: plainTitleReply.switch,

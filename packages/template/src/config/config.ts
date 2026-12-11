@@ -20,7 +20,6 @@ import { BilibiliVideoInfo } from '../components/platforms/bilibili/videoInfo'
 import { DouyinArticleWork } from '../components/platforms/douyin/ArticleWork'
 // Douyin components
 import { DouyinComment } from '../components/platforms/douyin/Comment'
-import { DouyinDynamic } from '../components/platforms/douyin/Dynamic'
 import { DouyinFavoriteList } from '../components/platforms/douyin/FavoriteList'
 import { DouyinImageWork } from '../components/platforms/douyin/ImageWork'
 import { DouyinLive } from '../components/platforms/douyin/Live'
@@ -43,7 +42,6 @@ import { handlerError } from '../components/platforms/other/handlerError'
 // Other components
 import Help from '../components/platforms/other/Help'
 import { LivePhotoTip } from '../components/platforms/other/LivePhotoTip'
-import { QrLogin } from '../components/platforms/other/qrlogin'
 import { VersionWarning } from '../components/platforms/other/VersionWarning'
 import { XiaohongshuComment } from '../components/platforms/xiaohongshu/Comment'
 // Xiaohongshu components
@@ -120,11 +118,6 @@ export const componentConfigs: ExtendedPlatformConfig[] = baseComponentConfigs.m
             return createComponentConfig(baseComponent, {
               validateData: data => hasStringProperty(data, 'share_url'),
               component: DouyinComment
-            })
-          case 'dynamic':
-            return createComponentConfig(baseComponent, {
-              validateData: data => hasStringProperty(data, 'share_url'),
-              component: DouyinDynamic
             })
           case 'video-work':
             return createComponentConfig(baseComponent, {
@@ -304,10 +297,6 @@ export const componentConfigs: ExtendedPlatformConfig[] = baseComponentConfigs.m
           case 'version_warning':
             return createComponentConfig(baseComponent, {
               component: VersionWarning
-            })
-          case 'qrlogin':
-            return createComponentConfig(baseComponent, {
-              component: QrLogin
             })
           case 'live-photo-tip':
             return createComponentConfig(baseComponent, {

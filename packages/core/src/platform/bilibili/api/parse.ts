@@ -3,7 +3,6 @@
  * 使用严格类型声明，支持所有动态类型
  */
 import type {
-  BiliDynamicCard,
   BiliDynamicInfoUnion,
   BiliEmojiList,
   BiliOneWork,
@@ -16,7 +15,7 @@ import type {
   DynamicTypeLiveRcmd,
   DynamicTypeWord
 } from '@ikenxuan/amagi'
-import { DynamicType } from '@ikenxuan/amagi'
+import amagi, { DynamicType } from '@ikenxuan/amagi'
 import {
   createBadRequestResponse,
   createServerErrorResponse,
@@ -27,6 +26,7 @@ import type { RequestHandler } from 'node-karin/express'
 
 import { bilibiliFetcher } from '@/module/utils/amagiClient'
 
+import { getBilibiliDynamicCommentOid, getBilibiliDynamicCommentType } from '../dynamicDetail'
 import { handleBilibiliRiskControl } from './risk-control'
 
 // ==================== 类型定义 ====================
@@ -236,48 +236,6 @@ const parseComments = (
   })
 }
 
-/**
- * 获取动态评论类型
- * 参考 mapping_table 函数的映射关系
- */
-const getDynamicCommentType = (dynamicType: DynamicType): number => {
-  switch (dynamicType) {
-    case DynamicType.AV:
-      return 1
-    case DynamicType.DRAW:
-      return 11
-    case DynamicType.ARTICLE:
-      return 12
-    case DynamicType.LIVE_RCMD:
-    case DynamicType.FORWARD:
-    case DynamicType.WORD:
-    default:
-      return 17
-  }
-}
-
-/**
- * 获取动态 OID（用于评论接口）
- */
-const getDynamicOid = (
-  dynamicInfo: BiliDynamicInfoUnion,
-  dynamicCard: BiliDynamicCard['data']
-): string => {
-  const item = dynamicInfo.data.item
-
-  if (isDynamicTypeAV(dynamicInfo)) {
-    const archive = dynamicInfo.data.item.modules.module_dynamic.major?.archive
-    return archive?.aid?.toString() || item.id_str
-  }
-
-  if (isDynamicTypeWord(dynamicInfo) || isDynamicTypeForward(dynamicInfo)) {
-    return item.id_str
-  }
-
-  // 其他类型使用动态卡片的 rid
-  return dynamicCard.card?.desc?.rid?.toString() || item.id_str
-}
-
 // ==================== 动态内容解析器 ====================
 
 /**
@@ -482,15 +440,22 @@ const getDynamicStats = (dynamicInfo: BiliDynamicInfoUnion): { views: string; li
  */
 export const parseVideo: RequestHandler = async (req, res) => {
   try {
-    const { bvid, aid } = req.body as { bvid?: string; aid?: string }
-
-    if (!bvid && !aid) {
-      return createBadRequestResponse(res, '请提供 bvid 或 aid')
+    const { bvid, aid } = req.body as { bvid?: string; aid?: unknown }
+    let videoId = bvid
+    if (!videoId) {
+      if (aid === undefined) return createBadRequestResponse(res, '请提供 bvid 或 aid')
+      const avid = typeof aid === 'number' || (typeof aid === 'string' && /^\d+$/.test(aid))
+        ? Number(aid)
+        : NaN
+      if (!Number.isSafeInteger(avid) || avid <= 0 || avid >= 2 ** 51) {
+        return createBadRequestResponse(res, 'aid 必须是有效的正整数')
+      }
+      videoId = amagi.bilibili.sign.av2bv(avid)
     }
 
     // 获取视频信息
     const infoResponse = await bilibiliFetcher.fetchVideoInfo({
-      bvid: bvid || '',
+      bvid: videoId,
       typeMode: 'strict'
     })
     const videoDetail = (infoResponse.data as BiliOneWork).data
@@ -565,24 +530,15 @@ export const parseDynamicRaw: RequestHandler = async (req, res) => {
     const dynamicInfoResponse = await bilibiliFetcher.fetchDynamicDetail({ dynamic_id, typeMode: 'strict' })
     const dynamicInfo = dynamicInfoResponse.data as BiliDynamicInfoUnion
 
-    // 并行获取动态卡片和用户主页数据
-    const [dynamicCardResponse, userProfileResponse] = await Promise.all([
-      bilibiliFetcher.fetchDynamicCard({
-        dynamic_id: dynamicInfo.data.item.id_str,
-        typeMode: 'strict'
-      }),
-      bilibiliFetcher.fetchUserCard({
-        host_mid: dynamicInfo.data.item.modules.module_author.mid,
-        typeMode: 'strict'
-      })
-    ])
-
-    const dynamicCard = (dynamicCardResponse.data as unknown as BiliDynamicCard).data
+    const userProfileResponse = await bilibiliFetcher.fetchUserCard({
+      host_mid: dynamicInfo.data.item.modules.module_author.mid,
+      typeMode: 'strict'
+    })
 
     // 返回原始数据（不包含评论）
     return createSuccessResponse(res, {
       dynamicInfo: dynamicInfo.data,
-      dynamicCard: dynamicCard,
+      dynamicCard: null,
       userProfile: userProfileResponse.data.data,
       comments: null,
       emoji: null
@@ -612,13 +568,6 @@ export const parseDynamic: RequestHandler = async (req, res) => {
     const dynamicInfoResponse = await bilibiliFetcher.fetchDynamicDetail({ dynamic_id, typeMode: 'strict' })
     const dynamicInfo = dynamicInfoResponse.data as BiliDynamicInfoUnion
 
-    // 获取动态卡片
-    const dynamicCardResponse = await bilibiliFetcher.fetchDynamicCard({
-      dynamic_id: dynamicInfo.data.item.id_str,
-      typeMode: 'strict'
-    })
-    const dynamicCard = (dynamicCardResponse.data as unknown as BiliDynamicCard).data
-
     // 解析动态内容
     const dynamicContent = parseDynamicContent(dynamicInfo)
 
@@ -634,8 +583,8 @@ export const parseDynamic: RequestHandler = async (req, res) => {
       try {
         const [commentsResponse, emojiResponse] = await Promise.all([
           bilibiliFetcher.fetchComments({
-            type: getDynamicCommentType(itemType),
-            oid: getDynamicOid(dynamicInfo, dynamicCard),
+            type: getBilibiliDynamicCommentType(itemType),
+            oid: getBilibiliDynamicCommentOid(dynamicInfo),
             typeMode: 'strict'
           }),
           bilibiliFetcher.fetchEmojiList({ typeMode: 'strict' })

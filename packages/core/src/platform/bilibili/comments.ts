@@ -12,6 +12,7 @@ import {
 import type { CommentItem, SubCommentItem } from '@kkk/template-contracts'
 
 import { Config } from '@/module/utils/Config'
+import { dedupeImageUrls } from '@/platform/imageDedupe'
 
 /**
  * 处理Bilibili评论数据
@@ -25,11 +26,11 @@ export const bilibiliComments = (commentsData: BiliWorkComments, host_mid: strin
   }
 
   const comments: CommentItem[] = []
-  const image_urls: string[] = []
   const topReply = commentsData.data.top?.upper
+  const topIds = new Set([topReply?.rpid_str, topReply?.rpid?.toString()].filter(Boolean))
 
   if (topReply) {
-    comments.push(buildCommentItem(topReply, host_mid, image_urls, {
+    comments.push(buildCommentItem(topReply, host_mid, {
       id: 0,
       isTop: true
     }))
@@ -37,7 +38,8 @@ export const bilibiliComments = (commentsData: BiliWorkComments, host_mid: strin
 
   const replies = commentsData.data.replies ?? []
   replies.forEach((reply, index) => {
-    comments.push(buildCommentItem(reply, host_mid, image_urls, {
+    if (topIds.has(reply.rpid_str) || topIds.has(reply.rpid?.toString())) return
+    comments.push(buildCommentItem(reply, host_mid, {
       id: index + 1,
       isTop: false
     }))
@@ -52,13 +54,16 @@ export const bilibiliComments = (commentsData: BiliWorkComments, host_mid: strin
     })
     .slice(0, Config.bilibili.numcomment)
 
+  const image_urls = dedupeImageUrls(sortedComments.flatMap(comment => [
+    ...(comment.pictures ?? []),
+    ...(comment.replies ?? []).flatMap(reply => reply.pictures ?? [])
+  ]))
   return { comments: sortedComments, image_urls }
 }
 
 const buildCommentItem = (
   reply: BiliWorkComments['data']['replies'][number] | NonNullable<BiliWorkComments['data']['top']['upper']>,
   hostMid: string,
-  imageUrls: string[],
   options: {
     id: number
     isTop: boolean
@@ -66,7 +71,7 @@ const buildCommentItem = (
 ): CommentItem => {
   const member = reply.member
   const content = reply.content
-  const pictures = extractPictureUrls(getContentPictures(content), imageUrls)
+  const pictures = extractPictureUrls(getContentPictures(content))
   const vipstatus = getVipStatus(member)
 
   return {
@@ -86,7 +91,7 @@ const buildCommentItem = (
     isUP: reply.mid_str === hostMid,
     fanCard: extractFanCard(member),
     fansDetail: extractFansDetail(member),
-    replies: buildSubReplies(reply.replies, hostMid, imageUrls)
+    replies: buildSubReplies(reply.replies, hostMid)
   }
 }
 
@@ -95,8 +100,7 @@ const buildSubReplies = (
     | BiliWorkComments['data']['replies'][number]['replies']
     | NonNullable<BiliWorkComments['data']['top']['upper']>['replies']
     | undefined,
-  hostMid: string,
-  imageUrls: string[]
+  hostMid: string
 ): SubCommentItem[] => {
   if (!Array.isArray(replies)) {
     return []
@@ -104,15 +108,14 @@ const buildSubReplies = (
 
   return replies
     .filter(reply => Boolean(reply.content) && Boolean(reply.member))
-    .map(reply => buildSubCommentItem(reply, hostMid, imageUrls))
+    .map(reply => buildSubCommentItem(reply, hostMid))
 }
 
 const buildSubCommentItem = (
   reply:
     | NonNullable<BiliWorkComments['data']['replies'][number]['replies']>[number]
     | NonNullable<NonNullable<BiliWorkComments['data']['top']['upper']>['replies']>[number],
-  hostMid: string,
-  imageUrls: string[]
+  hostMid: string
 ): SubCommentItem => {
   const member = reply.member
   const content = reply.content
@@ -127,7 +130,7 @@ const buildSubCommentItem = (
     unameColor: getUserNameColor(member),
     level: member?.level_info?.current_level ?? 0,
     vipstatus,
-    pictures: extractPictureUrls(getContentPictures(content), imageUrls),
+    pictures: extractPictureUrls(getContentPictures(content)),
     location: getLocationLabel(reply),
     like: reply.like ?? 0,
     isUP: reply.mid_str === hostMid,
@@ -265,8 +268,7 @@ const extractMentionTokens = (members: unknown): Array<{ text: string; userId?: 
 }
 
 const extractPictureUrls = (
-  pictures: unknown,
-  imageUrls: string[]
+  pictures: unknown
 ): string[] => {
   if (!Array.isArray(pictures)) {
     return []
@@ -276,11 +278,10 @@ const extractPictureUrls = (
   for (const picture of pictures) {
     if (typeof picture === 'object' && picture !== null && 'img_src' in picture && typeof picture.img_src === 'string') {
       urls.push(picture.img_src)
-      imageUrls.push(picture.img_src)
     }
   }
 
-  return urls
+  return dedupeImageUrls(urls)
 }
 
 const getLocationLabel = (reply: unknown): string => {

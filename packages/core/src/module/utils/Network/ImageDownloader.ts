@@ -5,6 +5,7 @@ import { logger } from 'node-karin'
 import type { AxiosInstance } from 'node-karin/axios'
 
 import { Config } from '../Config'
+import { executeSafeAxiosRequest, OutboundPolicyError } from '../OutboundRequest'
 import {
   buildSharedCacheFilename,
   type CacheIdentity
@@ -76,6 +77,7 @@ export class ImageDownloader {
         try {
           return await this.downloadAndConvertToBase64(imageUrl, title, index, cacheIdentity)
         } catch (error) {
+          if (error instanceof OutboundPolicyError) throw error
           logger.error(`图片转换 base64 失败，回退到原始 URL: ${imageUrl}`, error)
           return imageUrl
         }
@@ -92,6 +94,7 @@ export class ImageDownloader {
 
           return result.filePath
         } catch (error) {
+          if (error instanceof OutboundPolicyError) throw error
           logger.error(`图片下载失败，回退到原始 URL: ${imageUrl}`, error)
           return imageUrl
         }
@@ -115,34 +118,20 @@ export class ImageDownloader {
     cacheIdentity?: CacheIdentity
   ): Promise<string> {
     const sharedCachePath = this.resolveSharedCachePath(imageUrl, cacheIdentity)
-    const filename = this.generateFilename(imageUrl, title, index)
-    const filePath = path.join(this.tempDir, filename)
-    const sourcePath = sharedCachePath ?? filePath
+    const sourcePath = sharedCachePath ?? (Config.app.removeCache
+      ? undefined
+      : path.join(this.tempDir, this.generateFilename(imageUrl, title, index)))
 
-    try {
-      if (!fs.existsSync(sourcePath)) {
-        const response = await this.downloadWithRetry(imageUrl)
-        fs.writeFileSync(sourcePath, response.data)
-      }
-
-      // 从本地文件读取并转换为 base64
-      const fileBuffer = fs.readFileSync(sourcePath)
-      const base64 = fileBuffer.toString('base64')
-
-      logger.debug(`图片已下载并转换为 base64: ${imageUrl.substring(0, 50)}...`)
-
-      return `base64://${base64}`
-    } finally {
-      // 如果配置了自动删除缓存，立即删除临时文件
-      if (!sharedCachePath && Config.app.removeCache && fs.existsSync(filePath)) {
-        try {
-          fs.unlinkSync(filePath)
-          logger.debug(`临时文件已删除: ${filePath}`)
-        } catch (error) {
-          logger.error(`删除临时文件失败: ${filePath}`, error)
-        }
-      }
+    let buffer: Buffer
+    if (sourcePath && fs.existsSync(sourcePath)) {
+      buffer = fs.readFileSync(sourcePath)
+    } else {
+      buffer = await this.downloadWithRetry(imageUrl)
+      if (sourcePath) fs.writeFileSync(sourcePath, buffer)
     }
+
+    logger.debug(`图片已转换为 base64: ${imageUrl.substring(0, 50)}...`)
+    return `base64://${buffer.toString('base64')}`
   }
 
 
@@ -173,9 +162,9 @@ export class ImageDownloader {
       }
     }
 
-    const response = await this.downloadWithRetry(imageUrl)
+    const buffer = await this.downloadWithRetry(imageUrl)
     const sourcePath = sharedCachePath ?? filePath
-    fs.writeFileSync(sourcePath, response.data)
+    fs.writeFileSync(sourcePath, buffer)
 
     if (sharedCachePath) {
       this.copySharedCacheToTarget(sharedCachePath, filePath)
@@ -193,24 +182,30 @@ export class ImageDownloader {
    * 带重试机制的图片下载
    * @param imageUrl - 图片 URL
    * @param retryCount - 当前重试次数
-   * @returns Axios 响应
+   * @returns 图片字节
    */
   private async downloadWithRetry(
     imageUrl: string,
     retryCount: number = 0
-  ): Promise<any> {
+  ): Promise<Buffer> {
     try {
-      const response = await this.axiosInstance.get(imageUrl, {
+      const { response } = await executeSafeAxiosRequest<Buffer | ArrayBuffer>({
+        url: imageUrl,
+        method: 'GET',
         responseType: 'arraybuffer',
         timeout: 30000
+      }, {
+        profile: 'generic-public',
+        requester: (config) => this.axiosInstance.get(config.url!, config)
       })
 
       if (retryCount > 0) {
         logger.info(`图片下载成功（重试 ${retryCount} 次后）: ${imageUrl.substring(0, 50)}...`)
       }
 
-      return response
+      return Buffer.isBuffer(response.data) ? response.data : Buffer.from(response.data)
     } catch (error) {
+      if (error instanceof OutboundPolicyError) throw error
       if (retryCount < this.maxRetries) {
         const delay = this.retryDelay * Math.pow(2, retryCount) // 指数退避
         logger.warn(

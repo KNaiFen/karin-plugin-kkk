@@ -1,3 +1,5 @@
+import { Readable, Writable } from 'node:stream'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -7,14 +9,19 @@ const state = vi.hoisted(() => ({
   now: Date.now(),
   nextIno: 1,
   failCacheCommit: false,
+  videoStat: vi.fn(),
+  openReadStream: vi.fn(),
   ffmpeg: vi.fn(),
   ffprobe: vi.fn()
 }))
 
+const normalizeMockPath = (filePath: string): string => filePath.replace(/\\/g, '/')
+
 const ensureFile = (filePath: string, content: string | Buffer = 'file'): void => {
-  state.files.add(filePath)
-  state.fileContents.set(filePath, Buffer.isBuffer(content) ? Buffer.from(content) : Buffer.from(content))
-  state.fileVersions.set(filePath, {
+  const normalizedPath = normalizeMockPath(filePath)
+  state.files.add(normalizedPath)
+  state.fileContents.set(normalizedPath, Buffer.isBuffer(content) ? Buffer.from(content) : Buffer.from(content))
+  state.fileVersions.set(normalizedPath, {
     mtimeMs: state.now,
     ctimeMs: state.now,
     ino: state.nextIno++
@@ -89,43 +96,70 @@ vi.mock('@/module/utils', async () => {
 
 vi.mock('node:fs', () => ({
   default: {
-    existsSync: (filePath: string) => state.files.has(filePath),
+    promises: {
+      mkdir: vi.fn(),
+      readFile: async (filePath: string) => state.fileContents.get(normalizeMockPath(filePath))!,
+      stat: async (filePath: string) => state.videoStat(filePath),
+      writeFile: async (filePath: string, content: Buffer) => ensureFile(filePath, content),
+      rm: async (filePath: string) => {
+        state.files.delete(normalizeMockPath(filePath))
+        state.fileContents.delete(normalizeMockPath(filePath))
+      }
+    },
+    createReadStream: (filePath: string) => state.openReadStream(filePath),
+    createWriteStream: (filePath: string) => {
+      const stream = new Writable({
+        write (chunk: Buffer, _encoding, callback) {
+          stream.bytesWritten += chunk.length
+          ensureFile(filePath, Buffer.concat([state.fileContents.get(normalizeMockPath(filePath))!, chunk]))
+          callback()
+        }
+      }) as Writable & { bytesWritten: number }
+      stream.bytesWritten = 0
+      return stream
+    },
+    existsSync: (filePath: string) => state.files.has(normalizeMockPath(filePath)),
     mkdirSync: vi.fn(),
     writeFileSync: (filePath: string, content: string | Buffer) => {
       ensureFile(filePath, content)
     },
-    readFileSync: (filePath: string) => state.fileContents.get(filePath) ?? Buffer.from(''),
+    readFileSync: (filePath: string) => state.fileContents.get(normalizeMockPath(filePath)) ?? Buffer.from(''),
     unlinkSync: (filePath: string) => {
-      state.files.delete(filePath)
-      state.fileContents.delete(filePath)
-      state.fileVersions.delete(filePath)
+      const normalizedPath = normalizeMockPath(filePath)
+      state.files.delete(normalizedPath)
+      state.fileContents.delete(normalizedPath)
+      state.fileVersions.delete(normalizedPath)
     },
     rmSync: (filePath: string) => {
-      state.files.delete(filePath)
-      state.fileContents.delete(filePath)
-      state.fileVersions.delete(filePath)
+      const normalizedPath = normalizeMockPath(filePath)
+      state.files.delete(normalizedPath)
+      state.fileContents.delete(normalizedPath)
+      state.fileVersions.delete(normalizedPath)
     },
     copyFileSync: (source: string, target: string) => {
-      ensureFile(target, state.fileContents.get(source) ?? Buffer.from(''))
+      ensureFile(target, state.fileContents.get(normalizeMockPath(source)) ?? Buffer.from(''))
     },
     renameSync: (source: string, target: string) => {
-      if (state.failCacheCommit && source.includes('.tmp-') && target.includes('/derived/')) {
+      const normalizedSource = normalizeMockPath(source)
+      const normalizedTarget = normalizeMockPath(target)
+      if (state.failCacheCommit && normalizedSource.includes('.tmp-') && normalizedTarget.includes('/derived/')) {
         state.failCacheCommit = false
         throw new Error('cache commit failed')
       }
-      ensureFile(target, state.fileContents.get(source) ?? Buffer.from(''))
-      state.files.delete(source)
-      state.fileContents.delete(source)
-      state.fileVersions.delete(source)
+      ensureFile(normalizedTarget, state.fileContents.get(normalizedSource) ?? Buffer.from(''))
+      state.files.delete(normalizedSource)
+      state.fileContents.delete(normalizedSource)
+      state.fileVersions.delete(normalizedSource)
     },
     statSync: vi.fn((filePath: string) => {
-      const version = state.fileVersions.get(filePath) ?? {
+      const normalizedPath = normalizeMockPath(filePath)
+      const version = state.fileVersions.get(normalizedPath) ?? {
         mtimeMs: state.now,
         ctimeMs: state.now,
         ino: 0
       }
       return {
-        size: (state.fileContents.get(filePath) ?? Buffer.from('file')).length,
+        size: (state.fileContents.get(normalizedPath) ?? Buffer.from('file')).length,
         isDirectory: () => false,
         birthtimeMs: version.mtimeMs,
         mtimeMs: version.mtimeMs,
@@ -142,6 +176,7 @@ const {
   buildGoogleMotionPhoto
 } = await import('../src/module/utils/FFmpeg')
 const { Common } = await import('@/module/utils/Common')
+const { Config } = await import('@/module/utils/Config')
 const {
   mergeAndBurnBili
 } = await import('../src/platform/bilibili/danmaku')
@@ -158,6 +193,9 @@ describe('derived artifact cache', () => {
     state.now = Date.now()
     state.nextIno = 1
     state.failCacheCommit = false
+    Config.app.livePhotoSystem = 'google'
+    state.videoStat.mockImplementation(async (filePath: string) => ({ size: state.fileContents.get(normalizeMockPath(filePath))!.length }))
+    state.openReadStream.mockImplementation((filePath: string) => Readable.from([state.fileContents.get(normalizeMockPath(filePath))!]))
 
     ensureFile('/tmp/input-video.mp4')
     ensureFile('/tmp/input-audio.m4a')
@@ -326,6 +364,38 @@ describe('derived artifact cache', () => {
     expect(state.ffmpeg).toHaveBeenCalledTimes(0)
     expect(state.files.has('/tmp/motion-first.jpg')).toBe(true)
     expect(state.files.has('/tmp/motion-second.jpg')).toBe(true)
+    expect(state.openReadStream).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['google', 'xiaomi', 'oppo'] as const)('matches the %s XMP video length to the exact appended bytes', async system => {
+    Config.app.livePhotoSystem = system
+    const video = Buffer.from([0, 1, 2, 3, 0, 255, 7])
+    ensureFile('/tmp/input-live.mp4', video)
+    const outputPath = '/tmp/motion.jpg'
+    await expect(buildGoogleMotionPhoto({ imagePath: '/tmp/input-static.jpg', videoPath: '/tmp/input-live.mp4', outputPath })).resolves.toBe(true)
+    const output = state.fileContents.get(outputPath)!
+    expect(output.subarray(-video.length)).toEqual(video)
+    expect(output.toString()).toContain(`Item:Semantic="MotionPhoto" Item:Length="${video.length}"`)
+    expect(state.openReadStream).toHaveBeenCalledWith('/tmp/input-live.mp4')
+  })
+
+  it('builds a Huawei/Honor cover without opening or sizing the video', async () => {
+    Config.app.livePhotoSystem = 'huawei_honor'
+    const outputPath = '/tmp/motion-huawei.jpg'
+    await expect(buildGoogleMotionPhoto({ imagePath: '/tmp/input-static.jpg', videoPath: '/tmp/nonexistent.mp4', outputPath })).resolves.toBe(true)
+    expect(state.fileContents.get(outputPath)?.toString()).toContain('LIVE_1915884')
+    expect(state.videoStat).not.toHaveBeenCalled()
+    expect(state.openReadStream).not.toHaveBeenCalled()
+  })
+
+  it('removes an uncached output when streaming the video fails after writing the header', async () => {
+    state.openReadStream.mockImplementationOnce(() => Readable.from((async function * () {
+      yield Buffer.from('partial data')
+      throw new Error('read interrupted')
+    })()))
+    const outputPath = '/tmp/motion-partial.jpg'
+    await expect(buildGoogleMotionPhoto({ imagePath: '/tmp/input-static.jpg', videoPath: '/tmp/input-live.mp4', outputPath })).resolves.toBe(false)
+    expect(state.files.has(outputPath)).toBe(false)
   })
 
   it('invalidates a remembered source identity when the source file changes or disappears', async () => {

@@ -6,21 +6,15 @@ import { $eq, $includes, $ne, $not, $or } from './schema'
 
 export const bilibiliConfigSchema: SectionSchema = {
   key: 'bilibili',
-  title: 'B站相关',
+  title: 'B站',
   subtitle: '此处为B站相关的用户偏好设置',
   fields: [
+    { type: 'divider', title: '基础解析与内容输出' },
     {
       key: 'switch',
       type: 'switch',
       label: '解析开关',
       description: 'B站解析开关，此开关为单独开关'
-    },
-    {
-      key: 'tip',
-      type: 'switch',
-      label: '解析提示',
-      description: 'B站解析提示，发送提示信息："检测到B站链接，开始解析"',
-      disabled: $not('switch')
     },
     {
       key: 'sendContent',
@@ -35,6 +29,46 @@ export const bilibiliConfigSchema: SectionSchema = {
         { label: '视频文件', value: 'video', description: '对视频稿件和直播片段有效' }
       ]
     },
+    { type: 'divider', title: '信息展示与图文布局' },
+    {
+      key: 'videoInfoMode',
+      type: 'radio',
+      label: '视频信息返回形式',
+      disabled: $not('switch'),
+      options: [
+        { label: '图片模式', value: 'image' },
+        { label: '文本模式', value: 'text' }
+      ]
+    },
+    {
+      key: 'displayContent',
+      type: 'checkbox',
+      label: '视频信息前返回的内容',
+      description: '若什么都不选，则不会返回任何视频相关信息',
+      orientation: 'horizontal',
+      disabled: $or($not('switch'), $eq('videoInfoMode', 'image')),
+      options: [
+        { label: '封面', value: 'cover' },
+        { label: '标题', value: 'title' },
+        { label: '作者', value: 'author' },
+        { label: '视频统计信息', value: 'stats' },
+        { label: '简介', value: 'desc' }
+      ]
+    },
+    {
+      key: 'imageLayout',
+      type: 'radio',
+      label: '解析图文动态时，遇到多张图片时的页面布局方式（动态推送图片也生效）',
+      description: '自动布局：少于4张时逐张上下排列；4~8张时瀑布流；9张及以上九宫格',
+      orientation: 'horizontal',
+      options: [
+        { label: '自动布局', value: 'auto' },
+        { label: '逐张上下排列', value: 'vertical' },
+        { label: '瀑布流排列', value: 'waterfall' },
+        { label: '九宫格排列', value: 'grid' }
+      ]
+    },
+    { type: 'divider', title: '纯链接补发标题' },
     {
       key: 'plainTitleReply.switch',
       type: 'switch',
@@ -57,43 +91,8 @@ export const bilibiliConfigSchema: SectionSchema = {
         { label: '纯文动态', value: 'text' }
       ]
     },
-    { type: 'divider', title: '评论详情设置' },
-    {
-      key: 'numcomment',
-      type: 'input',
-      inputType: 'number',
-      label: '评论解析数量',
-      disabled: $or($not('switch'), $not($includes('sendContent', 'comment'))),
-      rules: [{ min: 1 }]
-    },
-    {
-      key: 'realCommentCount',
-      type: 'switch',
-      label: '显示真实评论数量',
-      description: '评论图是否显示真实评论数量，关闭则显示解析到的评论数量',
-      disabled: $or($not('switch'), $not($includes('sendContent', 'comment')))
-    },
-    {
-      key: 'commentImageCollection',
-      type: 'switch',
-      label: '是否收集评论区的图片',
-      description: '开启后将收集评论区的图片，以合并转发的形式返回',
-      disabled: $or($not('switch'), $not($includes('sendContent', 'comment')))
-    },
-    { type: 'divider', title: '渲染与画质设置' },
-    {
-      key: 'imageLayout',
-      type: 'radio',
-      label: '解析图文动态时，遇到多张图片时的页面布局方式（动态推送图片也生效）',
-      description: '自动布局：少于4张时逐张上下排列；4~8张时瀑布流；9张及以上九宫格',
-      orientation: 'horizontal',
-      options: [
-        { label: '自动布局', value: 'auto' },
-        { label: '逐张上下排列', value: 'vertical' },
-        { label: '瀑布流排列', value: 'waterfall' },
-        { label: '九宫格排列', value: 'grid' }
-      ]
-    },
+    { type: 'divider', title: '画质、直播与评论' },
+    { type: 'divider', title: '视频画质' },
     {
       key: 'videoQuality',
       type: 'radio',
@@ -124,16 +123,7 @@ export const bilibiliConfigSchema: SectionSchema = {
       disabled: $or($not('switch'), $not($includes('sendContent', 'video')), $ne('videoQuality', 0)),
       rules: [{ min: 1, max: 20000 }]
     },
-    { type: 'divider', title: '直播录制设置' },
-    {
-      key: 'liveRecordSeconds',
-      type: 'input',
-      inputType: 'number',
-      label: '直播录制时长',
-      description: '解析 B站直播链接时录制直播流片段的时长，单位：秒，仅在发送内容包含「视频文件」时生效',
-      disabled: $or($not('switch'), $not($includes('sendContent', 'video'))),
-      rules: [{ min: 1, max: 120 }]
-    },
+    { type: 'divider', title: '直播录制' },
     {
       key: 'liveQuality',
       type: 'radio',
@@ -150,46 +140,39 @@ export const bilibiliConfigSchema: SectionSchema = {
       ]
     },
     {
-      key: 'videoInfoMode',
-      type: 'radio',
-      label: '视频信息返回形式',
-      disabled: $not('switch'),
-      options: [
-        { label: '图片模式', value: 'image' },
-        { label: '文本模式', value: 'text' }
-      ]
+      key: 'liveRecordSeconds',
+      type: 'input',
+      inputType: 'number',
+      label: '直播录制时长',
+      description: '解析 B站直播链接时录制直播流片段的时长，单位：秒，仅在发送内容包含「视频文件」时生效',
+      disabled: $or($not('switch'), $not($includes('sendContent', 'video'))),
+      rules: [{ min: 1, max: 120 }]
+    },
+    { type: 'divider', title: '评论详情' },
+    {
+      key: 'numcomment',
+      type: 'input',
+      inputType: 'number',
+      label: '评论解析数量',
+      disabled: $or($not('switch'), $not($includes('sendContent', 'comment'))),
+      rules: [{ min: 1 }]
     },
     {
-      key: 'displayContent',
-      type: 'checkbox',
-      label: '视频信息前返回的内容',
-      description: '若什么都不选，则不会返回任何视频相关信息',
-      orientation: 'horizontal',
-      disabled: $or($not('switch'), $eq('videoInfoMode', 'image')),
-      options: [
-        { label: '封面', value: 'cover' },
-        { label: '标题', value: 'title' },
-        { label: '作者', value: 'author' },
-        { label: '视频统计信息', value: 'stats' },
-        { label: '简介', value: 'desc' }
-      ]
+      key: 'realCommentCount',
+      type: 'switch',
+      label: '显示真实评论数量',
+      description: '评论图是否显示真实评论数量，关闭则显示解析到的评论数量',
+      disabled: $or($not('switch'), $not($includes('sendContent', 'comment')))
     },
-    { type: 'divider', title: '权限设置' },
     {
-      key: 'loginPerm',
-      type: 'radio',
-      label: '谁可以触发扫码登录',
-      description: '修改后需重启',
-      orientation: 'horizontal',
-      options: [
-        { label: '所有人', value: 'all' },
-        { label: '管理员', value: 'admin' },
-        { label: '主人', value: 'master' },
-        { label: '群主', value: 'group.owner' },
-        { label: '群管理员', value: 'group.admin' }
-      ]
+      key: 'commentImageCollection',
+      type: 'switch',
+      label: '是否收集评论区的图片',
+      description: '开启后将收集评论区的图片，以合并转发的形式返回',
+      disabled: $or($not('switch'), $not($includes('sendContent', 'comment')))
     },
-    { type: 'divider', title: '弹幕烧录相关' },
+    { type: 'divider', title: '弹幕烧录与扫码权限' },
+    { type: 'divider', title: '弹幕烧录' },
     {
       key: 'burnDanmaku',
       type: 'switch',
@@ -259,7 +242,22 @@ export const bilibiliConfigSchema: SectionSchema = {
         { label: 'AV1', value: 'av1', description: '最新编码格式，压缩率最高，但编码较慢' }
       ]
     },
-    { type: 'divider', title: 'B站推送相关' },
+    { type: 'divider', title: '登录权限' },
+    {
+      key: 'loginPerm',
+      type: 'radio',
+      label: '谁可以触发扫码登录',
+      description: '修改后需重启',
+      orientation: 'horizontal',
+      options: [
+        { label: '所有人', value: 'all' },
+        { label: '管理员', value: 'admin' },
+        { label: '主人', value: 'master' },
+        { label: '群主', value: 'group.owner' },
+        { label: '群管理员', value: 'group.admin' }
+      ]
+    },
+    { type: 'divider', title: '定时推送设置' },
     {
       key: 'push.switch',
       type: 'switch',
@@ -302,6 +300,7 @@ export const bilibiliConfigSchema: SectionSchema = {
       disabled: $not('push.switch'),
       rules: [{ min: 0, max: 3600 }]
     },
+    { type: 'divider', title: '风控保护' },
     {
       key: 'push.riskCooldownEnabled',
       type: 'switch',
@@ -320,6 +319,7 @@ export const bilibiliConfigSchema: SectionSchema = {
       disabled: $or($not('push.switch'), $not('push.riskCooldownEnabled')),
       rules: [{ min: 1000, max: 86400000 }]
     },
+    { type: 'divider', title: '推送内容与画质' },
     {
       key: 'push.parsedynamic',
       type: 'switch',

@@ -12,14 +12,16 @@ export const BilibiliWeb = (all: ConfigType) => {
 
   return [
     components.accordion.create('bilibili', {
-      label: 'B站相关',
+      label: 'B站',
+      selectionMode: 'multiple',
+      showDivider: true,
       children: [
-        components.accordion.createItem('cfg:bilibili', {
-          title: 'B站相关',
+        components.accordion.createItem('cfg:bilibili:basic', {
+          title: '基础解析与内容输出',
           className: 'ml-4 mr-4',
-          subtitle: '此处为B站相关的用户偏好设置',
+          subtitle: '常用 · 解析开关、返回内容、信息展示与纯链接补发标题',
           children: [
-            components.switch.create('switch', {
+            components.switch.create('bilibili:switch', {
               label: '解析开关',
               description: 'B站解析开关，此开关为单独开关',
               defaultSelected: all.bilibili.switch
@@ -47,7 +49,83 @@ export const BilibiliWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.switch.create('plainTitleReply:switch', {
+            components.divider.create('divider-bilibili-info', {
+              description: '信息展示与图文布局',
+              descPosition: 20
+            }),
+            components.radio.group('videoInfoMode', {
+              label: '视频信息返回形式',
+              defaultValue: all.bilibili.videoInfoMode,
+              isDisabled: !all.bilibili.switch,
+              radio: [
+                components.radio.create('videoInfoMode:radio-2', {
+                  label: '图片模式',
+                  value: 'image'
+                }),
+                components.radio.create('videoInfoMode:radio-1', {
+                  label: '文本模式',
+                  value: 'text'
+                })
+              ]
+            }),
+            components.checkbox.group('displayContent', {
+              label: '视频信息前返回的内容',
+              description: '若什么都不选，则不会返回任何视频相关信息',
+              orientation: 'horizontal',
+              defaultValue: all.bilibili.displayContent,
+              isDisabled: !all.bilibili.switch || (all.bilibili.switch && all.bilibili.videoInfoMode === 'image'),
+              checkbox: [
+                components.checkbox.create('displayContent:checkbox:1', {
+                  label: '封面',
+                  value: 'cover'
+                }),
+                components.checkbox.create('displayContent:checkbox:2', {
+                  label: '标题',
+                  value: 'title'
+                }),
+                components.checkbox.create('displayContent:checkbox:3', {
+                  label: '作者',
+                  value: 'author'
+                }),
+                components.checkbox.create('displayContent:checkbox:4', {
+                  label: '视频统计信息',
+                  value: 'stats'
+                }),
+                components.checkbox.create('displayContent:checkbox:5', {
+                  label: '简介',
+                  value: 'desc'
+                })
+              ]
+            }),
+            components.radio.group('imageLayout', {
+              label: '解析图文动态时，遇到多张图片时的页面布局方式（动态推送图片也生效）',
+              description: '自动布局：少于4张时逐张上下排列；4~8张时瀑布流；9张及以上九宫格',
+              orientation: 'horizontal',
+              defaultValue: all.bilibili.imageLayout,
+              radio: [
+                components.radio.create('imageLayout:radio-4', {
+                  label: '自动布局',
+                  value: 'auto'
+                }),
+                components.radio.create('imageLayout:radio-1', {
+                  label: '逐张上下排列',
+                  value: 'vertical'
+                }),
+                components.radio.create('imageLayout:radio-2', {
+                  label: '瀑布流排列',
+                  value: 'waterfall'
+                }),
+                components.radio.create('imageLayout:radio-3', {
+                  label: '九宫格排列',
+                  value: 'grid'
+                })
+              ]
+            }),
+            components.divider.create('divider-bilibili-plain-title', {
+              description: '纯链接补发标题',
+              descPosition: 20
+            }),
+            components.switch.create('bilibili:plainTitleReply:switch', {
               label: '纯链接补发标题',
               description: '消息内容只有 B站 链接、BV号或 AV号时，解析成功后额外发送「【B站】作者：标题」',
               defaultSelected: plainTitleReply.switch,
@@ -81,56 +159,17 @@ export const BilibiliWeb = (all: ConfigType) => {
                   value: 'text'
                 })
               ]
-            }),
-            components.divider.create('divider-bilibili-comment', {
-              description: '评论详情设置',
+            })
+          ]
+        }),
+        components.accordion.createItem('cfg:bilibili:media', {
+          title: '画质、直播与评论',
+          className: 'ml-4 mr-4',
+          subtitle: '按需 · 视频分辨率、直播录制与评论详情',
+          children: [
+            components.divider.create('divider-bilibili-quality', {
+              description: '视频画质',
               descPosition: 20
-            }),
-            components.input.number('numcomment', {
-              label: '评论解析数量',
-              defaultValue: all.bilibili.numcomment.toString(),
-              rules: [{ min: 1 }],
-              isDisabled: !all.bilibili.sendContent.some(content => content === 'comment') || !all.bilibili.switch
-            }),
-            components.switch.create('commentImageCollection', {
-              label: '是否收集评论区的图片',
-              description: '开启后将收集评论区的图片，以合并转发的形式返回',
-              defaultSelected: all.bilibili.commentImageCollection,
-              isDisabled: !all.bilibili.sendContent.includes('comment') || !all.bilibili.switch
-            }),
-            components.switch.create('realCommentCount', {
-              label: '显示真实评论数量',
-              description: '评论图是否显示真实评论数量，关闭则显示解析到的评论数量',
-              defaultSelected: all.bilibili.realCommentCount,
-              isDisabled: !all.bilibili.sendContent.some(content => content === 'comment') || !all.bilibili.switch
-            }),
-            components.divider.create('divider-bilibili-render', {
-              description: '渲染与画质设置',
-              descPosition: 20
-            }),
-            components.radio.group('imageLayout', {
-              label: '解析图文动态时，遇到多张图片时的页面布局方式（动态推送图片也生效）',
-              description: '自动布局：少于4张时逐张上下排列；4~8张时瀑布流；9张及以上九宫格',
-              orientation: 'horizontal',
-              defaultValue: all.bilibili.imageLayout,
-              radio: [
-                components.radio.create('imageLayout:radio-4', {
-                  label: '自动布局',
-                  value: 'auto'
-                }),
-                components.radio.create('imageLayout:radio-1', {
-                  label: '逐张上下排列',
-                  value: 'vertical'
-                }),
-                components.radio.create('imageLayout:radio-2', {
-                  label: '瀑布流排列',
-                  value: 'waterfall'
-                }),
-                components.radio.create('imageLayout:radio-3', {
-                  label: '九宫格排列',
-                  value: 'grid'
-                })
-              ]
             }),
             components.radio.group('videoQuality', {
               label: '画质偏好',
@@ -201,15 +240,8 @@ export const BilibiliWeb = (all: ConfigType) => {
               rules: [{ min: 1, max: 20000 }]
             }),
             components.divider.create('divider-bilibili-live-record', {
-              description: '直播录制设置',
+              description: '直播录制',
               descPosition: 20
-            }),
-            components.input.number('liveRecordSeconds', {
-              label: '直播录制时长',
-              description: '解析 B站直播链接时录制直播流片段的时长，单位：秒，仅在发送内容包含「视频文件」时生效',
-              defaultValue: all.bilibili.liveRecordSeconds.toString(),
-              isDisabled: !all.bilibili.switch || !all.bilibili.sendContent.includes('video'),
-              rules: [{ min: 1, max: 120 }]
             }),
             components.radio.group('liveQuality', {
               label: '直播清晰度',
@@ -240,87 +272,47 @@ export const BilibiliWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.radio.group('videoInfoMode', {
-              label: '视频信息返回形式',
-              defaultValue: all.bilibili.videoInfoMode,
-              isDisabled: !all.bilibili.switch,
-              radio: [
-                components.radio.create('videoInfoMode:radio-2', {
-                  label: '图片模式',
-                  value: 'image'
-                }),
-                components.radio.create('videoInfoMode:radio-1', {
-                  label: '文本模式',
-                  value: 'text'
-                })
-              ]
+            components.input.number('liveRecordSeconds', {
+              label: '直播录制时长',
+              description: '解析 B站直播链接时录制直播流片段的时长，单位：秒，仅在发送内容包含「视频文件」时生效',
+              defaultValue: all.bilibili.liveRecordSeconds.toString(),
+              isDisabled: !all.bilibili.switch || !all.bilibili.sendContent.includes('video'),
+              rules: [{ min: 1, max: 120 }]
             }),
-            components.checkbox.group('displayContent', {
-              label: '视频信息前返回的内容',
-              description: '若什么都不选，则不会返回任何视频相关信息',
-              orientation: 'horizontal',
-              defaultValue: all.bilibili.displayContent,
-              isDisabled: !all.bilibili.switch || (all.bilibili.switch && all.bilibili.videoInfoMode === 'image'),
-              checkbox: [
-                components.checkbox.create('displayContent:checkbox:1', {
-                  label: '封面',
-                  value: 'cover'
-                }),
-                components.checkbox.create('displayContent:checkbox:2', {
-                  label: '标题',
-                  value: 'title'
-                }),
-                components.checkbox.create('displayContent:checkbox:3', {
-                  label: '作者',
-                  value: 'author'
-                }),
-                components.checkbox.create('displayContent:checkbox:4', {
-                  label: '视频统计信息',
-                  value: 'stats'
-                }),
-                components.checkbox.create('displayContent:checkbox:5', {
-                  label: '简介',
-                  value: 'desc'
-                })
-              ]
-            }),
-            components.divider.create('divider-bilibili-permission', {
-              description: '权限设置',
+            components.divider.create('divider-bilibili-comment', {
+              description: '评论详情',
               descPosition: 20
             }),
-            components.radio.group('loginPerm', {
-              label: '谁可以触发扫码登录',
-              description: '修改后需重启',
-              orientation: 'horizontal',
-              defaultValue: all.bilibili.loginPerm,
-              radio: [
-                components.radio.create('permission:radio-1', {
-                  label: '所有人',
-                  value: 'all'
-                }),
-                components.radio.create('permission:radio-2', {
-                  label: '管理员',
-                  value: 'admin'
-                }),
-                components.radio.create('permission:radio-3', {
-                  label: '主人',
-                  value: 'master'
-                }),
-                components.radio.create('permission:radio-4', {
-                  label: '群主',
-                  value: 'group.owner'
-                }),
-                components.radio.create('permission:radio-5', {
-                  label: '群管理员',
-                  value: 'group.admin'
-                })
-              ]
+            components.input.number('numcomment', {
+              label: '评论解析数量',
+              defaultValue: all.bilibili.numcomment.toString(),
+              rules: [{ min: 1 }],
+              isDisabled: !all.bilibili.sendContent.some(content => content === 'comment') || !all.bilibili.switch
             }),
+            components.switch.create('bilibili:realCommentCount', {
+              label: '显示真实评论数量',
+              description: '评论图是否显示真实评论数量，关闭则显示解析到的评论数量',
+              defaultSelected: all.bilibili.realCommentCount,
+              isDisabled: !all.bilibili.sendContent.some(content => content === 'comment') || !all.bilibili.switch
+            }),
+            components.switch.create('bilibili:commentImageCollection', {
+              label: '是否收集评论区的图片',
+              description: '开启后将收集评论区的图片，以合并转发的形式返回',
+              defaultSelected: all.bilibili.commentImageCollection,
+              isDisabled: !all.bilibili.sendContent.includes('comment') || !all.bilibili.switch
+            })
+          ]
+        }),
+        components.accordion.createItem('cfg:bilibili:advanced', {
+          title: '弹幕烧录与扫码权限',
+          className: 'ml-4 mr-4',
+          subtitle: '进阶 · 弹幕硬编码参数（重编码耗时较高）及扫码登录权限',
+          children: [
             components.divider.create('divider-bilibili-danmaku', {
-              description: '弹幕烧录相关',
+              description: '弹幕烧录',
               descPosition: 20
             }),
-            components.switch.create('burnDanmaku', {
+            components.switch.create('bilibili:burnDanmaku', {
               label: '弹幕烧录',
               description: '将弹幕硬编码到视频画面中。开启后视频需要重新编码，耗时较长，高分辨率视频会占用较多资源',
               defaultSelected: all.bilibili.burnDanmaku,
@@ -431,11 +423,46 @@ export const BilibiliWeb = (all: ConfigType) => {
                 })
               ]
             }),
-            components.divider.create('divider-bilibili-1', {
-              description: 'B站推送相关',
+            components.divider.create('divider-bilibili-permission', {
+              description: '登录权限',
               descPosition: 20
             }),
-            components.switch.create('push:switch', {
+            components.radio.group('loginPerm', {
+              label: '谁可以触发扫码登录',
+              description: '修改后需重启',
+              orientation: 'horizontal',
+              defaultValue: all.bilibili.loginPerm,
+              radio: [
+                components.radio.create('permission:radio-1', {
+                  label: '所有人',
+                  value: 'all'
+                }),
+                components.radio.create('permission:radio-2', {
+                  label: '管理员',
+                  value: 'admin'
+                }),
+                components.radio.create('permission:radio-3', {
+                  label: '主人',
+                  value: 'master'
+                }),
+                components.radio.create('permission:radio-4', {
+                  label: '群主',
+                  value: 'group.owner'
+                }),
+                components.radio.create('permission:radio-5', {
+                  label: '群管理员',
+                  value: 'group.admin'
+                })
+              ]
+            })
+          ]
+        }),
+        components.accordion.createItem('cfg:bilibili:push', {
+          title: '定时推送设置',
+          className: 'ml-4 mr-4',
+          subtitle: '订阅推送 · UP 主动态推送开关、定时任务、风控冷却与推送画质',
+          children: [
+            components.switch.create('bilibili:push:switch', {
               label: '推送开关',
               description: '推送开关，修改后需重启；使用「#设置B站推送 + UID」配置推送列表',
               defaultSelected: all.bilibili.push.switch,
@@ -486,7 +513,11 @@ export const BilibiliWeb = (all: ConfigType) => {
               isDisabled: !all.bilibili.push.switch,
               rules: [{ min: 0, max: 3600 }]
             }),
-            components.switch.create('push:riskCooldownEnabled', {
+            components.divider.create('divider-bilibili-risk-cooldown', {
+              description: '风控保护',
+              descPosition: 20
+            }),
+            components.switch.create('bilibili:push:riskCooldownEnabled', {
               label: '风控冷却',
               description: '命中B站风控后，自动暂停B站推送与强制推送，避免持续触发风控',
               defaultSelected: all.bilibili.push.riskCooldownEnabled ?? true,
@@ -501,7 +532,11 @@ export const BilibiliWeb = (all: ConfigType) => {
               isDisabled: !all.bilibili.push.switch || !(all.bilibili.push.riskCooldownEnabled ?? true),
               rules: [{ min: 1000, max: 86400000 }]
             }),
-            components.switch.create('push:parsedynamic', {
+            components.divider.create('divider-bilibili-push-content', {
+              description: '推送内容与画质',
+              descPosition: 20
+            }),
+            components.switch.create('bilibili:push:parsedynamic', {
               label: '作品解析',
               description: '触发推送时是否一同解析该作品',
               defaultSelected: all.bilibili.push.parsedynamic,

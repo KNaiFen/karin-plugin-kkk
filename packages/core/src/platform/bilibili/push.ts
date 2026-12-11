@@ -41,6 +41,8 @@ import { buildGoogleMotionPhoto } from '@/module/utils/MotionPhoto'
 import { BASE_HEADERS as baseHeaders } from '@/module/utils/Network/constants'
 import {
   applyWatermarkToImages,
+  formatDeliveryError,
+  isAmbiguousDeliveryTimeoutError,
   Render,
   sendRenderedImagesToContact
 } from '@/module/utils/Render'
@@ -110,6 +112,7 @@ type WillBePushList = Record<string, BilibiliPushItem>
 const hasSendMessageId = (status: SendMsgResults | null | undefined): boolean => {
   return Boolean(status?.messageId || (status as { message_id?: string } | null | undefined)?.message_id)
 }
+type PushDeliveryStatus = SendMsgResults & { message_id?: string; ambiguousDelivery?: true }
 
 const bilibiliBaseHeaders: downLoadFileOptions['headers'] = {
   ...baseHeaders,
@@ -269,6 +272,7 @@ export class Bilibilipush extends Base {
     }
 
     const data = await this.getDynamicList(filteredPushList)
+    if (this.force && !this.e.msg.includes('全部')) return await this.forcepush(data.willbepushlist)
     const pushdata = await this.excludeAlreadyPushed(data.willbepushlist)
 
     if (Object.keys(pushdata).length === 0) {
@@ -410,7 +414,7 @@ export class Bilibilipush extends Base {
                 dynamicTYPE: '图文动态推送',
                 dynamic_id: dynamicId
               },
-              { skipWatermark: true, multiPage: false }
+              { skipWatermark: true }
             )
             break
           }
@@ -764,7 +768,7 @@ export class Bilibilipush extends Base {
 
       // 遍历 targets 数组，并发送消息
       for (const target of data[dynamicId].targets) {
-        let status: SendMsgResults | null = null
+        let status: PushDeliveryStatus | null = null
         let parsedDynamicSendOk = true
         if (!skip) {
           const { groupId, botId } = target
@@ -793,10 +797,12 @@ export class Bilibilipush extends Base {
             summary: `查看${watermarkedImg.length}张图片消息`,
             prompt: 'B站动态推送',
             news: [{ text: '点击查看推送内容' }]
-          }) as SendMsgResults
-          if (hasSendMessageId(status)) {
+          }) as PushDeliveryStatus
+          if (status?.ambiguousDelivery) {
+            logger.warn(`[BilibiliPush] 动态卡片投递回执不确定：${dynamicId} -> 群 ${groupId}，记录缓存以防重发`)
+          } else if (hasSendMessageId(status)) {
             sentSuccessCount++
-            logger.info(`[BilibiliPush] 动态卡片发送成功：${dynamicId} -> 群 ${groupId}，messageId=${status.messageId ?? (status as any).message_id}`)
+            logger.info(`[BilibiliPush] 动态卡片发送成功：${dynamicId} -> 群 ${groupId}，messageId=${status.messageId ?? status.message_id}`)
           } else {
             sentFailedCount++
             logger.warn(`[BilibiliPush] 动态卡片发送后未返回 messageId：${dynamicId} -> 群 ${groupId}，返回=${JSON.stringify(status)}`)
@@ -1068,23 +1074,28 @@ export class Bilibilipush extends Base {
                   messageElements.push(segment.image(imageUrl))
                 }
 
-                if (messageElements.length === 1) {
-                  const articleStatus = await bot.sendMsg(Contact, messageElements)
-                  if (hasSendMessageId(articleStatus)) {
-                    logger.info(`[BilibiliPush] 专栏单图发送成功：${dynamicId} -> 群 ${groupId}，messageId=${articleStatus.messageId ?? (articleStatus as any).message_id}`)
-                  } else {
-                    parsedDynamicSendOk = false
-                    logger.warn(`[BilibiliPush] 专栏单图发送后未返回 messageId：${dynamicId} -> 群 ${groupId}，返回=${JSON.stringify(articleStatus)}`)
+                try {
+                  if (messageElements.length === 1) {
+                    const articleStatus = await bot.sendMsg(Contact, messageElements)
+                    if (hasSendMessageId(articleStatus)) {
+                      logger.info(`[BilibiliPush] 专栏单图发送成功：${dynamicId} -> 群 ${groupId}，messageId=${articleStatus.messageId ?? (articleStatus as any).message_id}`)
+                    } else {
+                      parsedDynamicSendOk = false
+                      logger.warn(`[BilibiliPush] 专栏单图发送后未返回 messageId：${dynamicId} -> 群 ${groupId}，返回=${JSON.stringify(articleStatus)}`)
+                    }
                   }
-                }
-                if (messageElements.length > 1) {
-                  const forwardMsg = common.makeForward(messageElements, botId, bot.account.name)
-                  await bot.sendForwardMsg(Contact, forwardMsg, {
-                    source: '图片合集',
-                    summary: `查看${messageElements.length}张图片消息`,
-                    prompt: 'B站专栏动态解析结果',
-                    news: [{ text: '点击查看解析结果' }]
-                  })
+                  if (messageElements.length > 1) {
+                    const forwardMsg = common.makeForward(messageElements, botId, bot.account.name)
+                    await bot.sendForwardMsg(Contact, forwardMsg, {
+                      source: '图片合集',
+                      summary: `查看${messageElements.length}张图片消息`,
+                      prompt: 'B站专栏动态解析结果',
+                      news: [{ text: '点击查看解析结果' }]
+                    })
+                  }
+                } catch (error) {
+                  if (!isAmbiguousDeliveryTimeoutError(error)) throw error
+                  logger.warn(`[BilibiliPush] 专栏原图投递回执不确定：${dynamicId} -> 群 ${groupId}，记录缓存以防重发：${formatDeliveryError(error)}`)
                 }
 
               }
@@ -1092,7 +1103,7 @@ export class Bilibilipush extends Base {
           }
         }
 
-        if (skip || (hasSendMessageId(status) && parsedDynamicSendOk)) {
+        if (skip || status?.ambiguousDelivery || (hasSendMessageId(status) && parsedDynamicSendOk)) {
           // 使用新的数据库API添加动态缓存
           await bilibiliDB.addDynamicCache(
             dynamicId,
@@ -1364,43 +1375,6 @@ export class Bilibilipush extends Base {
   }
 
   /**
-   * 检查并更新配置文件中指定用户的备注信息。
-   * 该函数会遍历配置文件中的用户列表，对于没有备注或备注为空的用户，会从外部数据源获取其备注信息，并更新到配置文件中。
-   */
-  async checkremark () {
-    // 读取配置文件内容
-    const config = Config.pushlist
-    const abclist: { host_mid: number }[] | { host_mid: number; group_id: string[] }[] = []
-    if (Config.pushlist.bilibili === null || Config.pushlist.bilibili.length === 0) return true
-    // 遍历配置文件中的用户列表，收集需要更新备注信息的用户
-    for (const i of Config.pushlist.bilibili) {
-      const remark = i.remark
-      const group_id = i.group_id
-      const host_mid = i.host_mid
-
-      if (remark === undefined || remark === '') {
-        abclist.push({ host_mid, group_id })
-      }
-    }
-
-    // 如果有需要更新备注的用户，则逐个获取备注信息并更新到配置文件中
-    if (abclist.length > 0) {
-      for (const i of abclist) {
-        // 从外部数据源获取用户备注信息
-        const resp = await this.amagi.bilibili.fetcher.fetchUserCard({ host_mid: i.host_mid, typeMode: 'strict' })
-        const remark = resp.data.data.card.name
-        // 在配置文件中找到对应的用户，并更新其备注信息
-        const matchingItemIndex = config.bilibili.findIndex(item => item.host_mid === i.host_mid)
-        if (matchingItemIndex !== -1) {
-          config.bilibili[matchingItemIndex].remark = remark
-        }
-      }
-      // 将更新后的配置文件内容写回文件
-      Config.Modify('pushlist', 'bilibili', config.bilibili)
-    }
-  }
-
-  /**
    * 强制推送
    * @param data 处理完成的推送列表
    */
@@ -1431,8 +1405,9 @@ export class Bilibilipush extends Base {
         }
       }
 
-      // 使用过滤后的数据进行推送
-      return await this.getdata(filteredData)
+      // 当前群目标确定后再判重。
+      const pending = await this.excludeAlreadyPushed(filteredData)
+      return Object.keys(pending).length === 0 ? true : await this.getdata(pending)
     } else {
       // 全部强制推送，保持原有逻辑
       return await this.getdata(data)

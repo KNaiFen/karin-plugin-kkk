@@ -50,6 +50,7 @@ import {
 import { SOFT_ERROR_CODES } from '@/module/utils/amagiClient'
 import { Config } from '@/module/utils/Config'
 import { recordFailureTraceStep } from '@/module/utils/ErrorTrace'
+import { decodeHtmlEntities, normalizeExternalPostUrl } from '@/module/utils/html'
 import {
   replyAndRecordLongTaskCompletionAnchor,
   sendForwardAndRecordLongTaskCompletionAnchor
@@ -87,6 +88,7 @@ import {
   recordBilibiliLiveStream,
   selectBilibiliLiveStream
 } from '@/platform/bilibili/liveRecorder'
+import { dedupeImageUrls } from '@/platform/imageDedupe'
 import { buildParsedPostTextModeReply } from '@/platform/parsedPostAdapters'
 import { resolveBilibiliParsedPost } from '@/platform/resolveParsedPost'
 import { BilibiliDataTypes } from '@/types'
@@ -176,7 +178,10 @@ export class Bilibili extends Base {
         })
         const infoData = oneVideoBundle.infoData!
         logStage('videoInfo')
-        const parsedPost = await resolveBilibiliParsedPost(`https://www.bilibili.com/video/${infoData.data.data.bvid}${iddata.p ? `?p=${iddata.p}` : ''}`)
+        const parsedPost = await resolveBilibiliParsedPost(
+          `https://www.bilibili.com/video/${infoData.data.data.bvid}${iddata.p ? `?p=${iddata.p}` : ''}`,
+          { includeSubtitles: false }
+        )
         const cid = oneVideoBundle.selectedCid ?? (iddata.p ? (infoData.data.data.pages[iddata.p - 1]?.cid ?? infoData.data.data.cid) : infoData.data.data.cid)
         const playUrlData = oneVideoBundle.playUrlData! as Result<BiliVideoPlayurlIsLogin>
         logStage('playurl')
@@ -600,7 +605,7 @@ export class Bilibili extends Base {
                       if (success) {
                         const filePath = Common.tempDri.video + `tmp_${Date.now()}.mp4`
                         fs.renameSync(outputPath, filePath)
-                        logger.mark(`视频文件重命名完成: ${outputPath.split('/').pop()} -> ${filePath.split('/').pop()}`)
+                        logger.debug(`视频文件重命名完成: ${outputPath.split('/').pop()} -> ${filePath.split('/').pop()}`)
                         temp.push({ filepath: filePath, totalBytes: 0 })
                         const videoPath = Config.upload.videoSendMode === 'base64'
                           ? `base64://${(fs.readFileSync(filePath)).toString('base64')}`
@@ -636,7 +641,7 @@ export class Bilibili extends Base {
                       }
                     }
 
-                    logger.mark('正在尝试删除缓存文件')
+                    logger.debug('正在尝试删除缓存文件')
                     await Common.removeFile(livePhoto.filepath, true)
                   }
                 } else {
@@ -720,7 +725,7 @@ export class Bilibili extends Base {
               imageLayout: Config.bilibili.imageLayout,
               additional: parseAdditionalCard(dynamicInfo.data.data.item.modules.module_dynamic.additional),
               dynamic_id: dynamicInfo.data.data.item.id_str
-            }, { multiPage: false }))
+            }))
             break
           }
           /** 纯文 */
@@ -1393,8 +1398,8 @@ export class Bilibili extends Base {
           fs.renameSync(resultPath, filePath)
           ownedPaths.delete(resultPath)
           ownedPaths.add(filePath)
-          logger.mark(`视频文件重命名完成: ${resultPath.split('/').pop()} -> ${filePath.split('/').pop()}`)
-          logger.mark('正在尝试删除缓存文件')
+          logger.debug(`视频文件重命名完成: ${resultPath.split('/').pop()} -> ${filePath.split('/').pop()}`)
+          logger.debug('正在尝试删除缓存文件')
           await removeOwnedFile(bmp4.filepath)
           await removeOwnedFile(bmp3.filepath)
 
@@ -1829,24 +1834,16 @@ export const bilibiliProcessVideos = async (qualityOptions: qualityOptions, vide
  */
 export const getvideosize = async (videourl: string, audiourl: string, bvid: string) => {
   try {
-    const videoheaders = await new Networks({
-      url: videourl,
-      headers: {
-        ...baseHeaders,
-        Referer: `https://www.bilibili.com/video/${bvid}`,
-        Cookie: Config.cookies.bilibili
-      },
+    const headers = {
+      ...baseHeaders,
+      Referer: `https://www.bilibili.com/video/${bvid}`,
+      Cookie: Config.cookies.bilibili
+    }
+    const [videoheaders, audioheaders] = await Promise.all([videourl, audiourl].map(url => new Networks({
+      url,
+      headers,
       networkOptions: bilibiliCdnNetworkOptions
-    }).getHeaders()
-    const audioheaders = await new Networks({
-      url: audiourl,
-      headers: {
-        ...baseHeaders,
-        Referer: `https://www.bilibili.com/video/${bvid}`,
-        Cookie: Config.cookies.bilibili
-      },
-      networkOptions: bilibiliCdnNetworkOptions
-    }).getHeaders()
+    }).getHeaders()))
 
     const videoSize = extractTotalBytesFromHeaders(videoheaders)
     const audioSize = extractTotalBytesFromHeaders(audioheaders)
@@ -1942,38 +1939,13 @@ const getStringDisplayWidth = (str: string): number => {
  * @returns 
  */
 export const extractArticleImages = (content: ArticleContent['data']): string[] => {
-  const images: string[] = []
+  const opusImages = dedupeImageUrls((content.opus?.content?.paragraphs ?? [])
+    .flatMap(paragraph => paragraph.para_type === 2 ? (paragraph.pic?.pics ?? []) : [])
+    .map(pic => normalizeExternalPostUrl(pic.url))
+    .filter(url => /^https?:\/\//i.test(url)))
+  if (opusImages.length) return opusImages
+  if (typeof content.content !== 'string') return []
 
-  // 处理 opus 格式（结构化数据）
-  if (content.opus?.content?.paragraphs) {
-    for (const paragraph of content.opus.content.paragraphs) {
-      // para_type === 2 表示图片段落
-      if (paragraph.para_type === 2 && paragraph.pic?.pics) {
-        for (const pic of paragraph.pic.pics) {
-          if (pic.url) {
-            // 确保使用 https 协议
-            const url = pic.url.startsWith('//') ? `https:${pic.url}` : pic.url
-            images.push(url)
-          }
-        }
-      }
-    }
-  }
-
-  // 处理 content 格式（HTML字符串）
-  if (content.content && typeof content.content === 'string') {
-    // 使用正则提取所有 img 标签的 src
-    const imgRegex = /<img[^>]+src="([^"]+)"/gi
-    let match
-    while ((match = imgRegex.exec(content.content)) !== null) {
-      let url = match[1]
-      // 修复协议
-      if (url.startsWith('//')) {
-        url = `https:${url}`
-      }
-      images.push(url)
-    }
-  }
-
-  return images
+  return dedupeImageUrls(Array.from(content.content.matchAll(/<img\b[^>]*\ssrc\s*=\s*(["'])(.*?)\1/gi),
+    match => normalizeExternalPostUrl(decodeHtmlEntities(match[2]))).filter(url => /^https?:\/\//i.test(url)))
 }

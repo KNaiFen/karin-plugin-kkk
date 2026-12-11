@@ -1,3 +1,7 @@
+import path from 'node:path'
+import { Readable } from 'node:stream'
+import { pathToFileURL } from 'node:url'
+
 import { describe, expect, it, vi } from 'vitest'
 
 import {
@@ -15,8 +19,12 @@ describe('outbound request guards', () => {
   })
 
   it('rejects file urls outside of the declared cache root', () => {
-    expect(() => assertSafeFileUrlWithinRoot('file:///tmp/kkk-safe/a.jpg', '/tmp/kkk-safe')).not.toThrow()
-    expect(() => assertSafeFileUrlWithinRoot('file:///tmp/other/a.jpg', '/tmp/kkk-safe')).toThrow(/越界/)
+    const safeRoot = path.resolve('/tmp/kkk-safe')
+    const safeFileUrl = pathToFileURL(path.join(safeRoot, 'a.jpg')).href
+    const outsideFileUrl = pathToFileURL(path.resolve('/tmp/other/a.jpg')).href
+
+    expect(() => assertSafeFileUrlWithinRoot(safeFileUrl, safeRoot)).not.toThrow()
+    expect(() => assertSafeFileUrlWithinRoot(outsideFileUrl, safeRoot)).toThrow(/越界/)
   })
 
   it('rejects plain paths outside of the declared root', () => {
@@ -81,10 +89,17 @@ describe('outbound request guards', () => {
   })
 
   it('follows redirects even when a custom requester always throws on 3xx responses', async () => {
+    const discarded = new Readable({
+      read () {},
+      destroy (_error, callback) {
+        callback(new Error('discarded stream closed'))
+      }
+    })
     const requester = vi.fn()
       .mockImplementationOnce(async () => {
         const response = {
           status: 301,
+          data: discarded,
           headers: {
             location: 'https://www.tiktok.com/@user/video/1234567890?_r=1'
           },
@@ -126,8 +141,24 @@ describe('outbound request guards', () => {
 
     expect(result.finalUrl).toBe('https://www.tiktok.com/@user/video/1234567890?_r=1')
     expect(requester).toHaveBeenCalledTimes(2)
+    expect(discarded.destroyed).toBe(true)
   })
 
+  it('leaves the response stream readable when a redirect has no Location', async () => {
+    const body = Readable.from(['keep this response'])
+    const { response } = await executeSafeAxiosRequest<Readable>({
+      url: 'https://vt.tiktok.com/ZS-test/',
+      responseType: 'stream'
+    }, {
+      profile: 'tiktok-page',
+      requester: vi.fn().mockResolvedValue({ status: 302, headers: {}, data: body })
+    })
+
+    expect(body.destroyed).toBe(false)
+    const chunks: string[] = []
+    for await (const chunk of response.data) chunks.push(chunk)
+    expect(chunks).toEqual(['keep this response'])
+  })
   it('allows xhslink.cn only through the Xiaohongshu redirect profile', async () => {
     const shortLink = 'http://xhslink.cn/o/1wPOQ9a9RyI'
     const longLink = 'https://www.xiaohongshu.com/discovery/item/6a7df5b50000000025000cb6?xsec_token=test-token'

@@ -15,6 +15,17 @@ describe('Bilibili CDN selector', () => {
     expect(isBilibiliMcdnUrl('https://upos-sz-mirrorcoso1.bilivideo.com/video.m4s')).toBe(false)
   })
 
+  it.each([
+    'https://media.example.com:4483/video.m4s',
+    'https://media.example.com/video.m4s?mCdNiD=test',
+    'https://szbdyd.com/video.m4s',
+    'https://edge.szbdyd.com/video.m4s',
+    'https://edge.mcdn.example.com/video.m4s',
+    'https://edge.pcdn.example.com/video.m4s'
+  ])('detects low-priority delivery at %s', url => {
+    expect(isBilibiliMcdnUrl(url)).toBe(true)
+  })
+
   it('prefers non-MCDN backup URL within the selected DASH stream', () => {
     const mcdnUrl = 'https://xy116x196x140x195xy.mcdn.bilivideo.cn:8082/v1/resource/video.m4s'
     const primaryUrl = 'https://cn-zjjh-ct-04-03.bilivideo.com/upgcxcode/video.m4s'
@@ -49,8 +60,8 @@ describe('Bilibili CDN selector', () => {
   })
 
   it('keeps MCDN as fallback when no non-MCDN URL exists', () => {
-    const mcdnUrl = 'https://xy116x196x140x195xy.mcdn.bilivideo.cn:8082/v1/resource/video.m4s'
-    const backupMcdnUrl = 'https://xy42x177x91x30xy.mcdn.bilivideo.cn:8082/v1/resource/video.m4s'
+    const mcdnUrl = 'https://media.example.com:4483/video.m4s'
+    const backupMcdnUrl = 'https://edge.szbdyd.com/video.m4s?mcdnid=test'
 
     const stream = preferBilibiliNonMcdnUrls({
       base_url: mcdnUrl,

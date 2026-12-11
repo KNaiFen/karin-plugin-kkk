@@ -17,6 +17,7 @@ import jpeg from 'jpeg-js'
 import { Networks } from '@/module/utils'
 import { douyinFetcher } from '@/module/utils/amagiClient'
 import { Config } from '@/module/utils/Config'
+import { dedupeImageUrls } from '@/platform/imageDedupe'
 
 
 /**
@@ -396,6 +397,6 @@ export const douyinComments = async (data: Result<DyWorkComments>, emojidata: an
 
   return {
     CommentsData: commentsData,
-    image_url: imageUrls
+    image_url: dedupeImageUrls(imageUrls)
   }
 }

@@ -1,14 +1,14 @@
 # 抖音解析开关，单独开关，受「总开关」影响
 switch: true
 
-# 解析时是否发送开始提示
-tip: true
-
 # 解析时发送的内容，可选值：'info'(视频信息)、'comment'(评论图片)、'video'(视频文件/直播片段)
 sendContent:
   - info
   - comment
   - video
+
+# 解析抖音图集或图文时是否以语音消息发送背景音乐，不影响 Live Photo 合成视频的配乐
+sendGraphicBgm: true
 
 # 当消息内容只有抖音链接时，解析成功后额外发送「【抖音】作者：标题」
 plainTitleReply:
@@ -22,14 +22,8 @@ plainTitleReply:
 # 抖音评论数量，范围 1 ~ x 条
 numcomment: 5
 
-# 次级评论请求数量，范围1 ~ x 条，最高尽量 8 条左右，当前逻辑不仅无法判断请求的来的评论的嵌套深度，而且「subCommentDepth」会限制嵌套深度，超过深度的评论会被截断
+# 每条评论最多请求的次级评论数量
 subCommentLimit: 5
-
-# 次级评论嵌套深度，范围1 ~ 6 层
-subCommentDepth: 3
-
-# 评论图是否显示真实评论数量，关闭则显示解析到的评论数量
-realCommentCount: false
 
 # 是否收集评论区的图片
 commentImageCollection: true
@@ -45,9 +39,6 @@ liveRecordSeconds: 10
 # 直播拉流清晰度，auto 会优先选择最高可用清晰度
 # 可选值：'auto'、'FULL_HD1'、'HD1'、'SD1'、'SD2'
 liveQuality: 'auto'
-
-# 解析时是否直接输出文本，关闭后渲染为图片
-textMode: false
 
 # 视频画质偏好设置，'adapt' 为自动根据「maxAutoVideoSize」大小选择，其他为固定画质
 # 可选值：'adapt'、'540p'、'720p'、'1080p'、'2k'、'4k'

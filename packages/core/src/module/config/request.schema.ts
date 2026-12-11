@@ -6,9 +6,10 @@ import { $not } from './schema'
 
 export const requestConfigSchema: SectionSchema = {
   key: 'request',
-  title: '解析库请求配置相关',
+  title: '网络请求与全局代理',
   subtitle: '此处用于管理解析库的网络请求配置',
   fields: [
+    { type: 'divider', title: '基础请求参数' },
     {
       key: 'timeout',
       type: 'input',
@@ -25,7 +26,7 @@ export const requestConfigSchema: SectionSchema = {
       description: '请求头中的User-Agent字段，用于标识客户端类型',
       placeholder: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
     },
-    { type: 'divider', title: '代理配置（可选）' },
+    { type: 'divider', title: '全局代理配置（可选）' },
     {
       key: 'proxy.switch',
       type: 'switch',

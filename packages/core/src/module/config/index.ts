@@ -70,98 +70,98 @@ export const allSectionSchemas: Record<string, SectionSchema> = {
 export function getConfigSchema(): ConfigSchema {
   const modules: ModuleSchema[] = [
     {
-      key: 'cookies',
-      label: 'Cookies 相关',
-      sections: [cookiesConfigSchema]
-    },
-    {
-      key: 'summaryParse',
-      label: '解析总结相关',
-      sections: [summaryParseConfigSchema]
-    },
-    {
-      key: 'detailedSummaryParse',
-      label: '详细解析总结相关',
-      sections: [detailedSummaryParseConfigSchema]
-    },
-    {
-      key: 'transcriptOriginal',
-      label: '转写原文相关',
-      sections: [transcriptOriginalConfigSchema]
-    },
-    {
       key: 'app',
-      label: '插件应用相关',
+      label: '插件全局设置',
       sections: [appConfigSchema]
     },
     {
+      key: 'cookies',
+      label: '平台 Cookies',
+      sections: [cookiesConfigSchema]
+    },
+    {
       key: 'douyin',
-      label: '抖音相关',
+      label: '抖音',
       sections: [douyinConfigSchema]
     },
     {
       key: 'bilibili',
-      label: 'B站相关',
+      label: 'B站',
       sections: [bilibiliConfigSchema]
     },
     {
-      key: 'kuaishou',
-      label: '快手相关',
-      sections: [kuaishouConfigSchema]
-    },
-    {
       key: 'xiaohongshu',
-      label: '小红书相关',
+      label: '小红书',
       sections: [xiaohongshuConfigSchema]
     },
     {
-      key: 'heybox',
-      label: '小黑盒相关',
-      sections: [heyboxConfigSchema]
+      key: 'kuaishou',
+      label: '快手',
+      sections: [kuaishouConfigSchema]
     },
     {
-      key: 'github',
-      label: 'GitHub 相关',
-      sections: [githubConfigSchema]
+      key: 'tiktok',
+      label: 'TikTok',
+      sections: [tiktokConfigSchema]
     },
     {
-      key: 'x',
-      label: 'X 相关',
-      sections: [xConfigSchema]
+      key: 'weibo',
+      label: '微博',
+      sections: [weiboConfigSchema]
+    },
+    {
+      key: 'wechat',
+      label: '微信公众号',
+      sections: [wechatConfigSchema]
     },
     {
       key: 'zhihu',
-      label: '知乎相关',
+      label: '知乎',
       sections: [zhihuConfigSchema]
     },
     {
       key: 'tieba',
-      label: '贴吧相关',
+      label: '贴吧',
       sections: [tiebaConfigSchema]
     },
     {
-      key: 'wechat',
-      label: '微信公众号相关',
-      sections: [wechatConfigSchema]
+      key: 'heybox',
+      label: '小黑盒',
+      sections: [heyboxConfigSchema]
     },
     {
-      key: 'weibo',
-      label: '微博相关',
-      sections: [weiboConfigSchema]
+      key: 'x',
+      label: 'X / Twitter',
+      sections: [xConfigSchema]
     },
     {
-      key: 'tiktok',
-      label: 'TikTok 相关',
-      sections: [tiktokConfigSchema]
+      key: 'github',
+      label: 'GitHub',
+      sections: [githubConfigSchema]
+    },
+    {
+      key: 'summaryParse',
+      label: '解析总结',
+      sections: [summaryParseConfigSchema]
+    },
+    {
+      key: 'detailedSummaryParse',
+      label: '详细解析总结',
+      sections: [detailedSummaryParseConfigSchema]
+    },
+    {
+      key: 'transcriptOriginal',
+      label: '转写原文',
+      sections: [transcriptOriginalConfigSchema]
     },
     {
       key: 'upload',
-      label: '视频文件上传相关',
+      label: '媒体上传与下载',
       sections: [uploadConfigSchema]
     },
     {
       key: 'request',
-      label: '解析库请求配置相关',
+      label: '网络请求与全局代理',
       sections: [requestConfigSchema]
     }
   ]

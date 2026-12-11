@@ -8,21 +8,11 @@ import { Config } from '@/module/utils/Config'
 import { wrapWithErrorHandler } from '@/module/utils/ErrorHandler'
 import { waitForPushJitter } from '@/module/utils/PushTaskJitter'
 import { Bilibilipush, DouYinpush, getBilibiliID, getDouyinID } from '@/platform'
+import { getBilibiliDynamicItem } from '@/platform/bilibili/dynamicDetail'
 import { formatBilibiliPushRiskCooldownRemaining, getBilibiliPushRiskCooldownState } from '@/platform/bilibili/pushRiskCooldown'
 import { normalizeDouyinArticleContent } from '@/platform/douyin/articleContent'
 import { buildDouyinLongTextWorkData, shouldUseDouyinLongTextCard } from '@/platform/douyin/longTextCard'
 import { getDouyinShareableVideoUrl, getWorkCoverUrl, getWorkTypeInfo } from '@/platform/douyin/workType'
-
-type LegacyBilibiliDynamicCardResponse = {
-  data?: {
-    card?: {
-      desc?: {
-        uid?: string | number
-        type?: string
-      }
-    }
-  }
-}
 
 let douyinPushRunning = false
 let douyinPushPending = false
@@ -431,9 +421,9 @@ const handleGlobalIgnore = wrapWithErrorHandler(async (e) => {
     }
 
     // 获取动态详情以获取 host_mid
-    const dynamicInfo = await bilibiliFetcher.fetchDynamicCard({ dynamic_id: idData.dynamic_id, typeMode: 'strict' })
-    const dynamicCard = dynamicInfo.data as unknown as LegacyBilibiliDynamicCardResponse
-    const host_mid = dynamicCard.data?.card?.desc?.uid
+    const dynamicInfo = await bilibiliFetcher.fetchDynamicDetail({ dynamic_id: idData.dynamic_id, typeMode: 'strict' })
+    const dynamicItem = getBilibiliDynamicItem(dynamicInfo)
+    const host_mid = dynamicItem?.modules?.module_author?.mid
 
     if (!host_mid) {
       await e.reply('无法获取该动态作者信息')
@@ -449,7 +439,7 @@ const handleGlobalIgnore = wrapWithErrorHandler(async (e) => {
 
     // 获取所有订阅该UP主的群组
     const groupIds = subscribedItem.group_id.map((g: string) => g.split(':')[0])
-    const dynamicType = dynamicCard.data?.card?.desc?.type ?? 'DYNAMIC_TYPE_WORD'
+    const dynamicType = dynamicItem?.type ?? 'DYNAMIC_TYPE_WORD'
 
     // 将动态缓存写入所有订阅群组
     for (const groupId of groupIds) {

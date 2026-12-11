@@ -3,6 +3,7 @@ import {
   buildGithubReadmeRenderContent,
   fetchGithubRepositoryCompositeDetail
 } from '@/platform/github/api'
+import { dedupeImageUrls } from '@/platform/imageDedupe'
 import type { ParsedPost, ParsedPostBlock } from '@/platform/parsedPost'
 
 import { buildAuthor, buildParsedPost, textBlock, toMeta, toStats } from '../shared'
@@ -17,8 +18,7 @@ export const resolveGithubParsedPost = async (url: string): Promise<ParsedPost> 
   if (detail.source === 'api') {
     const repository = detail.repository
     const summary = repository.description || `${repository.fullName} 仓库暂无可提取摘要`
-    const images = [repository.socialPreviewImage, readmeRender.image]
-      .filter((item): item is string => Boolean(item))
+    const images = dedupeImageUrls([repository.socialPreviewImage ?? '', readmeRender.image ?? ''])
       .map(url => ({ url }))
     const contentBlocks: ParsedPostBlock[] = [
       ...textBlock(repository.description),
@@ -91,7 +91,7 @@ export const resolveGithubParsedPost = async (url: string): Promise<ParsedPost> 
         }]
         : [])
     ],
-    images: [repository.ogImage, readmeRender.image].filter((item): item is string => Boolean(item)).map(url => ({ url })),
+    images: dedupeImageUrls([repository.ogImage ?? '', readmeRender.image ?? '']).map(url => ({ url })),
     videos: [],
     stats: repository.stats,
     meta: [

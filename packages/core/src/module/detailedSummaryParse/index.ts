@@ -1,10 +1,9 @@
-import { common, type ElementTypes, type Message, segment } from 'node-karin'
+import { type ElementTypes, type Message, segment } from 'node-karin'
 
 import { Config } from '@/module/utils/Config'
 import {
   initLongTaskCompletionNotify,
-  recordLongTaskCompletionAnchor,
-  sendForwardAndRecordLongTaskCompletionAnchor
+  recordLongTaskCompletionAnchor
 } from '@/module/utils/LongTaskCompletionNotify'
 
 import { extractSummaryResolvedLinks, extractSummaryTrigger, stripResolvedLinksFromMessage } from '../summaryParse/link'
@@ -17,6 +16,14 @@ import {
   logSummaryProgress,
   startSummaryProgressTimer
 } from '../summaryParse/progress'
+import {
+  buildSummaryReplyPlatformLabel,
+  buildSummaryReplyTitle,
+  buildTextCollectionElements,
+  readReplySourceMessage,
+  type ReplySourceEvent,
+  sendAiWorkflowCollection
+} from '../summaryParse/sharedRuntime'
 import type { SummaryInput } from '../summaryParse/types'
 import { resolveSummaryInputWithAsr } from '../summaryParse/workflow'
 import { renderDetailedSummaryMarkdownImages, stripMarkdownToPlainText } from './markdown'
@@ -28,117 +35,8 @@ import type {
 } from './types'
 
 const DETAILED_SUMMARY_BUSINESS_NAME = '详细解析总结'
-const DETAILED_SUMMARY_FORWARD_TEXT_MAX_LENGTH = 1200
-
-const splitDetailedSummaryForwardText = (text: string, maxLength = DETAILED_SUMMARY_FORWARD_TEXT_MAX_LENGTH): string[] => {
-  const normalizedText = String(text ?? '').trim()
-  if (!normalizedText) return []
-
-  const paragraphs = normalizedText
-    .split(/\n{2,}/)
-    .map(paragraph => paragraph.trim())
-    .filter(Boolean)
-
-  const chunks: string[] = []
-  let currentChunk = ''
-
-  const pushLongParagraph = (paragraph: string): void => {
-    for (let index = 0; index < paragraph.length; index += maxLength) {
-      chunks.push(paragraph.slice(index, index + maxLength))
-    }
-  }
-
-  for (const paragraph of paragraphs) {
-    const nextChunk = currentChunk ? `${currentChunk}\n\n${paragraph}` : paragraph
-    if (nextChunk.length <= maxLength) {
-      currentChunk = nextChunk
-      continue
-    }
-
-    if (currentChunk) {
-      chunks.push(currentChunk)
-      currentChunk = ''
-    }
-
-    if (paragraph.length <= maxLength) {
-      currentChunk = paragraph
-      continue
-    }
-
-    pushLongParagraph(paragraph)
-  }
-
-  if (currentChunk) {
-    chunks.push(currentChunk)
-  }
-
-  return chunks
-}
-
-const buildDetailedSummaryTextCollectionElements = (summaryText: string): ElementTypes[] => {
-  const chunks = splitDetailedSummaryForwardText(summaryText)
-  if (chunks.length === 0) {
-    return [segment.text(summaryText)]
-  }
-
-  return chunks.map(chunk => segment.text(chunk))
-}
-
-const getDetailedSummaryForwardIdentity = (event: Message): { id: string | number, name: string } => {
-  if (Config.app.fakeForward && event.sender?.userId && event.sender?.nick) {
-    return {
-      id: event.sender.userId,
-      name: event.sender.nick
-    }
-  }
-
-  return {
-    id: event.bot.account.selfId,
-    name: event.bot.account.name
-  }
-}
-
-const sendDetailedSummaryCollection = async (event: Message, elements: ElementTypes[]): Promise<void> => {
-  const identity = getDetailedSummaryForwardIdentity(event)
-  const forwardMsg = common.makeForward(elements, String(identity.id), identity.name)
-  await sendForwardAndRecordLongTaskCompletionAnchor(event, forwardMsg, {
-    source: '详细研报合集',
-    summary: `查看${elements.length}条详细研报消息`,
-    prompt: '详细解析总结',
-    news: [{ text: '点击查看详细研报' }]
-  })
-}
-
 const normalizeDetailedSummaryReplyBody = (rawSummaryText: string): string => {
   return String(rawSummaryText ?? '').trim()
-}
-
-const buildDetailedSummaryReplyPlatformLabel = (inputs: SummaryInput[]): string => {
-  const labels = Array.from(new Set(
-    inputs
-      .map(input => input.platformLabel.trim())
-      .filter(Boolean)
-  ))
-
-  if (labels.length === 0) return '未知平台'
-  if (labels.length === 1) return labels[0]
-  return '多平台'
-}
-
-const buildDetailedSummaryReplyTitle = (inputs: SummaryInput[]): string => {
-  const titles = Array.from(new Set(
-    inputs
-      .map(input => input.title.trim())
-      .filter(Boolean)
-  ))
-
-  if (titles.length === 0) return '无标题'
-  if (titles.length === 1) return titles[0]
-
-  const preview = titles.slice(0, 3).join('｜')
-  return titles.length > 3
-    ? `共${titles.length}条内容：${preview} 等`
-    : `共${titles.length}条内容：${preview}`
 }
 
 const formatDetailedSummarySources = (sources: DetailedSummarySource[]): string => {
@@ -162,11 +60,11 @@ const formatDetailedSummaryReply = (
   rawSummaryText: string,
   sources: DetailedSummarySource[]
 ): string => {
-  const title = buildDetailedSummaryReplyTitle(inputs)
+  const title = buildSummaryReplyTitle(inputs)
   const body = normalizeDetailedSummaryReplyBody(rawSummaryText)
 
   return [
-    `【${buildDetailedSummaryReplyPlatformLabel(inputs)}】x【${model}】x【详细研报】`,
+    `【${buildSummaryReplyPlatformLabel(inputs)}】x【${model}】x【详细研报】`,
     title,
     body,
     formatDetailedSummarySources(sources)
@@ -179,8 +77,8 @@ const formatDetailedSummaryMarkdown = (
   rawSummaryText: string,
   sources: DetailedSummarySource[]
 ): string => {
-  const header = `# 【${buildDetailedSummaryReplyPlatformLabel(inputs)}】x【${model}】x【详细研报】`
-  const title = `> ${buildDetailedSummaryReplyTitle(inputs)}`
+  const header = `# 【${buildSummaryReplyPlatformLabel(inputs)}】x【${model}】x【详细研报】`
+  const title = `> ${buildSummaryReplyTitle(inputs)}`
   const body = normalizeDetailedSummaryReplyBody(rawSummaryText)
   const sourceLines = sources.length === 0
     ? ['## 【参考来源】', '本次未返回可展示来源']
@@ -214,7 +112,7 @@ const replyDetailedSummary = async (
   summaryText: string,
   markdownText: string
 ): Promise<'collection' | 'direct'> => {
-  const textCollectionElements = buildDetailedSummaryTextCollectionElements(summaryText)
+  const textCollectionElements = buildTextCollectionElements(summaryText)
   let collectionElements = textCollectionElements
   let directFallbackPayload: string | ElementTypes | ElementTypes[] = summaryText
 
@@ -242,7 +140,12 @@ const replyDetailedSummary = async (
       }
     }
 
-    await sendDetailedSummaryCollection(event, collectionElements)
+    await sendAiWorkflowCollection(event, collectionElements, {
+      source: '详细研报合集',
+      summary: `查看${collectionElements.length}条详细研报消息`,
+      prompt: '详细解析总结',
+      news: [{ text: '点击查看详细研报' }]
+    })
     return 'collection'
   } catch (error) {
     logSummaryMessage(`详细研报合集发送失败，已回退直接发送：${error instanceof Error ? error.message : String(error)}`, {
@@ -256,8 +159,6 @@ const replyDetailedSummary = async (
 
 export const getDetailedSummaryParseConfig = () => Config.app.detailedSummaryParse
 
-type DetailedSummaryReplySourceEvent = Pick<Message, 'msg' | 'replyId' | 'bot' | 'contact'>
-
 const canUseDetailedSummaryLLM = (): boolean => {
   const config = getDetailedSummaryParseConfig()
   return Boolean(
@@ -266,115 +167,6 @@ const canUseDetailedSummaryLLM = (): boolean => {
     config.llm.apiKey?.trim() &&
     config.llm.model?.trim()
   )
-}
-
-const tryParseStructuredString = (value: string): unknown => {
-  const source = value.trim()
-  if (!source) return value
-
-  try {
-    return JSON.parse(source)
-  } catch {
-    return value
-  }
-}
-
-const collectReplySourceStrings = (value: unknown, depth = 0): string[] => {
-  if (depth > 5 || value === null || value === undefined) return []
-
-  if (typeof value === 'string') {
-    const trimmed = value.trim()
-    return trimmed ? [trimmed] : []
-  }
-
-  if (typeof value === 'number' || typeof value === 'boolean') {
-    return [String(value)]
-  }
-
-  if (Array.isArray(value)) {
-    return value.flatMap(item => collectReplySourceStrings(item, depth + 1))
-  }
-
-  if (typeof value === 'object') {
-    return Object.values(value as Record<string, unknown>)
-      .flatMap(item => collectReplySourceStrings(item, depth + 1))
-  }
-
-  return []
-}
-
-const extractReplyElementSourceStrings = (element: unknown): string[] => {
-  if (!element || typeof element !== 'object') return []
-
-  const payload = element as Record<string, unknown>
-  const type = String(payload.type ?? '').trim()
-
-  if (type === 'text') {
-    const text = String(payload.text ?? '').trim()
-    if (!text) return []
-
-    const parsed = tryParseStructuredString(text)
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      (parsed as Record<string, unknown>).type === 'markdown'
-    ) {
-      return collectReplySourceStrings((parsed as { data?: { content?: unknown } }).data?.content)
-    }
-
-    return collectReplySourceStrings(parsed)
-  }
-
-  if (type === 'json') {
-    return collectReplySourceStrings(tryParseStructuredString(String(payload.data ?? '').trim()))
-  }
-
-  if (type === 'markdown') {
-    return collectReplySourceStrings(payload.data)
-  }
-
-  return collectReplySourceStrings(payload)
-}
-
-const dedupeReplySourceStrings = (values: string[]): string[] => {
-  const seen = new Set<string>()
-  const result: string[] = []
-
-  for (const value of values) {
-    const normalized = value.trim()
-    if (!normalized || seen.has(normalized)) continue
-    seen.add(normalized)
-    result.push(normalized)
-  }
-
-  return result
-}
-
-const readReplySourceMessage = async (event: DetailedSummaryReplySourceEvent): Promise<string> => {
-  if (!event.replyId || !event.bot?.getMsg) return ''
-
-  try {
-    const reply = await event.bot.getMsg(event.contact, event.replyId)
-    const elements = Array.isArray((reply as { elements?: unknown[] }).elements)
-      ? (reply as { elements: unknown[] }).elements
-      : []
-
-    const sourceStrings = dedupeReplySourceStrings(
-      elements.flatMap(element => extractReplyElementSourceStrings(element))
-    )
-
-    if (sourceStrings.length > 0) {
-      return sourceStrings.join('\n')
-    }
-
-    return dedupeReplySourceStrings(collectReplySourceStrings(reply)).join('\n')
-  } catch (error) {
-    logSummaryMessage(`获取被回复消息失败，已忽略：${error instanceof Error ? error.message : String(error)}`, {
-      level: 'warn',
-      businessName: DETAILED_SUMMARY_BUSINESS_NAME
-    })
-    return ''
-  }
 }
 
 export const shouldTriggerDetailedSummaryParse = (message: string): DetailedSummaryRuntimeContext | null => {
@@ -395,7 +187,7 @@ export const shouldTriggerDetailedSummaryParse = (message: string): DetailedSumm
 }
 
 export const resolveDetailedSummaryParseContext = async (
-  event: DetailedSummaryReplySourceEvent
+  event: ReplySourceEvent
 ): Promise<DetailedSummaryRuntimeContext | null> => {
   const config = getDetailedSummaryParseConfig()
   if (!config.switch) return null
@@ -412,7 +204,7 @@ export const resolveDetailedSummaryParseContext = async (
     }
   }
 
-  const replySourceMessage = await readReplySourceMessage(event)
+  const replySourceMessage = await readReplySourceMessage(event, DETAILED_SUMMARY_BUSINESS_NAME)
   if (!replySourceMessage) return null
 
   const replyLinks = extractSummaryResolvedLinks(replySourceMessage)

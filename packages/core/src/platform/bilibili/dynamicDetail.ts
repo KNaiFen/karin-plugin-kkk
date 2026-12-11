@@ -1,4 +1,5 @@
 import type { BiliDynamicInfoUnion, Result } from '@ikenxuan/amagi'
+import { DynamicType } from '@ikenxuan/amagi'
 
 type MaybeRecord = Record<string, any>
 
@@ -64,4 +65,31 @@ export const getBilibiliDynamicDrawImages = (item: unknown): Array<Record<string
   return Array.isArray((item as MaybeRecord)?.modules?.module_dynamic?.major?.opus?.pics)
     ? (item as MaybeRecord).modules.module_dynamic.major.opus.pics
     : []
+}
+
+export const getBilibiliDynamicCommentType = (dynamicType: string): number => {
+  const mapping: Record<string, number> = {
+    [DynamicType.AV]: 1,
+    [DynamicType.DRAW]: 11,
+    [DynamicType.ARTICLE]: 12,
+    [DynamicType.LIVE_RCMD]: 17,
+    [DynamicType.FORWARD]: 17,
+    [DynamicType.WORD]: 17,
+    DYNAMIC_TYPE_COMMON_SQUARE: 17,
+    DYNAMIC_TYPE_MEDIALIST: 19
+  }
+  return mapping[dynamicType] ?? 1
+}
+
+export const getBilibiliDynamicCommentOid = (detail: unknown): string => {
+  const item = getBilibiliDynamicItem(detail)
+  switch (item?.type) {
+    case DynamicType.WORD:
+    case DynamicType.FORWARD:
+      return String(item.id_str ?? '')
+    case DynamicType.AV:
+      return String(item.modules?.module_dynamic?.major?.archive?.aid || item.basic?.rid_str || item.id_str || '')
+    default:
+      return String(item?.basic?.rid_str || item?.id_str || '')
+  }
 }

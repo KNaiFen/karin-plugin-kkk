@@ -118,10 +118,11 @@ export const wrapWithErrorHandler = <R> (
     const normalizedEvent = await injectBotToEventForPushTask(rawEvent, options.businessName)
     const shouldHandleEmoji = Boolean(rawEvent) && !isPushTask(rawEvent, options.businessName)
     const emojiManager = shouldHandleEmoji ? new EmojiReactionManager(rawEvent as Message) : undefined
+    const showProgress = options.showProgress !== false
     let processingTimer: NodeJS.Timeout | null = null
     let successTimer: NodeJS.Timeout | null = null
 
-    if (emojiManager) {
+    if (emojiManager && showProgress) {
       await emojiManager.add('EYES')
       processingTimer = setTimeout(() => {
         emojiManager.add('PROCESSING').catch(() => { })
@@ -151,7 +152,7 @@ export const wrapWithErrorHandler = <R> (
         const result = await ctx.run()
         recordFailureTraceStep('handler.success')
 
-        if (emojiManager) {
+        if (emojiManager && showProgress) {
           successTimer = setTimeout(() => {
             emojiManager.replace('PROCESSING', 'SUCCESS').catch(() => { })
           }, 1500)

@@ -3,6 +3,7 @@ import type { AdapterType, ImageElement, Message } from 'node-karin'
 import karin, { common, logger } from 'node-karin'
 
 import { cleanOldDynamicCache, douyinDB } from '@/module/db'
+import { reloadAmagiConfig } from '@/module/utils/amagiClient'
 import type { downLoadFileOptions } from '@/module/utils/Base'
 import { Base } from '@/module/utils/Base'
 import { Config } from '@/module/utils/Config'
@@ -30,7 +31,7 @@ import {
 } from './push/cookie'
 import { processFavoriteList } from './push/favorite'
 import { processLiveStream } from './push/live'
-import { processPostList } from './push/post'
+import { DOUYIN_CACHE_RETENTION_DAYS, processPostList } from './push/post'
 import { processRecommendList } from './push/recommend'
 import { type DouyinPushItem, type WillBePushList } from './push/types'
 
@@ -134,7 +135,7 @@ export class DouYinpush extends Base {
   }
 
   private reloadDouyinRuntime () {
-    this.reloadConfig()
+    reloadAmagiConfig()
     this.headers!.Cookie = Config.cookies.douyin
     douyinBaseHeaders.Cookie = Config.cookies.douyin
   }
@@ -317,7 +318,7 @@ export class DouYinpush extends Base {
     await this.syncConfigToDatabase()
 
     // 清理旧的作品缓存记录
-    const deletedCount = await cleanOldDynamicCache('douyin')
+    const deletedCount = await cleanOldDynamicCache('douyin', DOUYIN_CACHE_RETENTION_DAYS)
     if (deletedCount > 0) {
       logger.info(`已清理 ${deletedCount} 条过期的抖音作品缓存记录`)
     }
@@ -472,7 +473,13 @@ export class DouYinpush extends Base {
     logger.info(`[DouYinPush] 开始发送流程：待推送 ${dataEntries.length} 项`)
 
     for (const [awemeId, pushItem] of dataEntries) {
-      const actualAwemeId = String(pushItem.Detail_Data.aweme_id ?? pushItem.sec_uid ?? awemeId.replace(/^(post|favorite|recommend|live)_/, ''))
+      const actualAwemeId = pushItem.pushType === 'live'
+        ? pushItem.Detail_Data.room_id_str
+        : String(pushItem.Detail_Data.aweme_id ?? pushItem.sec_uid ?? awemeId.replace(/^(post|favorite|recommend)_/, ''))
+      if (!actualAwemeId) {
+        logger.warn(`[DouYinPush] 直播 ${pushItem.sec_uid} 缺少已确认的 room_id_str，跳过发送`)
+        continue
+      }
       const pushTypeLabel = pushItem.pushType === 'post' ? '作品列表' :
         pushItem.pushType === 'favorite' ? '喜欢列表' :
           pushItem.pushType === 'recommend' ? '推荐列表' : '直播'
@@ -755,7 +762,10 @@ export class DouYinpush extends Base {
           const { groupId, botId } = target
 
           try {
-            let status: { message_id?: string } = { message_id: '' }
+            // 同一群可能配置多个 Bot。前一个 Bot 成功后，同一轮也无需再发。
+            if (pushItem.pushType === 'live' && await douyinDB.isAwemePushed(actualAwemeId, pushItem.sec_uid, groupId, 'live')) continue
+            let status: { message_id?: string; messageId?: string; ambiguousDelivery?: true } = {}
+            let messageId: string | undefined
             if (!skip) {
               const Contact = karin.contactGroup(groupId)
 
@@ -778,17 +788,20 @@ export class DouYinpush extends Base {
                 summary: `查看${watermarkedImg.length}张图片消息`,
                 prompt: '抖音动态推送',
                 news: [{ text: '点击查看推送内容' }]
-              }) as { message_id?: string }
-              if (status.message_id) {
+              }) as typeof status
+              messageId = status?.message_id ?? status?.messageId
+              if (status?.ambiguousDelivery) {
+                logger.warn(`[DouYinPush] 投递回执不确定：作品 ${actualAwemeId} -> 群 ${groupId}，记录缓存以防重发`)
+              } else if (messageId) {
                 sentSuccessCount++
-                logger.info(`[DouYinPush] 发送成功：作品 ${actualAwemeId} -> 群 ${groupId}，message_id=${status.message_id}`)
+                logger.info(`[DouYinPush] 发送成功：作品 ${actualAwemeId} -> 群 ${groupId}，message_id=${messageId}`)
               } else {
                 sentNoMessageIdCount++
                 logger.warn(`[DouYinPush] 发送后未返回 message_id：作品 ${actualAwemeId} -> 群 ${groupId}，返回=${JSON.stringify(status)}`)
               }
 
               // 如果是直播推送，更新直播状态
-              if (pushItem.pushType === 'live' && 'room_data' in pushItem.Detail_Data && status.message_id) {
+              if (pushItem.pushType === 'live' && (messageId || status?.ambiguousDelivery)) {
                 try {
                   await douyinDB.updateLiveStatus(pushItem.sec_uid, true)
                 } catch (error) {
@@ -797,7 +810,7 @@ export class DouYinpush extends Base {
               }
 
               // 是否一同解析该新作品？
-              if (Config.douyin.push.parsedynamic && status.message_id) {
+              if (Config.douyin.push.parsedynamic && messageId) {
                 try {
                   const workTypeInfo = getWorkTypeInfo(Detail_Data as any)
                   logger.debug(`开始解析作品，类型为：${getWorkTypeDisplayName(workTypeInfo)}`)
@@ -810,8 +823,7 @@ export class DouYinpush extends Base {
               }
             }
 
-            // 添加作品缓存（直播不需要缓存aweme_id）
-            if (skip || (pushItem.pushType !== 'live' && status.message_id)) {
+            if (messageId || status?.ambiguousDelivery || (skip && pushItem.pushType !== 'live')) {
               await douyinDB.addAwemeCache(actualAwemeId, pushItem.sec_uid, groupId, pushItem.pushType)
               cacheWriteCount++
             }
@@ -859,10 +871,16 @@ export class DouYinpush extends Base {
           const userinfo = await this.fetchUserProfileWithFallback(sec_uid, `获取用户 ${item.remark ?? sec_uid} 主页`)
           logger.info(`[DouYinPush] 用户主页获取成功：${userinfo.data.user?.nickname ?? item.remark ?? sec_uid}，live_status=${userinfo.data.user?.live_status ?? 'unknown'}，作品数=${userinfo.data.user?.aweme_count ?? 'unknown'}，来源=${this.browserUserPageCache.has(sec_uid) ? 'browser-fallback' : 'api'}`)
 
-          const targets = item.group_id.map(groupWithBot => {
+          let targets = item.group_id.map(groupWithBot => {
             const [groupId, botId] = groupWithBot.split(':')
             return { groupId, botId }
           })
+          if (this.force && !this.e.msg?.includes('全部')) {
+            const groupId = 'groupId' in this.e ? this.e.groupId : undefined
+            targets = targets.some(target => target.groupId === groupId) && groupId
+              ? [{ groupId, botId: this.e.selfId }]
+              : []
+          }
 
           // 如果没有订阅群组，跳过该用户
           if (targets.length === 0) {
@@ -999,24 +1017,6 @@ export class DouYinpush extends Base {
 
     logger.info(`[DouYinPush] 动态列表汇总完成：待推送 ${Object.keys(willbepushlist).length} 项`)
     return willbepushlist
-  }
-
-  /**
- * 检查作品是否已经推送过
- * @param aweme_id 作品ID
- * @param sec_uid 用户sec_uid
- * @param groupIds 群组ID列表
- * @param pushType 推送类型
- * @returns 是否已经推送过
- */
-  async checkIfAlreadyPushed (aweme_id: string, sec_uid: string, groupIds: string[], pushType: string = 'post'): Promise<boolean> {
-    for (const groupId of groupIds) {
-      const isPushed = await douyinDB.isAwemePushed(aweme_id, sec_uid, groupId, pushType)
-      if (!isPushed) {
-        return false
-      }
-    }
-    return true
   }
 
   /**
@@ -1211,20 +1211,12 @@ export class DouYinpush extends Base {
 
     // 如果不是全部强制推送，需要过滤数据
     if (!this.e.msg.includes('全部')) {
-      // 获取当前群组订阅的所有抖音用户
-      const subscriptions = await douyinDB.getGroupSubscriptions(currentGroupId)
-      const subscribedUids = subscriptions.map(sub => sub.sec_uid)
-      logger.info(`[DouYinPush] 强制推送当前群订阅 ${subscriptions.length} 项`)
-
-      // 创建一个新的推送列表，只包含当前群组订阅的用户的作品
       const filteredData: WillBePushList = {}
 
-      for (const awemeId in data) {
-        // 检查该作品的用户是否被当前群组订阅
-        if (subscribedUids.includes(data[awemeId].sec_uid)) {
-          // 复制该作品到过滤后的列表，并将目标设置为当前群组
+      for (const [awemeId, pushItem] of Object.entries(data)) {
+        if (pushItem.targets.some(target => target.groupId === currentGroupId)) {
           filteredData[awemeId] = {
-            ...data[awemeId],
+            ...pushItem,
             targets: [{
               groupId: currentGroupId,
               botId: currentBotId
@@ -1318,7 +1310,7 @@ export class DouYinpush extends Base {
 */
 const skipDynamic = async (PushItem: DouyinPushItem): Promise<boolean> => {
   // 如果是直播动态，不跳过
-  if ('liveStatus' in PushItem.Detail_Data) {
+  if (PushItem.pushType === 'live') {
     return false
   }
 

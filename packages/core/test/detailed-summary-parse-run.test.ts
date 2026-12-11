@@ -1,6 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
+  tempRoot: '',
   config: {
     app: {
       detailedSummaryParse: {
@@ -76,9 +81,15 @@ vi.mock('node-karin', () => ({
   }
 }))
 
+state.tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kkk-detailed-summary-run-'))
+
 vi.mock('node-karin/root', () => ({
-  karinPathHtml: '/tmp/karin-html',
-  karinPathTemp: '/tmp/karin-temp'
+  get karinPathHtml () {
+    return path.join(state.tempRoot, 'karin-html')
+  },
+  get karinPathTemp () {
+    return path.join(state.tempRoot, 'karin-temp')
+  }
 }))
 
 vi.mock('@karinjs/md-html', () => ({
@@ -104,6 +115,10 @@ vi.mock('../src/module/detailedSummaryParse/responses', () => ({
 const { runDetailedSummaryParse } = await import('../src/module/detailedSummaryParse')
 
 describe('detailed summary parse run', () => {
+  afterAll(() => {
+    fs.rmSync(state.tempRoot, { recursive: true, force: true })
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     state.config.app.detailedSummaryParse.markdownRender.enabled = false

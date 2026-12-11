@@ -6,46 +6,15 @@ import {
   buildConfiguredRequestOptions,
   createPlainVideoTitleContext,
   downloadVideo,
-  type PlainVideoTitleContext,
-  replyPlainVideoTitle } from '@/module'
+  type PlainVideoTitleContext } from '@/module'
 import { resolveParsedPostWithCache } from '@/module/summaryParse/parsedPostCache'
 import { Config } from '@/module/utils/Config'
-import { replyAndRecordLongTaskCompletionAnchor } from '@/module/utils/LongTaskCompletionNotify'
 
-import {
-  renderExternalPostCard
-} from '../externalPostCard'
-import {
-  buildExternalPostCardFromParsedPost,
-  buildParsedPostImageReplyElements,
-  buildParsedPostInfoText,
-  buildParsedPostVideoDownloadEntries
-} from '../parsedPostAdapters'
+import { dispatchExternalPostImages, dispatchExternalPostInfo } from '../externalPostDispatch'
+import { buildParsedPostVideoDownloadEntries } from '../parsedPostAdapters'
 import { prepareParsedPostForCardRender } from '../parsedPostAssets'
 import { buildXNetworkOptions } from './request'
 import type { XIdData } from './types'
-
-type XRuntimeConfig = typeof Config & {
-  x?: {
-    sendContent?: Array<'info' | 'image' | 'video'>
-    renderCard?: {
-      enable?: boolean
-      includeImages?: boolean
-    }
-  }
-}
-
-const getSendContent = (): Array<'info' | 'image' | 'video'> => {
-  return ((Config as XRuntimeConfig).x?.sendContent ?? ['info', 'image', 'video'])
-}
-
-const getRenderCardConfig = (): { enable: boolean, includeImages: boolean } => {
-  const renderCard = (Config as XRuntimeConfig).x?.renderCard
-  return {
-    enable: renderCard?.enable !== false,
-    includeImages: renderCard?.includeImages === true
-  }
-}
 
 export class X extends Base {
   e: Message
@@ -67,38 +36,9 @@ export class X extends Base {
       url: this.data.url
     })
     const preparedPost = await prepareParsedPostForCardRender(post)
-    const title = preparedPost.title
-    const contentType = preparedPost.primaryVideo ? 'video' : preparedPost.images.length > 0 ? 'image' : 'text'
-
-    await replyPlainVideoTitle(this.e, this.plainVideoTitle, title, preparedPost.author?.name, contentType)
-
-    const sendContent = getSendContent()
-    const renderCard = getRenderCardConfig()
-    const replyImages = sendContent.includes('image') && renderCard.includeImages
-      ? await buildParsedPostImageReplyElements(preparedPost)
-      : []
-    let infoCardSent = false
-
-    if (sendContent.includes('info')) {
-      if (renderCard.enable) {
-        infoCardSent = await renderExternalPostCard(this.e, buildExternalPostCardFromParsedPost(preparedPost), {
-          extraImages: replyImages
-        })
-        if (!infoCardSent) {
-          await replyAndRecordLongTaskCompletionAnchor(this.e, buildParsedPostInfoText(preparedPost))
-        }
-      } else {
-        await replyAndRecordLongTaskCompletionAnchor(this.e, buildParsedPostInfoText(preparedPost))
-      }
-    }
-
-    if (sendContent.includes('image') && (!infoCardSent || renderCard.includeImages)) {
-      if (!infoCardSent) {
-        for (const image of await buildParsedPostImageReplyElements(preparedPost)) {
-          await replyAndRecordLongTaskCompletionAnchor(this.e, image)
-        }
-      }
-    }
+    const sendContent = Config.x?.sendContent ?? ['info', 'image', 'video']
+    const infoCardSent = await dispatchExternalPostInfo(this.e, preparedPost, this.plainVideoTitle, sendContent, Config.x?.renderCard)
+    await dispatchExternalPostImages(this.e, preparedPost, sendContent, infoCardSent)
 
     if (sendContent.includes('video')) {
       const entry = buildParsedPostVideoDownloadEntries(preparedPost)[0]

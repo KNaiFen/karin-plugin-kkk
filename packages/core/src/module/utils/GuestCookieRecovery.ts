@@ -21,7 +21,7 @@ type GuestCookieRecoveryState = {
   lastRefreshSucceeded?: boolean
 }
 
-type GuestCookieRecoveryOperationStart = Pick<GuestCookieRecoveryStatus, 'generation' | 'refreshInFlight'>
+type GuestCookieRecoveryOperationStart = Pick<GuestCookieRecoveryStatus, 'generation' | 'refreshInFlight'> & { managerRefreshAt: number }
 
 export type GuestCookieRecoveryStatus = {
   generation: number
@@ -103,6 +103,26 @@ const refreshGuestCookieForRecovery = async (
   customLogger?: Pick<typeof logger, 'warn'>,
   customRefresh?: () => Promise<boolean>
 ): Promise<boolean> => {
+  const now = Date.now()
+  if (!customRefresh) {
+    const latestManagerRefreshAt = guestCookieManager.getLastRefreshAt?.(platform) ?? 0
+    if (latestManagerRefreshAt > operationStart.managerRefreshAt) {
+      recordFailureTraceStep('guest-cookie.recovery.refresh.reuse-completed', {
+        platform,
+        latestManagerRefreshAt
+      })
+      return true
+    }
+    if (latestManagerRefreshAt > 0 && now - latestManagerRefreshAt < GUEST_COOKIE_ERROR_RECOVERY_COOLDOWN_MS) {
+      recordFailureTraceStep('guest-cookie.recovery.refresh.cooldown', {
+        platform,
+        cooldownMs: GUEST_COOKIE_ERROR_RECOVERY_COOLDOWN_MS,
+        cooldownRemainingMs: GUEST_COOKIE_ERROR_RECOVERY_COOLDOWN_MS - (now - latestManagerRefreshAt)
+      })
+      return false
+    }
+  }
+
   const current = recoveryState.get(platform)
   if (current?.inFlight) {
     recordFailureTraceStep('guest-cookie.recovery.refresh.reuse', {
@@ -127,7 +147,6 @@ const refreshGuestCookieForRecovery = async (
     return true
   }
 
-  const now = Date.now()
   if (current && now - current.lastAttemptAt < GUEST_COOKIE_ERROR_RECOVERY_COOLDOWN_MS) {
     recordFailureTraceStep('guest-cookie.recovery.refresh.cooldown', {
       platform,
@@ -212,7 +231,10 @@ export const retryWithGuestCookieRecovery = async <T>(
   } = options
 
   const outputLogger = getGuestCookieRecoveryLogger(customLogger)
-  const operationStart = getGuestCookieRecoveryStatus(platform)
+  const operationStart = {
+    ...getGuestCookieRecoveryStatus(platform),
+    managerRefreshAt: refresh ? 0 : guestCookieManager.getLastRefreshAt?.(platform) ?? 0
+  }
 
   recordFailureTraceStep('guest-cookie.recovery.operation.start', {
     platform,

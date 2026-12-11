@@ -5,43 +5,15 @@ import {
   baseHeaders,
   createPlainVideoTitleContext,
   downloadVideo,
-  type PlainVideoTitleContext,
-  replyPlainVideoTitle } from '@/module'
+  type PlainVideoTitleContext } from '@/module'
 import { resolveParsedPostWithCache } from '@/module/summaryParse/parsedPostCache'
 import { Config } from '@/module/utils/Config'
-import { replyAndRecordLongTaskCompletionAnchor } from '@/module/utils/LongTaskCompletionNotify'
 
-import { renderExternalPostCard } from '../externalPostCard'
-import {
-  buildExternalPostCardFromParsedPost,
-  buildParsedPostImageReplyElements,
-  buildParsedPostInfoText,
-  buildParsedPostVideoDownloadEntries
-} from '../parsedPostAdapters'
+import { dispatchExternalPostImages, dispatchExternalPostInfo } from '../externalPostDispatch'
+import { buildParsedPostVideoDownloadEntries } from '../parsedPostAdapters'
 import type { ZhihuIdData } from './types'
 
-type ZhihuRuntimeConfig = typeof Config & {
-  zhihu?: {
-    sendContent?: string[]
-    renderCard?: {
-      enable?: boolean
-      includeImages?: boolean
-    }
-  }
-}
 type ZhihuCookieConfig = typeof Config.cookies & { zhihu?: string }
-
-const getSendContent = (): string[] => {
-  return ((Config as ZhihuRuntimeConfig).zhihu?.sendContent ?? ['info', 'image', 'video'])
-}
-
-const getRenderCardConfig = (): { enable: boolean, includeImages: boolean } => {
-  const renderCard = (Config as ZhihuRuntimeConfig).zhihu?.renderCard
-  return {
-    enable: renderCard?.enable !== false,
-    includeImages: renderCard?.includeImages === true
-  }
-}
 
 const getZhihuCookie = (): string => {
   return ((Config.cookies as ZhihuCookieConfig).zhihu ?? '').trim()
@@ -71,41 +43,9 @@ export class Zhihu extends Base {
       platform: 'zhihu',
       url: this.data.url
     })
-    await replyPlainVideoTitle(
-      this.e,
-      this.plainVideoTitle,
-      post.title,
-      post.author?.name,
-      post.primaryVideo ? 'video' : post.images.length > 0 ? 'image' : 'text'
-    )
-
-    const sendContent = getSendContent()
-    const renderCard = getRenderCardConfig()
-    const replyImages = sendContent.includes('image') && renderCard.includeImages
-      ? await buildParsedPostImageReplyElements(post)
-      : []
-    let infoCardSent = false
-
-    if (sendContent.includes('info')) {
-      if (renderCard.enable) {
-        infoCardSent = await renderExternalPostCard(this.e, buildExternalPostCardFromParsedPost(post), {
-          extraImages: replyImages
-        })
-        if (!infoCardSent) {
-          await replyAndRecordLongTaskCompletionAnchor(this.e, buildParsedPostInfoText(post))
-        }
-      } else {
-        await replyAndRecordLongTaskCompletionAnchor(this.e, buildParsedPostInfoText(post))
-      }
-    }
-
-    if (sendContent.includes('image') && (!infoCardSent || renderCard.includeImages)) {
-      if (!infoCardSent) {
-        for (const image of await buildParsedPostImageReplyElements(post)) {
-          await replyAndRecordLongTaskCompletionAnchor(this.e, image)
-        }
-      }
-    }
+    const sendContent = Config.zhihu?.sendContent ?? ['info', 'image', 'video']
+    const infoCardSent = await dispatchExternalPostInfo(this.e, post, this.plainVideoTitle, sendContent, Config.zhihu?.renderCard)
+    await dispatchExternalPostImages(this.e, post, sendContent, infoCardSent)
 
     if (sendContent.includes('video')) {
       if ((post.raw.detail as { richContent?: { lensIds?: string[]; videos?: unknown[] } } | undefined)?.richContent?.lensIds?.length &&

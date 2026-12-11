@@ -11,6 +11,8 @@ export interface ErrorHandlerOptions {
    * 业务名称，用于错误报告
    */
   businessName: string
+  /** 前置步骤可关闭进度和成功表情，由接手的处理器更新状态 */
+  showProgress?: boolean
   /**
    * 自定义错误处理函数
    * @param error - 捕获的错误对象

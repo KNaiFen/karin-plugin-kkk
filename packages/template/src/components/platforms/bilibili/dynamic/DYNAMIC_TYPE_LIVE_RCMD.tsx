@@ -108,7 +108,7 @@ export const BilibiliLiveDynamic: React.FC<Omit<BilibiliLiveDynamicProps, 'templ
       className='relative overflow-hidden'
       style={{ backgroundColor: bgColor, minHeight: '1860px' }}
     >
-      <div className='absolute inset-0 pointer-events-none'>
+      <div className='absolute inset-0 pointer-events-none' data-page-ignore>
         <div
           className='absolute rounded-full w-7xl h-260 -top-40 -left-34 blur-[130px]'
           style={{
@@ -129,7 +129,7 @@ export const BilibiliLiveDynamic: React.FC<Omit<BilibiliLiveDynamicProps, 'templ
         />
       </div>
 
-      <div className='absolute inset-0 pointer-events-none' style={{ opacity: isDark ? 0.09 : 0.11 }}>
+      <div className='absolute inset-0 pointer-events-none' data-page-ignore style={{ opacity: isDark ? 0.09 : 0.11 }}>
         <svg className='w-full h-full' xmlns='http://www.w3.org/2000/svg'>
           <filter id='livePosterNoise' x='0%' y='0%' width='100%' height='100%'>
             <feTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='1' stitchTiles='stitch' result='noise' />
@@ -144,7 +144,7 @@ export const BilibiliLiveDynamic: React.FC<Omit<BilibiliLiveDynamicProps, 'templ
         </svg>
       </div>
 
-      <div className='absolute top-30 right-14 pointer-events-none select-none opacity-[0.035]'>
+      <div className='absolute top-30 right-14 pointer-events-none select-none opacity-[0.035]' data-page-ignore>
         <div
           className='text-[220px] font-black tracking-tighter leading-none'
           style={{ color: deepColor }}
@@ -159,7 +159,7 @@ export const BilibiliLiveDynamic: React.FC<Omit<BilibiliLiveDynamicProps, 'templ
         </div>
       </div>
 
-      <div className='absolute inset-0 pointer-events-none overflow-hidden'>
+      <div className='absolute inset-0 pointer-events-none overflow-hidden' data-page-ignore>
         {/* <div className='absolute top-20 right-18 grid grid-cols-4 gap-3 opacity-40'>
           <div className='h-3 w-3 rounded-full' style={{ backgroundColor: accentColor }} />
           <div className='h-3 w-3 rounded-full' style={{ backgroundColor: primaryColor }} />
@@ -264,7 +264,7 @@ export const BilibiliLiveDynamic: React.FC<Omit<BilibiliLiveDynamicProps, 'templ
       </div>
 
       <div className='relative z-10 flex h-full flex-col px-16 pt-14 pb-12'>
-        <div className='mb-10 flex items-start justify-between gap-10'>
+        <div className='mb-10 flex items-start justify-between gap-10' data-page-avoid-split>
           <div className='flex flex-col gap-5'>
             <div
               className='inline-flex items-center gap-4 text-[22px] font-black tracking-[0.28em] uppercase'
@@ -289,7 +289,7 @@ export const BilibiliLiveDynamic: React.FC<Omit<BilibiliLiveDynamicProps, 'templ
           </div>
         </div>
 
-        <div className='mb-12'>
+        <div className='mb-12' data-page-avoid-split>
           <div className='grid grid-cols-12 gap-8 items-center'>
             <div className='col-span-7 flex min-w-0 items-center gap-6'>
               <div className='relative shrink-0'>
@@ -369,8 +369,8 @@ export const BilibiliLiveDynamic: React.FC<Omit<BilibiliLiveDynamicProps, 'templ
         </div>
 
         {data.image_url && (
-          <div className='relative mb-18 overflow-hidden rounded-[36px]'>
-            <div className='overflow-hidden rounded-[36px]'>
+          <div className='relative mb-18 overflow-hidden rounded-[36px]' data-page-avoid-split>
+            <div className='overflow-hidden rounded-[36px]' data-page-avoid-split>
               <EnhancedImage
                 src={data.image_url}
                 alt='直播封面'
@@ -412,6 +412,7 @@ export const BilibiliLiveDynamic: React.FC<Omit<BilibiliLiveDynamicProps, 'templ
         )}
 
         <div className='mb-12 font-black leading-normal tracking-[-0.045em] whitespace-pre-wrap text-foreground select-text'
+          data-page-block
           style={{
             color: deepColor,
             fontSize: `${liveTitleFontSize}px`,
@@ -428,7 +429,7 @@ export const BilibiliLiveDynamic: React.FC<Omit<BilibiliLiveDynamicProps, 'templ
           })}
         </div>
 
-        <div className='mt-6 grid min-h-115 grid-cols-12 gap-10 items-end'>
+        <div className='mt-6 grid min-h-115 grid-cols-12 gap-10 items-end' data-page-avoid-split>
           <div className='col-span-7 self-start pb-18'>
             <div
               className='font-black leading-[1.08] tracking-[-0.02em] select-text'

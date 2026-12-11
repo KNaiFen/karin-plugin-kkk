@@ -1,7 +1,7 @@
 import type { HelpProps, MenuGroup, MenuItem } from '@kkk/template-contracts'
 import React from 'react'
 
-import { resolveIcon } from '../../common/iconRegistry'
+import { DEFAULT_FALLBACK_ICON, resolveIcon } from '../../common/iconRegistry'
 import { DefaultLayout } from '../../layouts/DefaultLayout'
 
 /**
@@ -9,8 +9,8 @@ import { DefaultLayout } from '../../layouts/DefaultLayout'
  * @param icon - 图标：可以是字符串或带颜色的对象
  * @returns React 图标组件类型
  */
-const getIconForItem = (icon?: MenuItem['icon']): React.ComponentType<any> => {
-  if (!icon) return resolveIcon('ph:question-fill')
+const getIconForItem = (icon?: MenuItem['icon']) => {
+  if (!icon) return DEFAULT_FALLBACK_ICON
   const name = typeof icon === 'string' ? icon : icon.name
   return resolveIcon(name)
 }
@@ -29,7 +29,7 @@ const MenuItemComponent: React.FC<{
   const iconColor = typeof item.icon === 'object' && item.icon?.color ? item.icon.color : themeColor
 
   return (
-    <div className="flex flex-row gap-8 py-2 relative">
+    <div className="flex flex-row gap-8 py-2 relative" data-page-avoid-split>
       <div className="pt-2 shrink-0 relative">
         <IconComponent
           className="w-16 h-16 relative z-10 text-foreground"
@@ -61,7 +61,7 @@ const MenuGroupComponent: React.FC<{
   return (
     <div className="relative py-8">
       {/* 分组标题 */}
-      <div className="flex items-center gap-6 mb-16">
+      <div className="flex items-center gap-6 mb-16" data-page-keep-with-next>
         <div 
           className="w-3 h-16 rounded-full"
           style={{ backgroundColor: themeColor }}
@@ -83,8 +83,8 @@ const MenuGroupComponent: React.FC<{
 
       {group.subGroups?.map((sub, i) => (
         <div key={i} className="mt-20 relative">
-          <h3 className="m-0 mb-10 text-3xl font-bold tracking-wide uppercase opacity-60 flex items-center gap-4 text-foreground">
-            <div className="w-2 h-2 rounded-full bg-current" />
+          <h3 className="m-0 mb-10 text-3xl font-bold tracking-wide uppercase opacity-60 flex items-center gap-4 text-foreground" data-page-keep-with-next>
+            <span className="w-2 h-2 rounded-full bg-current" />
             {sub.title}
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-24 gap-y-16">

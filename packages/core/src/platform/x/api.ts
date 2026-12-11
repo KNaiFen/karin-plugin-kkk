@@ -171,10 +171,16 @@ const parseStatus = (
 
   const legacy = tweet.legacy ?? {}
   const mediaList = Array.isArray(legacy.extended_entities?.media) ? legacy.extended_entities.media : []
-  const images = mediaList
-    .filter((media: Record<string, any>) => media?.type === 'photo')
-    .map((media: Record<string, any>) => normalizeImageUrl(media.media_url_https))
-    .filter(Boolean)
+  const images: string[] = []
+  const seenMedia = new Set<string>()
+  for (const media of mediaList) {
+    if (media?.type !== 'photo') continue
+    const url = normalizeImageUrl(media.media_url_https)
+    const key = toTrimmedString(media.id_str) || url
+    if (!url || seenMedia.has(key)) continue
+    seenMedia.add(key)
+    images.push(url)
+  }
 
   const video = mediaList
     .map((media: Record<string, any>) => pickBestVideo(media))

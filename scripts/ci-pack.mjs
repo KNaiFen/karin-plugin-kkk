@@ -5,6 +5,13 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+export const execNpm = (args, options = {}) => {
+  if (process.platform === 'win32') {
+    return execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npm', ...args], options)
+  }
+  return execFileSync('npm', args, options)
+}
+
 export const parsePackResult = (json) => {
   const result = JSON.parse(json)
   const packs = Array.isArray(result) ? result : Object.values(result)
@@ -67,7 +74,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const core = fileURLToPath(new URL('../packages/core/', import.meta.url))
   const directory = mkdtempSync(path.join(tmpdir(), 'kkk-ci-pack-'))
   try {
-    const pack = parsePackResult(execFileSync('npm', ['pack', '--json', '--pack-destination', directory], {
+    const pack = parsePackResult(execNpm(['pack', '--json', '--pack-destination', directory], {
       cwd: core, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024
     }))
     console.log(JSON.stringify(verifyTarball(pack, directory), null, 2))

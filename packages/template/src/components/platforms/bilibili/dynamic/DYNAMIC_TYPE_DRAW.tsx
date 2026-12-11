@@ -39,7 +39,7 @@ const BilibiliDynamicContent: React.FC<BilibiliDynamicContentProps> = (props) =>
       <div className='flex flex-col px-20 w-full leading-relaxed'>
         {/* 标题 */}
         {props.title && (
-          <div className='mb-8'>
+          <div className='mb-8' data-page-keep-with-next>
             <h2 className='text-[72px] font-bold leading-[1.4] text-foreground select-text'>
               {props.title}
             </h2>
@@ -49,6 +49,7 @@ const BilibiliDynamicContent: React.FC<BilibiliDynamicContentProps> = (props) =>
         <div className='relative items-center text-5xl tracking-wider wrap-break-word text-foreground'>
           <div
             className='text-[60px] tracking-[0.5px] leading-[1.6] whitespace-pre-wrap text-foreground select-text'
+            data-page-block
             style={{
               wordBreak: 'break-word',
               overflowWrap: 'break-word'
@@ -91,7 +92,7 @@ const BilibiliDynamicContent: React.FC<BilibiliDynamicContentProps> = (props) =>
                 ].filter(Boolean).join(' ')
 
                 return (
-                  <div key={index} className={cornerClasses}>
+                  <div key={index} className={cornerClasses} data-page-avoid-split>
                     <EnhancedImage
                       src={img.image_src}
                       alt={`图片${index + 1}`}
@@ -113,7 +114,7 @@ const BilibiliDynamicContent: React.FC<BilibiliDynamicContentProps> = (props) =>
                   .map((img, arrayIndex) => {
                     const originalIndex = arrayIndex * 2
                     return (
-                      <div key={originalIndex} className='overflow-hidden rounded-3xl shadow-medium'>
+                      <div key={originalIndex} className='overflow-hidden rounded-3xl shadow-medium' data-page-avoid-split>
                         <EnhancedImage
                           src={img.image_src}
                           alt={`图片${originalIndex + 1}`}
@@ -130,7 +131,7 @@ const BilibiliDynamicContent: React.FC<BilibiliDynamicContentProps> = (props) =>
                   .map((img, arrayIndex) => {
                     const originalIndex = arrayIndex * 2 + 1
                     return (
-                      <div key={originalIndex} className='overflow-hidden rounded-3xl shadow-medium'>
+                      <div key={originalIndex} className='overflow-hidden rounded-3xl shadow-medium' data-page-avoid-split>
                         <EnhancedImage
                           src={img.image_src}
                           alt={`图片${originalIndex + 1}`}
@@ -147,7 +148,7 @@ const BilibiliDynamicContent: React.FC<BilibiliDynamicContentProps> = (props) =>
           {layoutType === 'vertical' && (
             props.image_url.map((img, index) => (
               <React.Fragment key={index}>
-                <div className='flex flex-col items-center'>
+                <div className='flex flex-col items-center' data-page-avoid-split>
                   <div className='flex overflow-hidden flex-col flex-1 items-center rounded-4xl shadow-large'>
                     <EnhancedImage
                       src={img.image_src}

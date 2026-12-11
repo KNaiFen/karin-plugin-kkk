@@ -538,6 +538,9 @@ export const runDiagnosticSimulateHandlerByUrl = async (
   platform: DiagnosticParseByUrlPlatform,
   payload: DiagnosticRequestPayload
 ) => {
+  if (platform !== 'douyin') {
+    throw new DiagnosticInputError(`平台 ${platform} 暂未支持 handler 回放诊断`)
+  }
   const descriptor = diagnosticDescriptors[platform]
   const input = normalizeInput(payload)
   if (!input) {
@@ -555,15 +558,8 @@ export const runDiagnosticSimulateHandlerByUrl = async (
   const rawIdData = await descriptor.resolveIdData(extractedUrl)
   const getIdMs = Date.now() - idStartedAt
 
-  let simulation: DiagnosticSimulationSummary
   const simulateStartedAt = Date.now()
-  switch (platform) {
-    case 'douyin':
-      simulation = await runDouyinHandlerSimulation(rawIdData)
-      break
-    default:
-      throw new Error(`平台 ${platform} 暂未支持 handler 回放诊断`)
-  }
+  const simulation = await runDouyinHandlerSimulation(rawIdData)
   const simulateMs = Date.now() - simulateStartedAt
 
   return {

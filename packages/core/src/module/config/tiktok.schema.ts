@@ -6,30 +6,17 @@ import { $not, $or, $var } from './schema'
 
 export const tiktokConfigSchema: SectionSchema = {
   key: 'tiktok',
-  title: 'TikTok 相关',
+  title: 'TikTok',
   subtitle: '此处为 TikTok 视频解析设置',
   fields: [
+    { type: 'divider', title: '基础解析与优先级' },
     {
       key: 'switch',
       type: 'switch',
       label: '解析开关',
       description: 'TikTok 解析开关，此开关为单独开关'
     },
-    { type: 'divider', title: '解析优先级设置' },
-    {
-      key: 'videoTool',
-      type: 'switch',
-      label: '默认解析',
-      description: 'TikTok 默认解析，即识别最高优先级；不受「插件应用相关」里的全局默认解析影响，修改后重启生效'
-    },
-    {
-      key: 'priority',
-      type: 'input',
-      inputType: 'number',
-      label: '自定义优先级',
-      description: 'TikTok 自定义优先级，「默认解析」关闭后才会生效。修改后重启生效',
-      disabled: $var('videoTool')
-    },
+    { type: 'divider', title: '纯链接补发标题' },
     {
       key: 'plainTitleReply.switch',
       type: 'switch',
@@ -48,7 +35,22 @@ export const tiktokConfigSchema: SectionSchema = {
         { label: '视频', value: 'video' }
       ]
     },
-    { type: 'divider', title: 'TikTok 专用代理配置（可选）' },
+    { type: 'divider', title: '解析优先级（进阶，重启生效）' },
+    {
+      key: 'videoTool',
+      type: 'switch',
+      label: '默认解析',
+      description: 'TikTok 默认解析，即识别最高优先级；不受「插件全局设置」里的全局默认解析影响，修改后重启生效'
+    },
+    {
+      key: 'priority',
+      type: 'input',
+      inputType: 'number',
+      label: '自定义优先级',
+      description: 'TikTok 自定义优先级，「默认解析」关闭后才会生效。修改后重启生效',
+      disabled: $var('videoTool')
+    },
+    { type: 'divider', title: 'TikTok 专用代理（可选）' },
     {
       key: 'proxy.switch',
       type: 'switch',

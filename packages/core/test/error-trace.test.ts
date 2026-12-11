@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   formatFailureTraceTime,
@@ -16,6 +16,7 @@ import {
 const tempDirs: string[] = []
 
 afterEach(() => {
+  vi.useRealTimers()
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()
     if (dir) {
@@ -202,6 +203,32 @@ describe('error trace persistence', () => {
     expect(second).toBeTruthy()
     expect(first).not.toBe(second)
     expect(first).toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  })
+
+  it.each([-60_000, 60_000])('measures handler duration with a message clock offset of %d ms', async offset => {
+    const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kkk-error-trace-'))
+    tempDirs.push(outputDir)
+    const handlerStartedAt = new Date('2026-07-23T08:00:00.000Z')
+    const messageTime = handlerStartedAt.getTime() + offset
+    const startedAt = formatFailureTraceTime(new Date(messageTime))
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(handlerStartedAt)
+
+    const filePath = await runWithFailureTraceContext({
+      businessName: '引用解析',
+      event: { time: messageTime }
+    }, () => {
+      vi.setSystemTime(handlerStartedAt.getTime() + 1250)
+      return persistFailureTrace({ error: new Error('读取失败'), outputDir })
+    })
+
+    const payload = JSON.parse(fs.readFileSync(filePath!, 'utf8'))
+    const indexDir = path.join(outputDir, 'diagnostics')
+    const [indexFile] = fs.readdirSync(indexDir)
+    const index = JSON.parse(fs.readFileSync(path.join(indexDir, indexFile), 'utf8'))
+    expect(payload).toMatchObject({ startedAt, event: { time: messageTime } })
+    expect(path.basename(filePath!)).toBe(`${startedAt.replace(/:/g, '-')}_引用解析_${payload.traceId}.json`)
+    expect(index).toMatchObject({ durationMs: 1250, traceId: payload.traceId })
   })
 
   it('persists sanitized nested error causes for adapter failures', () => {

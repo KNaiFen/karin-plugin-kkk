@@ -6,21 +6,15 @@ import { $includes, $ne, $not, $or } from './schema'
 
 export const douyinConfigSchema: SectionSchema = {
   key: 'douyin',
-  title: '抖音相关',
+  title: '抖音',
   subtitle: '此处为抖音相关的用户偏好设置',
   fields: [
+    { type: 'divider', title: '基础解析与内容输出' },
     {
       key: 'switch',
       type: 'switch',
       label: '解析开关',
       description: '抖音解析开关，此开关为单独开关'
-    },
-    {
-      key: 'tip',
-      type: 'switch',
-      label: '解析提示',
-      description: '抖音解析提示，发送提示信息："检测到抖音链接，开始解析"',
-      disabled: $not('switch')
     },
     {
       key: 'sendContent',
@@ -35,6 +29,55 @@ export const douyinConfigSchema: SectionSchema = {
         { label: '视频文件', value: 'video', description: '对视频作品和直播片段有效' }
       ]
     },
+    {
+      key: 'sendGraphicBgm',
+      type: 'switch',
+      label: '发送图文背景音频（语音）',
+      description: '解析抖音图集/图文作品时，若作品包含背景音乐，是否额外以语音消息发送（不影响 Live Photo 合成视频的配乐）',
+      disabled: $not('switch')
+    },
+    { type: 'divider', title: '标题与信息卡片' },
+    {
+      key: 'videoInfoMode',
+      type: 'radio',
+      label: '视频信息返回形式',
+      disabled: $not('switch'),
+      options: [
+        { label: '图片模式', value: 'image' },
+        { label: '文本模式', value: 'text' }
+      ]
+    },
+    {
+      key: 'displayContent',
+      type: 'checkbox',
+      label: '视频信息的内容',
+      description: '若什么都不选，则不会返回任何视频相关信息',
+      orientation: 'horizontal',
+      disabled: $or($not('switch'), $ne('videoInfoMode', 'text')),
+      options: [
+        { label: '封面', value: 'cover' },
+        { label: '标题', value: 'title' },
+        { label: '作者', value: 'author' },
+        { label: '视频统计信息', value: 'stats' }
+      ]
+    },
+    {
+      key: 'longTitleFullText',
+      type: 'switch',
+      label: '长标题发送全文',
+      description: '主动解析非文章、非直播作品时，标题超过配置阈值后，图片模式渲染全文卡，文本模式直接发送全文',
+      disabled: $not('switch')
+    },
+    {
+      key: 'longTitleFullTextThreshold',
+      type: 'input',
+      inputType: 'number',
+      label: '长标题触发字数',
+      description: '按 Unicode 字素计算，标题长度大于该值时触发，默认 25',
+      disabled: $or($not('switch'), $not('longTitleFullText')),
+      rules: [{ min: 1, max: 10000 }]
+    },
+    { type: 'divider', title: '纯链接补发标题' },
     {
       key: 'plainTitleReply.switch',
       type: 'switch',
@@ -56,90 +99,8 @@ export const douyinConfigSchema: SectionSchema = {
         { label: '直播', value: 'live' }
       ]
     },
-    { type: 'divider', title: '评论详情设置' },
-    {
-      key: 'numcomment',
-      type: 'input',
-      inputType: 'number',
-      label: '评论解析数量',
-      disabled: $or($not('switch'), $not($includes('sendContent', 'comment'))),
-      rules: [{ min: 1 }]
-    },
-    {
-      key: 'subCommentLimit',
-      type: 'input',
-      inputType: 'number',
-      label: '次级评论解析数量',
-      description: '次级评论解析数量，当前逻辑不仅无法判断请求的来的评论的嵌套深度，而且「次级评论解析深度」会限制嵌套深度，超过深度的评论会被截断',
-      disabled: $or($not('switch'), $not($includes('sendContent', 'comment'))),
-      rules: [{ min: 1, max: 20 }]
-    },
-    {
-      key: 'subCommentDepth',
-      type: 'input',
-      inputType: 'number',
-      label: '次级评论嵌套深度',
-      description: '限制评论树的最大嵌套层数',
-      disabled: $or($not('switch'), $not($includes('sendContent', 'comment'))),
-      rules: [{ min: 1, max: 6 }]
-    },
-    {
-      key: 'realCommentCount',
-      type: 'switch',
-      label: '显示真实评论数',
-      description: '开启后显示作品的真实评论数，关闭后显示本次解析到的数量',
-      disabled: $or($not('switch'), $not($includes('sendContent', 'comment')))
-    },
-    {
-      key: 'commentImageCollection',
-      type: 'switch',
-      label: '是否收集评论区的图片',
-      description: '开启后将收集评论区的图片，以合并转发的形式返回',
-      disabled: $or($not('switch'), $not($includes('sendContent', 'comment')))
-    },
-    { type: 'divider', title: '渲染与画质设置' },
-    {
-      key: 'textMode',
-      type: 'switch',
-      label: '文本模式',
-      description: '解析信息直接输出文本，关闭时渲染为图片',
-      disabled: $not('switch')
-    },
-    {
-      key: 'liveImageMergeMode',
-      type: 'radio',
-      label: '合辑 Live 图 BGM 合并方式',
-      orientation: 'horizontal',
-      disabled: $not('switch'),
-      options: [
-        { label: '连续', value: 'continuous', description: 'BGM 接续播放，结束后自动循环' },
-        { label: '独立', value: 'independent', description: '每张图 BGM 从头开始' }
-      ]
-    },
-    {
-      key: 'liveRecordSeconds',
-      type: 'input',
-      inputType: 'number',
-      label: '直播录制时长（秒）',
-      description: '解析直播间时录制直播片段的时长，仅在发送内容包含「视频文件」时生效',
-      disabled: $or($not('switch'), $not($includes('sendContent', 'video'))),
-      rules: [{ min: 1, max: 120 }]
-    },
-    {
-      key: 'liveQuality',
-      type: 'radio',
-      label: '直播清晰度',
-      description: '抖音直播拉流清晰度，auto 会优先选择最高可用清晰度，不可用时自动回退',
-      orientation: 'horizontal',
-      disabled: $or($not('switch'), $not($includes('sendContent', 'video'))),
-      options: [
-        { label: '自动', value: 'auto' },
-        { label: '超清', value: 'FULL_HD1' },
-        { label: '高清', value: 'HD1' },
-        { label: '标清', value: 'SD1' },
-        { label: '流畅', value: 'SD2' }
-      ]
-    },
+    { type: 'divider', title: '画质、直播与评论' },
+    { type: 'divider', title: '视频与直播画质' },
     {
       key: 'videoQuality',
       type: 'radio',
@@ -166,61 +127,68 @@ export const douyinConfigSchema: SectionSchema = {
       rules: [{ min: 1, max: 20000 }]
     },
     {
-      key: 'videoInfoMode',
+      key: 'liveQuality',
       type: 'radio',
-      label: '视频信息返回形式',
-      disabled: $not('switch'),
+      label: '直播清晰度',
+      description: '抖音直播拉流清晰度，auto 会优先选择最高可用清晰度，不可用时自动回退',
+      orientation: 'horizontal',
+      disabled: $or($not('switch'), $not($includes('sendContent', 'video'))),
       options: [
-        { label: '图片模式', value: 'image' },
-        { label: '文本模式', value: 'text' }
+        { label: '自动', value: 'auto' },
+        { label: '超清', value: 'FULL_HD1' },
+        { label: '高清', value: 'HD1' },
+        { label: '标清', value: 'SD1' },
+        { label: '流畅', value: 'SD2' }
       ]
     },
     {
-      key: 'longTitleFullText',
-      type: 'switch',
-      label: '长标题发送全文',
-      description: '主动解析非文章、非直播作品时，标题超过配置阈值后，图片模式渲染全文卡，文本模式直接发送全文',
-      disabled: $not('switch')
-    },
-    {
-      key: 'longTitleFullTextThreshold',
+      key: 'liveRecordSeconds',
       type: 'input',
       inputType: 'number',
-      label: '长标题触发字数',
-      description: '按 Unicode 字素计算，标题长度大于该值时触发，默认 25',
-      disabled: $or($not('switch'), $not('longTitleFullText')),
-      rules: [{ min: 1, max: 10000 }]
+      label: '直播录制时长（秒）',
+      description: '解析直播间时录制直播片段的时长，仅在发送内容包含「视频文件」时生效',
+      disabled: $or($not('switch'), $not($includes('sendContent', 'video'))),
+      rules: [{ min: 1, max: 120 }]
     },
+    { type: 'divider', title: 'Live 图配乐' },
     {
-      key: 'displayContent',
-      type: 'checkbox',
-      label: '视频信息的内容',
-      description: '若什么都不选，则不会返回任何视频相关信息',
-      orientation: 'horizontal',
-      disabled: $or($not('switch'), $ne('videoInfoMode', 'text')),
-      options: [
-        { label: '封面', value: 'cover' },
-        { label: '标题', value: 'title' },
-        { label: '作者', value: 'author' },
-        { label: '视频统计信息', value: 'stats' }
-      ]
-    },
-    { type: 'divider', title: '权限设置' },
-    {
-      key: 'loginPerm',
+      key: 'liveImageMergeMode',
       type: 'radio',
-      label: '谁可以触发扫码登录',
-      description: '修改后需重启',
+      label: '合辑 Live 图 BGM 合并方式',
       orientation: 'horizontal',
+      disabled: $not('switch'),
       options: [
-        { label: '所有人', value: 'all' },
-        { label: '管理员', value: 'admin' },
-        { label: '主人', value: 'master' },
-        { label: '群主', value: 'group.owner' },
-        { label: '群管理员', value: 'group.admin' }
+        { label: '连续', value: 'continuous', description: 'BGM 接续播放，结束后自动循环' },
+        { label: '独立', value: 'independent', description: '每张图 BGM 从头开始' }
       ]
     },
-    { type: 'divider', title: '弹幕烧录相关' },
+    { type: 'divider', title: '评论详情' },
+    {
+      key: 'numcomment',
+      type: 'input',
+      inputType: 'number',
+      label: '评论解析数量',
+      disabled: $or($not('switch'), $not($includes('sendContent', 'comment'))),
+      rules: [{ min: 1 }]
+    },
+    {
+      key: 'subCommentLimit',
+      type: 'input',
+      inputType: 'number',
+      label: '次级评论解析数量',
+      description: '每条评论最多请求的次级评论数量',
+      disabled: $or($not('switch'), $not($includes('sendContent', 'comment'))),
+      rules: [{ min: 1, max: 20 }]
+    },
+    {
+      key: 'commentImageCollection',
+      type: 'switch',
+      label: '是否收集评论区的图片',
+      description: '开启后将收集评论区的图片，以合并转发的形式返回',
+      disabled: $or($not('switch'), $not($includes('sendContent', 'comment')))
+    },
+    { type: 'divider', title: '弹幕烧录与扫码权限' },
+    { type: 'divider', title: '弹幕烧录' },
     {
       key: 'burnDanmaku',
       type: 'switch',
@@ -290,7 +258,22 @@ export const douyinConfigSchema: SectionSchema = {
         { label: 'AV1', value: 'av1' }
       ]
     },
-    { type: 'divider', title: '抖音推送相关' },
+    { type: 'divider', title: '登录权限' },
+    {
+      key: 'loginPerm',
+      type: 'radio',
+      label: '谁可以触发扫码登录',
+      description: '修改后需重启',
+      orientation: 'horizontal',
+      options: [
+        { label: '所有人', value: 'all' },
+        { label: '管理员', value: 'admin' },
+        { label: '主人', value: 'master' },
+        { label: '群主', value: 'group.owner' },
+        { label: '群管理员', value: 'group.admin' }
+      ]
+    },
+    { type: 'divider', title: '定时推送设置' },
     {
       key: 'push.switch',
       type: 'switch',
@@ -333,6 +316,7 @@ export const douyinConfigSchema: SectionSchema = {
       disabled: $not('push.switch'),
       rules: [{ min: 0, max: 3600 }]
     },
+    { type: 'divider', title: '推送内容与画质' },
     {
       key: 'push.parsedynamic',
       type: 'switch',

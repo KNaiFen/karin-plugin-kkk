@@ -9,7 +9,7 @@ import type { DouyinPushItem } from './types'
  * 检测用户是否开播，如果开播则推送
  * @returns 返回需要推送的直播项（如果有）
  */
-export async function processLiveStream(
+export async function processLiveStream (
   sec_uid: string,
   userinfo: any,
   item: any,
@@ -40,6 +40,7 @@ export async function processLiveStream(
 
     if (!UserInfoData.data.user?.live_status || UserInfoData.data.user.live_status !== 1) {
       logger.warn(`[DouYinPush] ${UserInfoData?.data?.user?.nickname ?? item.remark ?? sec_uid} 二次确认未在直播，跳过直播推送`)
+      if (liveStatus.living) await douyinDB.updateLiveStatus(sec_uid, false)
       return null
     }
     
@@ -72,6 +73,12 @@ export async function processLiveStream(
       return null
     }
 
+    const pendingTargets = []
+    for (const target of targets) {
+      if (!await douyinDB.isAwemePushed(roomId, sec_uid, target.groupId, pushType)) pendingTargets.push(target)
+    }
+    if (pendingTargets.length === 0) return null
+
     logger.info(`[DouYinPush] 用户 ${item.remark ?? sec_uid} 直播间信息存在，准备获取 room_id=${roomId}，web_rid=${webRid}`)
     const liveInfo = await fetchWithRetry<any>(
       () => amagi.douyin.fetcher.fetchLiveRoomInfo({
@@ -83,31 +90,26 @@ export async function processLiveStream(
     )
     logger.info(`[DouYinPush] 用户 ${item.remark ?? sec_uid} 直播间接口获取成功`)
 
-    // 如果之前没有直播，现在开播了，需要推送
-    if (!liveStatus.living) {
-      logger.info(`用户 ${item.remark ?? sec_uid} 开播了`)
-
-      return {
-        remark: item.remark,
-        sec_uid,
-        create_time: Date.now(),
-        targets,
-        pushType,
-        Detail_Data: {
-          user_info: UserInfoData,
-          room_data,
-          live_data: liveInfo,
-          liveStatus: {
-            liveStatus: 'open',
-            isChanged: true,
-            isliving: true
-          }
-        },
-        avatar_img: 'https://p3-pc.douyinpic.com/aweme/1080x1080/' + userinfo.data.user.avatar_larger.uri,
-        living: true
-      }
+    return {
+      remark: item.remark,
+      sec_uid,
+      create_time: Date.now(),
+      targets: pendingTargets,
+      pushType,
+      Detail_Data: {
+        user_info: UserInfoData,
+        room_data,
+        live_data: liveInfo,
+        room_id_str: roomId,
+        liveStatus: {
+          liveStatus: 'open',
+          isChanged: !liveStatus.living,
+          isliving: true
+        }
+      },
+      avatar_img: 'https://p3-pc.douyinpic.com/aweme/1080x1080/' + userinfo.data.user.avatar_larger.uri,
+      living: true
     }
-    logger.info(`[DouYinPush] 用户 ${item.remark ?? sec_uid} 已处于直播缓存状态，本轮不重复推送开播消息`)
   } else if (liveStatus.living) {
     // 如果之前在直播，现在已经关播，需要更新状态
     await douyinDB.updateLiveStatus(sec_uid, false)

@@ -9,7 +9,7 @@ type CapturedTask = {
 
 type CapturedCommand = {
   pattern: RegExp
-  handler: (event: { msg: string }) => Promise<unknown>
+  handler: (event: { msg: string, reply?: (message: string) => unknown }) => Promise<unknown>
 }
 
 const state = vi.hoisted(() => ({
@@ -17,6 +17,9 @@ const state = vi.hoisted(() => ({
   commands: [] as CapturedCommand[],
   douyinAction: vi.fn(),
   bilibiliAction: vi.fn(),
+  getBilibiliID: vi.fn(),
+  fetchDynamicDetail: vi.fn(),
+  addDynamicCache: vi.fn(),
   config: {
     douyin: {
       push: {
@@ -36,7 +39,7 @@ const state = vi.hoisted(() => ({
     },
     pushlist: {
       douyin: [],
-      bilibili: []
+      bilibili: [] as Array<{ host_mid: number, group_id: string[] }>
     },
     cookies: {
       bilibili: ''
@@ -50,7 +53,7 @@ vi.mock('node-karin', () => ({
       state.tasks.push({ name, cron, handler, options })
       return { name, cron, handler, options }
     },
-    command: (pattern: RegExp, handler: (event: { msg: string }) => Promise<unknown>) => {
+    command: (pattern: RegExp, handler: CapturedCommand['handler']) => {
       state.commands.push({ pattern, handler })
       return { pattern, handler }
     }
@@ -76,7 +79,7 @@ vi.mock('@/module', () => ({
 
 vi.mock('@/module/db', () => ({
   bilibiliDB: {
-    addDynamicCache: vi.fn()
+    addDynamicCache: state.addDynamicCache
   },
   douyinDB: {
     updateGroupBotId: vi.fn()
@@ -85,7 +88,7 @@ vi.mock('@/module/db', () => ({
 
 vi.mock('@/module/utils/amagiClient', () => ({
   bilibiliFetcher: {
-    fetchDynamicCard: vi.fn(),
+    fetchDynamicDetail: state.fetchDynamicDetail,
     fetchUserCard: vi.fn()
   },
   douyinFetcher: {
@@ -112,7 +115,7 @@ vi.mock('@/platform', () => ({
     renderPushList = vi.fn()
     setting = vi.fn()
   },
-  getBilibiliID: vi.fn(),
+  getBilibiliID: state.getBilibiliID,
   getDouyinID: vi.fn()
 }))
 
@@ -214,4 +217,27 @@ describe('scheduled push task jitter', () => {
 
     expect(state.douyinAction).toHaveBeenCalledTimes(2)
   })
+})
+
+it.each(['DYNAMIC_TYPE_DRAW', undefined])('ignores a Bilibili dynamic for all subscribed groups (type %s)', async type => {
+  vi.clearAllMocks()
+  state.config.pushlist.bilibili = [{ host_mid: 123, group_id: ['100:bot1', '200:bot2'] }]
+  state.getBilibiliID.mockResolvedValue({ dynamic_id: '456' })
+  state.fetchDynamicDetail.mockResolvedValue({
+    data: { data: { item: { type, modules: { module_author: { mid: 123 } } } } }
+  })
+  await loadPushApp()
+  const msg = '#kkk推送全局忽略 https://t.bilibili.com/456'
+  const command = state.commands.find(item => item.pattern.test(msg))
+  if (!command) throw new Error('Missing global ignore command')
+  const reply = vi.fn()
+
+  await command.handler({ msg, reply })
+
+  expect(state.fetchDynamicDetail).toHaveBeenCalledExactlyOnceWith({ dynamic_id: '456', typeMode: 'strict' })
+  expect(state.addDynamicCache.mock.calls).toEqual([
+    ['456', 123, '100', type ?? 'DYNAMIC_TYPE_WORD'],
+    ['456', 123, '200', type ?? 'DYNAMIC_TYPE_WORD']
+  ])
+  expect(reply).toHaveBeenCalledWith(expect.stringContaining('共 2 个群组'))
 })

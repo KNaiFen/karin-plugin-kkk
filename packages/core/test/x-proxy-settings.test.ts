@@ -113,7 +113,7 @@ describe('X proxy settings', () => {
     } as any)
 
     expect(collectComponentKeys(controls)).toEqual(expect.arrayContaining([
-      'proxy:switch',
+      'x:proxy:switch',
       'proxy:host',
       'proxy:port',
       'proxy:protocol',

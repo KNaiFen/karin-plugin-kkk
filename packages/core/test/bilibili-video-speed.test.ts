@@ -38,6 +38,7 @@ const state = vi.hoisted(() => {
     bundleCalls: [] as Array<Record<string, unknown>>,
     dataCalls: [] as string[],
     headerCalls: [] as string[],
+    holdVideoHeaders: null as Promise<void> | null,
     playUrlDataKind: 'dash' as 'dash' | 'durl',
     sizeByUrl: {} as Record<string, number>
   }
@@ -213,6 +214,7 @@ vi.mock('@/module/utils', () => ({
 
     async getHeaders () {
       state.headerCalls.push(this.url)
+      if (this.url.includes('/video-')) await state.holdVideoHeaders
       return { url: this.url }
     }
   },
@@ -303,7 +305,8 @@ vi.mock('@/platform/resolveParsedPost', () => ({
 }))
 
 const moduleUtils = await import('../src/module/utils')
-const { Bilibili, bilibiliProcessVideos } = await import('../src/platform/bilibili/bilibili')
+const { resolveBilibiliParsedPost } = await import('@/platform/resolveParsedPost')
+const { Bilibili, bilibiliProcessVideos, getvideosize } = await import('../src/platform/bilibili/bilibili')
 
 describe('Bilibili video speed hot path', () => {
   beforeEach(() => {
@@ -317,6 +320,7 @@ describe('Bilibili video speed hot path', () => {
     state.playUrlDataKind = 'dash'
     state.dataCalls = []
     state.headerCalls = []
+    state.holdVideoHeaders = null
     state.sizeByUrl = {
       'https://dash.example/audio.m4s': 5 * MB,
       'https://dash.example/video-80.m4s': 20 * MB,
@@ -333,9 +337,24 @@ describe('Bilibili video speed hot path', () => {
 
     expect(state.dataCalls).toEqual([])
     expect(state.headerCalls).toEqual([])
+    expect(resolveBilibiliParsedPost).toHaveBeenCalledWith(
+      'https://www.bilibili.com/video/BVspeed?p=1',
+      { includeSubtitles: false }
+    )
     expect(getvideoSpy).toHaveBeenCalled()
 
     getvideoSpy.mockRestore()
+  })
+
+  it('starts probing audio size while the video size request is pending', async () => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    state.holdVideoHeaders = promise
+    const urls = ['https://dash.example/video-127.m4s', 'https://dash.example/audio.m4s'] as const
+    const result = getvideosize(...urls, 'BVspeed')
+
+    expect(state.headerCalls).toEqual(urls)
+    resolve()
+    await expect(result).resolves.toBe('45.00')
   })
 
   it('uses available dash streams for high quality video-only parses even when cookie check is not login', async () => {

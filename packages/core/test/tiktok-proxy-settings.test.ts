@@ -106,7 +106,7 @@ describe('TikTok proxy settings', () => {
     } as any)
 
     expect(collectComponentKeys(controls)).toEqual(expect.arrayContaining([
-      'proxy:switch',
+      'tiktok:proxy:switch',
       'proxy:host',
       'proxy:port',
       'proxy:protocol',

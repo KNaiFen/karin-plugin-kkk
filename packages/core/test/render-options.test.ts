@@ -260,6 +260,7 @@ vi.mock('@/module/utils/Config', () => ({
 
 const { Common } = await import('@/module')
 const { Render, applyWatermarkToImages, getRenderNavigationOptions, planDomPaginationPages } = await import('../src/module/utils/Render')
+const { paginateRenderedImageBuffer } = await import('../src/module/utils/Render/pagination')
 
 describe('Render options', () => {
   beforeEach(() => {
@@ -296,6 +297,7 @@ describe('Render options', () => {
       multiPage: false,
       selector: '#container'
     }))
+    expect(watermarkState.embedWatermark).not.toHaveBeenCalled()
   })
 
   it('uses configured jpeg quality for large social platform render cards', async () => {
@@ -434,6 +436,7 @@ describe('Render options', () => {
       { multiPage: false }
     )
 
+    expect(watermarkState.embedWatermark).toHaveBeenCalledTimes(1)
     const buffer = Buffer.from(image.file.replace(/^base64:\/\//, ''), 'base64')
     expect(buffer.subarray(0, 3)).toEqual(Buffer.from([0xFF, 0xD8, 0xFF]))
     expect(image.name).toMatch(/\.jpg$/)
@@ -557,6 +560,105 @@ describe('Render options', () => {
       { top: 0, height: 2729 },
       { top: 2729, height: 2003 }
     ])
+  })
+
+  it.each([false, true])('uses safe line breaks inside a long text block (atomic: %s)', avoidSplit => {
+    const lineBoxes = Array.from({ length: 35 }, (_, index) => ({
+      top: index * 23 + 2.3, bottom: index * 23 + 17.6
+    }))
+    const pages = planDomPaginationPages({
+      x: 0, y: 0, width: 200, height: 805.8,
+      blocks: [{ top: 0, bottom: 805.8, avoidSplit, explicit: false }],
+      lineBoxes
+    }, { enabled: true, triggerAspectRatio: 2, maxAspectRatio: 1.1 })
+    expect(pages.length).toBeGreaterThan(2)
+    for (const [index, page] of pages.slice(1).entries()) {
+      expect(page.top).toBe(pages[index].top + pages[index].height)
+      expect(lineBoxes.some(line => line.top < page.top && page.top < line.bottom)).toBe(false)
+    }
+    expect(pages.at(-1)!.top + pages.at(-1)!.height).toBe(806)
+  })
+
+  it('starts a new page before a tall image even when the preceding content fills a short page', () => {
+    const pages = planDomPaginationPages({
+      x: 0, y: 0, width: 400, height: 1300,
+      blocks: [{ top: 170, bottom: 1030, avoidSplit: true, explicit: true }]
+    }, { enabled: true, triggerAspectRatio: 2, maxAspectRatio: 2.2 })
+    expect(pages[0]).toEqual({ top: 0, height: 170 })
+    expect(pages[1].height).toBeGreaterThanOrEqual(860)
+  })
+
+  it('keeps a heading with the first line of the following paragraph', () => {
+    const pages = planDomPaginationPages({
+      x: 0, y: 0, width: 200, height: 648,
+      blocks: [
+        { top: 184, bottom: 211, keepWithNext: true, avoidSplit: false, explicit: false },
+        { top: 221, bottom: 600, avoidSplit: false, explicit: false }
+      ],
+      lineBoxes: Array.from({ length: 18 }, (_, index) => ({ top: 222 + 21 * index, bottom: 236 + 21 * index }))
+    }, { enabled: true, triggerAspectRatio: 2, maxAspectRatio: 1.1 })
+    expect(pages[0].height).toBeLessThanOrEqual(184)
+    expect(pages[1].top + pages[1].height).toBeGreaterThan(236)
+  })
+
+  it('prefers breaking cleanly between paragraphs over stranding a single orphan line inside the next paragraph', () => {
+    const pages = planDomPaginationPages({
+      x: 0, y: 0, width: 1000, height: 3400,
+      blocks: [
+        { top: 100, bottom: 2050, avoidSplit: false, explicit: true },
+        { top: 2090, bottom: 2450, avoidSplit: false, explicit: true },
+        { top: 2490, bottom: 3350, avoidSplit: false, explicit: true }
+      ],
+      lineBoxes: [
+        { top: 1990, bottom: 2045 },
+        { top: 2095, bottom: 2150 },
+        { top: 2170, bottom: 2225 },
+        { top: 2245, bottom: 2300 }
+      ]
+    }, { enabled: true, triggerAspectRatio: 3, maxAspectRatio: 2.2 })
+    expect(pages[0].height).toBeGreaterThanOrEqual(2050)
+    expect(pages[0].height).toBeLessThanOrEqual(2090)
+  })
+
+  it('merges a short tail when it fits the allowed overflow and balances it otherwise', () => {
+    const options = { enabled: true, triggerAspectRatio: 2, maxAspectRatio: 2.2 }
+    expect(planDomPaginationPages({ x: 0, y: 0, width: 100, height: 459, blocks: [] }, options)).toEqual([
+      { top: 0, height: 220 }, { top: 220, height: 239 }
+    ])
+    expect(planDomPaginationPages({
+      x: 0, y: 0, width: 100, height: 483,
+      blocks: [220, 435, 440].map(bottom => ({ top: bottom - 6, bottom, avoidSplit: false, explicit: false }))
+    }, options).at(-1)).toEqual({ top: 435, height: 48 })
+  })
+
+  it.each([0x25, 0xf4])('finds the blank band on background %s', value => {
+    const png = new PNG({ width: 100, height: 350 })
+    for (let y = 0; y < png.height; y++) {
+      for (let x = 0; x < png.width; x++) {
+        const offset = (y * png.width + x) * 4
+        const ink = x >= 10 && x < 90 && (y < 189 || y >= 207)
+        png.data.fill(ink ? 255 - value : value, offset, offset + 3)
+        png.data[offset + 3] = 255
+      }
+    }
+    const slices = paginateRenderedImageBuffer(PNG.sync.write(png), 'png', { type: 'png', omitBackground: false },
+      { enabled: true, triggerAspectRatio: 3, maxAspectRatio: 2.2 })
+    expect(slices).toHaveLength(2)
+    const firstHeight = PNG.sync.read(slices[0].buffer).height
+    expect(firstHeight).toBeGreaterThan(190)
+    expect(firstHeight).toBeLessThan(207)
+  })
+
+  it('reads the header and skips decompression for a short PNG', () => {
+    const read = vi.spyOn(PNG.sync, 'read')
+    const png = PNG.sync.write(new PNG({ width: 100, height: 190 }))
+    try {
+      expect(paginateRenderedImageBuffer(png, 'png', { type: 'png', omitBackground: false },
+        { enabled: true, triggerAspectRatio: 3, maxAspectRatio: 2.2 })[0].buffer).toBe(png)
+      expect(read).not.toHaveBeenCalled()
+    } finally {
+      read.mockRestore()
+    }
   })
 
   it('uses domcontentloaded navigation for external-post render cards', () => {

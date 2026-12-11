@@ -110,7 +110,7 @@ const QRCodeSection: React.FC<QRCodeSectionProps> = ({
  */
 const VideoInfoHeader: React.FC<Omit<DouyinCommentProps['data'], 'CommentsData'> & { qrCodeDataUrl: string }> = (props) => {
   return (
-    <div className='max-w-350 mx-auto px-10 pt-14'>
+    <div className='max-w-350 mx-auto px-10 pt-14' data-page-avoid-split>
       <div className='flex items-start justify-between gap-10'>
         {/* 左侧内容区 */}
         <div className='flex flex-col gap-10 flex-1 min-w-0'>
@@ -276,7 +276,7 @@ const ReplyItemComponent: React.FC<{ reply: ReplyNode; depth?: number; isLast?: 
 
   if (reply.hiddenCount) {
     return (
-      <div className='flex relative flex-col mb-6'>
+      <div className='flex relative flex-col mb-6' data-page-avoid-split>
         {/* 
         外部网格：处理缩进和树连接
         第1列：父级线程线（脊柱） + 连接到此评论的线（曲线）
@@ -363,7 +363,7 @@ const ReplyItemComponent: React.FC<{ reply: ReplyNode; depth?: number; isLast?: 
         <div className='flex flex-col min-w-0'>
           
           {/* 内部网格：头像 | 内容 */}
-          <div className='grid grid-cols-[100px_minmax(0,1fr)] relative'>
+          <div className='grid grid-cols-[100px_minmax(0,1fr)] relative' data-page-avoid-split>
             
             {/* 内部第1列：头像 & 子线程线 */}
             {/* 添加 h-full 以确保其拉伸以匹配内容高度 */}
@@ -436,7 +436,7 @@ const ReplyItemComponent: React.FC<{ reply: ReplyNode; depth?: number; isLast?: 
                 
                 {reply.image_list && reply.image_list.length > 0 &&
                   reply.image_list.filter(Boolean).map((img, idx) => (
-                    <div key={idx} className='my-4 overflow-hidden shadow-sm rounded-xl max-w-150'>
+                    <div key={idx} className='my-4 overflow-hidden shadow-sm rounded-xl max-w-150' data-page-avoid-split>
                       <img
                         className='object-contain w-full h-auto rounded-xl'
                         src={img}
@@ -493,12 +493,12 @@ const CommentItemComponent: React.FC<DouyinCommentProps['data']['CommentsData'][
     <div className={cn(
       'flex flex-col px-6 pt-8',
       { 'pb-0': props.isLast, 'pb-10': !props.isLast }
-    )}>
+    )} data-page-block>
       {/* 根网格 - 单列主体（根节点没有连接列） */}
       <div className='flex flex-col min-w-0'>
         
         {/* 内部网格：头像 | 内容 */}
-        <div className='grid grid-cols-[140px_minmax(0,1fr)] relative'>
+        <div className='grid grid-cols-[140px_minmax(0,1fr)] relative' data-page-avoid-split>
           
           {/* 内部第1列：头像 & 子线程线 */}
           <div className='flex relative flex-col items-center'>
@@ -551,7 +551,7 @@ const CommentItemComponent: React.FC<DouyinCommentProps['data']['CommentsData'][
 
             {/* 评论图片 */}
             {(props.commentimage || props.sticker) && (
-              <div className='my-6 overflow-hidden shadow-sm rounded-2xl max-w-200'>
+              <div className='my-6 overflow-hidden shadow-sm rounded-2xl max-w-200' data-page-avoid-split>
                 <img
                   className='object-contain w-full h-auto rounded-2xl'
                   src={props.commentimage || props.sticker}

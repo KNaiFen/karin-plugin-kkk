@@ -30,6 +30,7 @@ import { getZhihuID } from '@/platform/zhihu/getID'
 import type { SummaryResolvedLink } from './types'
 
 const parsedPostCacheVersion = 'summary-parse-parsed-post-cache-v2'
+const imageDedupePlatforms = new Set(['bilibili', 'github', 'heybox', 'tieba', 'wechat', 'x', 'zhihu'])
 
 const normalizePrimitive = (value: unknown): string | number | boolean | null => {
   if (value === null || value === undefined) return null
@@ -457,7 +458,7 @@ export const resolveParsedPostCacheKey = async (
   try {
     const payload = await normalizeCacheIdentityPayload(link)
     if (!payload) return null
-    return buildCacheHash(payload)
+    return buildCacheHash(imageDedupePlatforms.has(link.platform) ? { ...payload, imageVersion: 1 } : payload)
   } catch (error) {
     logger.debug(`[SummaryParse] 链接级解析缓存 key 生成失败，已回退直解析：${link.platform} ${link.url} ${error instanceof Error ? error.message : String(error)}`)
     return null

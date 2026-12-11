@@ -18,6 +18,7 @@ export type DouyinPushItem = {
   Detail_Data: {
     /** 博主主页信息 */
     user_info: Result<DyUserInfo>
+    room_id_str?: string
     liveStatus?: { liveStatus: 'open' | 'close', isChanged: boolean, isliving: boolean }
     live_data?: Result<DyUserLiveVideos>
     [key: string]: any
