@@ -1,5 +1,4 @@
 import type { Message } from 'node-karin'
-import type { Response } from 'node-karin/express'
 
 import { removeCacheFile } from './cacheFiles'
 import {
@@ -14,7 +13,6 @@ import { getReplyMessage } from './replyMessage'
 import { createTempDirectories, type TempDirectories } from './tempDirectories'
 import { useDarkTheme } from './theme'
 import { type VideoPreviewInfo, VideoPreviewStore } from './videoPreviewState'
-import { validateVideoRequest } from './videoRequest'
 
 /** 常用工具合集 */
 class CommonTools {
@@ -54,20 +52,16 @@ class CommonTools {
     return this.videoPreviewStore.register(filePath, removeCache, ttlMs)
   }
 
-  getVideoPreview (filename: string): VideoPreviewInfo | null {
-    return this.videoPreviewStore.get(filename)
+  getVideoPreview (token: string): VideoPreviewInfo | null {
+    return this.videoPreviewStore.get(token)
   }
 
-  markVideoPreviewRemoved (filePathOrFilename: string): VideoPreviewInfo | null {
-    return this.videoPreviewStore.markRemoved(filePathOrFilename)
+  markVideoPreviewRemoved (tokenOrFilePath: string): VideoPreviewInfo | null {
+    return this.videoPreviewStore.markRemoved(tokenOrFilePath)
   }
 
   useDarkTheme (): boolean {
     return useDarkTheme()
-  }
-
-  validateVideoRequest (filename: string | undefined, res: Response): string | null {
-    return validateVideoRequest(filename, res, this.tempDri.video)
   }
 
   count (num: number): string {

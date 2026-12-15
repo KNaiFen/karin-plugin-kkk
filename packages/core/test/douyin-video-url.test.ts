@@ -1,8 +1,22 @@
 import { describe, expect, it } from 'vitest'
 
-import { getDouyinPlayableVideoUrl, getDouyinShareableVideoUrl, isDouyinWrappedVideoUrl, resolveDouyinPlayableVideoUrls } from '../src/platform/douyin/workType'
+import { getDouyinPlayableVideoUrl, getDouyinShareableVideoUrl, isDouyinWrappedVideoUrl, parseDouyinPlayUrl, resolveDouyinPlayableVideoUrls } from '../src/platform/douyin/workType'
 
 describe('Douyin video url helpers', () => {
+  it.each(['http://aweme.snssdk.com/aweme/v1/play', 'https://aweme.snssdk.com/aweme/v1/playwm/'])('extracts the allowed playback URL from a chat message: %s', endpoint => {
+    const url = parseDouyinPlayUrl(`请解析 https://example.test/video ${endpoint}?video_id=clip%2D1&ratio=720p 谢谢`)
+    expect(url?.href).toBe(`${endpoint}?video_id=clip%2D1&ratio=720p`)
+    expect(url?.searchParams.get('video_id')).toBe('clip-1')
+  })
+
+  it.each([
+    'http://127.0.0.1:8080/#https://aweme.snssdk.com/aweme/v1/play',
+    'https://aweme.snssdk.com.example.test/aweme/v1/play',
+    'https://aweme.snssdk.com/aweme/v1/player'
+  ])('rejects a URL outside the Douyin playback endpoint: %s', url => {
+    expect(parseDouyinPlayUrl(url)).toBeNull()
+  })
+
   it('prefers direct playable urls when downloading', () => {
     const video = {
       play_addr_h264: {

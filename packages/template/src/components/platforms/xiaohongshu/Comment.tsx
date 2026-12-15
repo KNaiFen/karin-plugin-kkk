@@ -10,6 +10,7 @@ import { zhCN } from 'date-fns/locale'
 import { Heart, MessageCircle, QrCode } from 'lucide-react'
 import React from 'react'
 
+import { QRCodeWithAvatar } from '../../common/QRCodeWithAvatar'
 import { DefaultLayout } from '../../layouts/DefaultLayout'
 
 const xiaohongshuMentionClassName = 'text-[#13386c] dark:text-[#c7daef]'
@@ -59,18 +60,15 @@ const formatXiaohongshuLikeCount = (count: string): string => {
  * @returns JSX元素
  */
 const QRCodeSection: React.FC<XiaohongshuQRCodeSectionProps> = ({
-  qrCodeDataUrl
+  qrCodeDataUrl,
+  qrAvatarDataUrl
 }) => {
   return (
     <div className='flex flex-col justify-center items-center p-5'>
       <div className='flex overflow-hidden justify-center items-center bg-surface rounded-3xl p-4 w-110 h-110'>
         {qrCodeDataUrl
           ? (
-            <img
-              src={qrCodeDataUrl}
-              alt='二维码'
-              className='object-contain'
-            />
+            <QRCodeWithAvatar qrCodeDataUrl={qrCodeDataUrl} avatarUrl={qrAvatarDataUrl} />
           )
           : (
             <QrCode width={200} className='text-muted' />
@@ -92,7 +90,8 @@ const NoteInfoHeader: React.FC<XiaohongshuNoteInfoHeaderProps> = ({
   type,
   commentLength,
   imageLength,
-  qrCodeDataUrl
+  qrCodeDataUrl,
+  qrAvatarDataUrl
 }) => {
   return (
     <div className='flex justify-between items-center max-w-300 mx-auto p-5' data-page-avoid-split>
@@ -131,6 +130,7 @@ const NoteInfoHeader: React.FC<XiaohongshuNoteInfoHeaderProps> = ({
       </div>
       <QRCodeSection
         qrCodeDataUrl={qrCodeDataUrl}
+        qrAvatarDataUrl={qrAvatarDataUrl}
       />
     </div>
   )
@@ -303,6 +303,7 @@ export const XiaohongshuComment: React.FC<Omit<XiaohongshuCommentProps, 'templat
         commentLength={props.data.CommentLength}
         imageLength={props.data.ImageLength}
         qrCodeDataUrl={props.qrCodeDataUrl}
+        qrAvatarDataUrl={props.qrAvatarDataUrl}
       />
 
       {/* 评论列表 */}

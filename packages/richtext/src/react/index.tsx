@@ -1,6 +1,7 @@
 import React, { type CSSProperties, type ReactNode } from 'react'
 
 import type { RichTextDocument, RichTextInlineStyle, RichTextNode, RichTextRenderOptions } from '../types'
+import { splitUnicodeEmoji } from '../unicodeEmoji'
 import clsx from 'clsx'
 
 /**
@@ -204,16 +205,25 @@ const ViewPictureIcon = ({ className }: { className?: string }) => (
   </svg>
 )
 
-/**
- * 渲染带行内样式的文本节点。
- */
+export const AppleEmojiImage = ({ src, text }: { src: string; text: string }) => (
+  <img
+    src={src}
+    alt={text}
+    data-apple-emoji='true'
+    style={{ display: 'inline-block', width: '1em', height: '1em', verticalAlign: '-0.12em' }}
+  />
+)
+
 const renderStyledText = (
   text: string,
   style: RichTextInlineStyle | undefined,
   index: number | string
 ): ReactNode => {
+  const content = splitUnicodeEmoji(text).map((part, i) =>
+    part.type === 'text' ? part.text : <AppleEmojiImage key={i} src={part.src} text={part.text} />
+  )
   if (!style) {
-    return <span key={`text-${index}`}>{text}</span>
+    return <span key={`text-${index}`}>{content}</span>
   }
 
   const classNames: string[] = []
@@ -240,13 +250,13 @@ const renderStyledText = (
         rel='noopener noreferrer'
         data-richtext-node='text'
       >
-        {text}
+        {content}
       </a>
     )
   }
 
   if (classNames.length === 0 && Object.keys(inlineStyle).length === 0) {
-    return <span key={`text-${index}`}>{text}</span>
+    return <span key={`text-${index}`}>{content}</span>
   }
 
   return (
@@ -256,7 +266,7 @@ const renderStyledText = (
       style={inlineStyle}
       data-richtext-node='text'
     >
-      {text}
+      {content}
     </span>
   )
 }

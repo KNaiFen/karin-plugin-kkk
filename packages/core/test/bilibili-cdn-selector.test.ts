@@ -20,6 +20,11 @@ describe('Bilibili CDN selector', () => {
     'https://media.example.com/video.m4s?mCdNiD=test',
     'https://szbdyd.com/video.m4s',
     'https://edge.szbdyd.com/video.m4s',
+    'https://edge.mountaintoys.cn/video.m4s',
+    'https://h2.smtcdns.net/video.m4s',
+    'https://qrstuvwxyzab.com/video.m4s',
+    'https://edge.zhenidc.cn/video.m4s',
+    'https://pcdn.bilivideo.net/video.m4s',
     'https://edge.mcdn.example.com/video.m4s',
     'https://edge.pcdn.example.com/video.m4s'
   ])('detects low-priority delivery at %s', url => {

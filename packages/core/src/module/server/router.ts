@@ -8,11 +8,10 @@ import {
   createNotFoundResponse,
   logger
 } from 'node-karin'
-import type { RequestHandler } from 'node-karin/express'
+import type { Request, RequestHandler, Response } from 'node-karin/express'
 import { renderVideoPreviewPage } from 'template/server'
 
 import { Common } from '@/module/utils'
-import { Config } from '@/module/utils/Config'
 import { Root } from '@/root'
 
 interface ByteRange {
@@ -66,24 +65,26 @@ const parseSingleByteRange = (rangeHeader: string, fileSize: number): ByteRange 
   }
 }
 
+const getAvailableVideoPreview = (req: Request, res: Response) => {
+  const token = req.params.token
+  const info = typeof token === 'string' ? Common.getVideoPreview(token) : null
+  if (!info || info.removedAt || !fs.existsSync(info.filePath)) {
+    createNotFoundResponse(res, '视频预览不存在或文件已删除')
+    return null
+  }
+  return info
+}
+
 /**
  * 视频文件流传输
- * GET /api/kkk/stream/:filename
+ * GET /api/kkk/stream/:token
  * @param req 请求对象。
  * @param res 响应对象。
  */
 export const videoStreamRouter: RequestHandler = (req, res) => {
-  const filenameParam = req.params.filename
-  const filename = Array.isArray(filenameParam) ? filenameParam[0] : filenameParam
-  if (!filename) {
-    createNotFoundResponse(res, '无效的文件名')
-    return
-  }
-  const videoPath = Common.validateVideoRequest(filename, res)
-
-  if (!videoPath) {
-    return
-  }
+  const previewInfo = getAvailableVideoPreview(req, res)
+  if (!previewInfo) return
+  const videoPath = previewInfo.filePath
 
   try {
     const stats = fs.statSync(videoPath)
@@ -160,36 +161,20 @@ export const videoStreamRouter: RequestHandler = (req, res) => {
 
 /**
  * 视频播放页面
- * GET /api/kkk/video/:filename
+ * GET /api/kkk/video/:token
  * @param req 请求对象。
  * @param res 响应对象。
  */
 export const getVideoRouter: RequestHandler = (req, res) => {
-  const filenameParam = req.params.filename
-  const filename = Array.isArray(filenameParam) ? filenameParam[0] : filenameParam
-  if (!filename) {
-    createNotFoundResponse(res, '无效的文件名')
-    return
-  }
-  const videoPath = Common.validateVideoRequest(filename, res)
-
-  if (!videoPath) {
-    return
-  }
-
-  const videoDataUrl = `/api/kkk/stream/${encodeURIComponent(filename)}`
-  const previewInfo = Common.getVideoPreview(filename)
-  const removeCache = previewInfo?.removeCache ?? Config.app.removeCache
-  const createdAt = previewInfo?.createdAt ?? Date.now()
-  const expireAt = previewInfo?.expireAt ?? (removeCache ? createdAt + 10 * 60 * 1000 : undefined)
+  const previewInfo = getAvailableVideoPreview(req, res)
+  if (!previewInfo) return
   const htmlContent = renderVideoPreviewPage({
-    filename,
-    filePath: previewInfo?.filePath ?? videoPath,
-    videoUrl: videoDataUrl,
-    removeCache,
-    createdAt,
-    expireAt,
-    eventsUrl: `/api/kkk/video/${encodeURIComponent(filename)}/events`,
+    filename: previewInfo.filename,
+    videoUrl: `/api/kkk/stream/${previewInfo.token}`,
+    removeCache: previewInfo.removeCache,
+    createdAt: previewInfo.createdAt,
+    expireAt: previewInfo.expireAt,
+    eventsUrl: `/api/kkk/video/${previewInfo.token}/events`,
     resourcePaths: {
       cssDir: path.join(Root.pluginPath, 'lib'),
       imageDir: path.join(Root.pluginPath, 'resources', 'image')
@@ -208,23 +193,8 @@ export const getVideoRouter: RequestHandler = (req, res) => {
  * @param res 响应对象。
  */
 export const videoPreviewEventsRouter: RequestHandler = (req, res) => {
-  const filenameParam = req.params.filename
-  const filename = Array.isArray(filenameParam) ? filenameParam[0] : filenameParam
-  if (!filename) {
-    createNotFoundResponse(res, '无效的文件名')
-    return
-  }
-  const safeName = path.basename(filename)
-  if (safeName !== filename || filename.includes('/') || filename.includes('\\')) {
-    createNotFoundResponse(res, '无效的文件名')
-    return
-  }
-
-  const previewInfo = Common.getVideoPreview(filename)
-  if (!previewInfo) {
-    createNotFoundResponse(res, '预览信息不存在')
-    return
-  }
+  const previewInfo = getAvailableVideoPreview(req, res)
+  if (!previewInfo) return
 
   res.setHeader('Content-Type', 'text/event-stream')
   res.setHeader('Cache-Control', 'no-cache')
@@ -237,17 +207,16 @@ export const videoPreviewEventsRouter: RequestHandler = (req, res) => {
    * @returns 当前预览是否已被删除或失效。
    */
   const sendPayload = () => {
-    const currentInfo = Common.getVideoPreview(filename) ?? previewInfo
+    const registeredInfo = Common.getVideoPreview(previewInfo.token)
+    const currentInfo = registeredInfo ?? previewInfo
     const now = Date.now()
     const remainingMs = currentInfo.expireAt ? Math.max(currentInfo.expireAt - now, 0) : null
-    const fileMissing = currentInfo.filePath ? !fs.existsSync(currentInfo.filePath) : false
-    const removed = Boolean(currentInfo.removedAt) || (currentInfo.removeCache && remainingMs === 0 && fileMissing)
-    if (removed && !currentInfo.removedAt) {
-      Common.markVideoPreviewRemoved(currentInfo.filename)
+    const removed = !registeredInfo || Boolean(currentInfo.removedAt) || !fs.existsSync(currentInfo.filePath)
+    if (registeredInfo && removed && !currentInfo.removedAt) {
+      Common.markVideoPreviewRemoved(currentInfo.filePath)
     }
     const payload = {
       filename: currentInfo.filename,
-      filePath: currentInfo.filePath,
       removeCache: currentInfo.removeCache,
       createdAt: currentInfo.createdAt,
       expireAt: currentInfo.expireAt,

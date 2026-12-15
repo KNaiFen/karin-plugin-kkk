@@ -1,4 +1,8 @@
+import { Readable } from 'node:stream'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { douyinHeicDataUrl } from './fixtures/douyin-heic'
 
 const state = vi.hoisted(() => ({
   addAwemeCache: vi.fn(async () => ({})),
@@ -16,6 +20,7 @@ const state = vi.hoisted(() => ({
 vi.mock('node-karin', () => ({
   default: {
     contactGroup: (groupId: string) => ({ groupId, type: 'group' }),
+    getAllBotID: () => [],
     getBot: state.getBot,
     sendMsg: vi.fn()
   },
@@ -118,10 +123,6 @@ vi.mock('@/module/utils/Render', () => ({
   sendRenderedImagesToContact: (...args: unknown[]) => state.sendRenderedImagesToContact(...args)
 }))
 
-vi.mock('@/platform/douyin/articleContent', () => ({
-  normalizeDouyinArticleContent: vi.fn()
-}))
-
 vi.mock('@/platform/douyin/douyin', () => ({
   DouYin: class {}
 }))
@@ -130,7 +131,8 @@ vi.mock('@/platform/douyin/getID', () => ({
   getDouyinID: (...args: unknown[]) => state.getDouyinID(...args)
 }))
 
-vi.mock('@/platform/douyin/workType', () => ({
+vi.mock('@/platform/douyin/workType', async importOriginal => ({
+  ...await importOriginal<typeof import('@/platform/douyin/workType')>(),
   getDouyinShareableVideoUrl: vi.fn(() => 'https://www.douyin.com/video/test'),
   getWorkCoverUrl: vi.fn(() => 'https://example.com/cover.jpg'),
   getWorkTypeDisplayName: vi.fn(() => '视频'),
@@ -140,6 +142,13 @@ vi.mock('@/platform/douyin/workType', () => ({
     isVideo: true,
     templatePath: 'douyin/video-work'
   }))
+}))
+
+vi.mock('@/module/utils/OutboundRequest', async importOriginal => ({
+  ...await importOriginal<typeof import('@/module/utils/OutboundRequest')>(),
+  executeSafeAxiosRequest: async () => ({
+    response: { status: 200, headers: { 'content-type': 'image/jpeg' }, data: Readable.from([Buffer.alloc(12)]) }
+  })
 }))
 
 vi.mock('../src/platform/douyin/push/cookie', () => ({
@@ -161,7 +170,12 @@ vi.mock('@/module', () => ({
   }
 }))
 
+vi.mock('@/module/utils', () => ({ Root: { pluginName: 'test-plugin' } }))
+vi.mock('node-karin/root', () => ({ karinPathBase: '.' }))
+vi.mock('node-karin/sqlite3', () => ({ default: {} }))
+
 vi.mock('../src/platform/douyin/push/post', () => ({
+  DOUYIN_CACHE_RETENTION_DAYS: 7,
   processPostList: vi.fn()
 }))
 
@@ -171,6 +185,9 @@ vi.mock('../src/platform/douyin/push/recommend', () => ({
 
 const { DouYinpush } = await import('../src/platform/douyin/push')
 const { processLiveStream } = await import('../src/platform/douyin/push/live')
+const { Config } = await import('../src/module/utils/Config')
+const { DouyinDBBase } = await import('../src/module/db/douyin')
+const { getWorkTypeInfo } = await import('../src/platform/douyin/workType')
 
 const createFavoritePushItem = (awemeId: string, targets = [{ groupId: 'group-1', botId: 'bot-1' }]) => ({
   remark: '订阅者',
@@ -236,6 +253,7 @@ const createPostPushItem = (awemeId: string, desc: string) => ({
 describe('Douyin push send reliability', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    Config.pushlist.douyin = []
     state.addAwemeCache.mockResolvedValue({})
     state.getBot.mockReturnValue({
       account: {
@@ -247,6 +265,49 @@ describe('Douyin push send reliability', () => {
     state.render.mockResolvedValue([{ file: 'rendered-card', type: 'image' }])
     state.sendRenderedImagesToContact.mockResolvedValue({ message_id: 'message-1' })
     state.shouldFilter.mockResolvedValue(false)
+  })
+
+  it.each([true, false])('preserves explicit empty Douyin push types and fills missing ones (explicit: %s)', async explicit => {
+    Config.pushlist.douyin = [{
+      sec_uid: 'test-sec', remark: '主播', group_id: [], switch: true,
+      ...(explicit ? { pushTypes: [] } : {})
+    }]
+    await new DouYinpush().action()
+    if (explicit) {
+      expect(Config.pushlist.douyin[0].pushTypes).toEqual([])
+      expect(Config.Modify).not.toHaveBeenCalled()
+    } else {
+      expect(Config.pushlist.douyin[0].pushTypes).toEqual(['post', 'live', 'favorite', 'recommend'])
+      expect(Config.Modify).toHaveBeenCalledExactlyOnceWith('pushlist', 'douyin', Config.pushlist.douyin)
+    }
+  })
+
+  it.each([
+    ['blacklist', ['拦截词'], true],
+    ['whitelist', ['拦截词'], false],
+    ['whitelist', ['未命中'], true],
+    ['whitelist', [], false]
+  ] as const)('filters live titles with %s rules %j → %s', async (filterMode, words, blocked) => {
+    const douyinDB = new DouyinDBBase()
+    vi.spyOn(douyinDB, 'getFilterConfig').mockResolvedValue({ filterMode, filterWords: [...words], filterTags: [] })
+    const live = {
+      ...createFavoritePushItem('fixture'),
+      pushType: 'live',
+      Detail_Data: {
+        user_info: createFavoritePushItem('fixture').Detail_Data.user_info,
+        room_id_str: 'live-room',
+        live_data: { data: { data: { data: [{ title: '直播间里的拦截词' }] } } }
+      }
+    }
+    await expect(douyinDB.shouldFilter(live)).resolves.toBe(blocked)
+    if (blocked) {
+      state.shouldFilter.mockImplementationOnce((item, tags) => douyinDB.shouldFilter(item, tags))
+      await new DouYinpush().getdata({ live })
+      expect(state.shouldFilter).toHaveBeenCalledWith(live, [])
+      expect(state.render).not.toHaveBeenCalled()
+      expect(state.sendRenderedImagesToContact).not.toHaveBeenCalled()
+      expect(state.addAwemeCache).not.toHaveBeenCalled()
+    }
   })
 
   it('uses work author data when the extra author profile is unavailable and keeps the real aweme id', async () => {
@@ -268,8 +329,13 @@ describe('Douyin push send reliability', () => {
   it('uses the long text card for ordinary post subscriptions with long descriptions', async () => {
     const longText = '这是一条超过二十五个字的普通抖音作品订阅说明，推送时应该完整显示全部正文内容'
 
-    await expect(new DouYinpush({} as any).getdata({
-      'post_subscriber-sec_aweme-long': createPostPushItem('aweme-long', longText)
+    const item = createPostPushItem('aweme-long', longText)
+    const event = {} as unknown as ConstructorParameters<typeof DouYinpush>[0]
+    await expect(new DouYinpush(event).getdata({
+      'post_subscriber-sec_aweme-long': {
+        ...item,
+        Detail_Data: { ...item.Detail_Data, video: { ...item.Detail_Data.video, cover: { url_list: [douyinHeicDataUrl] } } }
+      }
     })).resolves.toBe(true)
 
     expect(state.render).toHaveBeenCalledWith(
@@ -277,6 +343,7 @@ describe('Douyin push send reliability', () => {
       'douyin/long-text-work',
       expect.objectContaining({
         text: longText,
+        image_url: expect.stringMatching(/^data:image\/jpeg;base64,/),
         work_type: '视频',
         dynamicTYPE: '作品动态推送'
       }),
@@ -297,6 +364,29 @@ describe('Douyin push send reliability', () => {
       expect.anything(),
       expect.anything()
     )
+  })
+
+  it('为订阅推送文章复用经过 HEIC 转换的正文首图作为封面', async () => {
+    const { getWorkTypeInfo: classify } = await vi.importActual<typeof import('../src/platform/douyin/workType')>('../src/platform/douyin/workType')
+    vi.mocked(getWorkTypeInfo).mockReturnValueOnce(classify({ aweme_type: 163 }))
+    const item = createPostPushItem('article-cover', '摘要')
+    const key = 'https://example.test/article.heic'
+    await expect(new DouYinpush().getdata({
+      'post_subscriber-sec_article-cover': {
+        ...item,
+        Detail_Data: {
+          ...item.Detail_Data,
+          article_info: {
+            article_content: JSON.stringify({ markdown: `![配图](${key})` }),
+            fe_data: JSON.stringify({ image_list: [{ markdown_url: key, high_image_url: douyinHeicDataUrl }] })
+          }
+        }
+      }
+    })).resolves.toBe(true)
+    const [, template, payload] = state.render.mock.calls[0]
+    expect(template).toBe('douyin/article-work')
+    expect(payload).toMatchObject({ cover_url: expect.stringMatching(/^data:image\/jpeg;base64,/) })
+    expect(payload.cover_url).toBe(payload.images[0].high_image_url)
   })
 
   it.each([

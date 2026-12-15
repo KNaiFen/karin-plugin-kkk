@@ -22,6 +22,7 @@ import {
   replyRenderedImages
 } from '@/module'
 import { resolveParsedPostWithCache } from '@/module/summaryParse/parsedPostCache'
+import { runWithoutGuestCookieRecovery } from '@/module/utils/amagiClient'
 import { Config } from '@/module/utils/Config'
 import {
   replyAndRecordLongTaskCompletionAnchor,
@@ -184,12 +185,16 @@ export class Xiaohongshu extends Base {
       if (!CommentData.data.data.comments || CommentData.data.data.comments.length === 0) {
         await this.e.reply('这个笔记没有评论 ~')
       } else {
-        // 使用简化的评论处理函数，直接返回评论数组
-        const processedComments = await xiaohongshuComments(CommentData.data, emojis)
+        const processedComments = await xiaohongshuComments(CommentData.data, emojis, {
+          note_id: data.note_id,
+          xsec_token: data.xsec_token,
+          fetchSubComments: options => runWithoutGuestCookieRecovery(() => this.amagi.xiaohongshu.fetcher.fetchSubComments(options))
+        })
 
         const commentListImg = await Render(this.e, 'xiaohongshu/comment',
           {
             Type: noteVideo ? '视频' : '图文',
+            AuthorAvatar: noteCard.user.avatar,
             CommentsData: processedComments,
             CommentLength: processedComments.length,
             ImageLength: noteImages.length,
@@ -290,7 +295,7 @@ export class Xiaohongshu extends Base {
           processedImages.push(segment.image(imageUrl))
         }
 
-        if (hasGeneratedLivePhoto) {
+        if (hasGeneratedLivePhoto && Config.app.livePhotoTip !== false) {
           const tipImg = await Render(this.e, 'other/live-photo-tip', {
             title: '实况照片已生成',
             description: '保存原图到相册即可识别为实况图'

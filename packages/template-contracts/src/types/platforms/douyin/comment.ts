@@ -61,6 +61,7 @@ export interface DouyinCommentProps extends BaseComponentProps {
       text: RichTextDocument
       /** 评论图片 */
       commentimage?: string
+      isLivePhoto?: boolean
       /** 贴纸 */
       sticker?: string
       /** 创建时间戳（秒） */
@@ -88,6 +89,7 @@ export interface DouyinCommentProps extends BaseComponentProps {
   }
   /** 预生成的二维码数据URL */
   qrCodeDataUrl: string
+  qrAvatarDataUrl?: string
 }
 
 /**
@@ -112,6 +114,7 @@ export interface DouyinSubComment {
   label_text: string
   /** 评论图片 */
   image_list: string[] | null
+  isLivePhoto?: boolean
   /** 评论ID */
   cid: string
   /** 回复的评论ID */

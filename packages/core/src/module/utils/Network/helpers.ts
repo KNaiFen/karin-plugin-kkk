@@ -3,6 +3,13 @@ import { AxiosError } from 'node-karin/axios'
 
 import { ERROR_CODE_MAP, RECOVERABLE_ERROR_CODES, RECOVERABLE_KEYWORDS } from './constants'
 
+export const isDownloadDiskError = (error: unknown): boolean => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  return code === 'ENOSPC' || code === 'EACCES'
+}
+
+export const isDownloadHttpRefusal = (status: number): boolean => [403, 412, 429].includes(status)
+
 /**
  * 获取错误的中英文描述
  * @param error 错误对象

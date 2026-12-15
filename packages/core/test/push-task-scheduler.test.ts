@@ -17,6 +17,11 @@ const state = vi.hoisted(() => ({
   commands: [] as CapturedCommand[],
   douyinAction: vi.fn(),
   bilibiliAction: vi.fn(),
+  setBilibili: vi.fn(),
+  setDouyin: vi.fn(),
+  fetchUserCard: vi.fn(),
+  searchContent: vi.fn(),
+  modifyConfig: vi.fn(),
   getBilibiliID: vi.fn(),
   fetchDynamicDetail: vi.fn(),
   addDynamicCache: vi.fn(),
@@ -89,15 +94,15 @@ vi.mock('@/module/db', () => ({
 vi.mock('@/module/utils/amagiClient', () => ({
   bilibiliFetcher: {
     fetchDynamicDetail: state.fetchDynamicDetail,
-    fetchUserCard: vi.fn()
+    fetchUserCard: state.fetchUserCard
   },
   douyinFetcher: {
-    searchContent: vi.fn()
+    searchContent: state.searchContent
   }
 }))
 
 vi.mock('@/module/utils/Config', () => ({
-  Config: state.config
+  Config: { ...state.config, Modify: state.modifyConfig }
 }))
 
 vi.mock('@/module/utils/ErrorHandler', () => ({
@@ -108,12 +113,12 @@ vi.mock('@/platform', () => ({
   Bilibilipush: class {
     action = state.bilibiliAction
     renderPushList = vi.fn()
-    setting = vi.fn()
+    setting = state.setBilibili
   },
   DouYinpush: class {
     action = state.douyinAction
     renderPushList = vi.fn()
-    setting = vi.fn()
+    setting = state.setDouyin
   },
   getBilibiliID: state.getBilibiliID,
   getDouyinID: vi.fn()
@@ -142,6 +147,32 @@ const forcePushCommand = () => {
   if (!command) throw new Error('Missing force push command')
   return command
 }
+
+it('registers both subscription aliases and forwards stripped Douyin IDs and Bilibili UIDs to the old handlers', async () => {
+  vi.clearAllMocks()
+  state.config.cookies.bilibili = 'fixture-cookie'
+  state.searchContent.mockResolvedValue({ data: 'douyin-search-results' })
+  state.fetchUserCard.mockResolvedValue({ data: 'bilibili-user-card' })
+  await loadPushApp()
+  const douyin = state.commands.find(command => command.pattern.test('#设置抖音推送 user'))
+  const bilibili = state.commands.find(command => command.pattern.test('#设置B站推送 UID:123'))
+  expect(douyin?.pattern.test('#订阅抖音推送 user')).toBe(true)
+  expect(bilibili?.pattern.test('#订阅B站推送 UID:123')).toBe(true)
+
+  await douyin?.handler({ msg: '#订阅抖音推送 user' })
+  expect(state.searchContent).toHaveBeenCalledExactlyOnceWith({ query: 'user', type: 'user', typeMode: 'strict' })
+  expect(state.setDouyin).toHaveBeenCalledExactlyOnceWith('douyin-search-results', 'user')
+  await bilibili?.handler({ msg: '#订阅B站推送 UID:123' })
+  expect(state.fetchUserCard).toHaveBeenCalledExactlyOnceWith({ host_mid: 123, typeMode: 'strict' })
+  expect(state.setBilibili).toHaveBeenCalledExactlyOnceWith('bilibili-user-card')
+
+  const reply = vi.fn()
+  await douyin?.handler({ msg: '#订阅抖音推送 开启', reply })
+  await douyin?.handler({ msg: '#订阅抖音推送 关闭', reply })
+  expect(state.modifyConfig.mock.calls).toEqual([['douyin', 'push.switch', true], ['douyin', 'push.switch', false]])
+  expect(reply).toHaveBeenCalledTimes(2)
+  state.config.cookies.bilibili = ''
+})
 
 describe('scheduled push task jitter', () => {
   beforeEach(() => {

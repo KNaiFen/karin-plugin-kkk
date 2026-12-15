@@ -89,13 +89,13 @@ const HELP_MENU_CONFIG: RoleMenuGroup[] = [
         items: [
           {
             title: '#设置抖音推送 + 抖音号',
-            description: '在群聊中发送以对该群订阅该抖音博主的作品更新',
+            description: '在群聊中订阅该博主的作品更新，也可用 #订阅抖音推送',
             icon: 'Bell',
             roles: Config.douyin.push.permission === 'all' ? ['member', 'master'] : ['master']
           },
           {
             title: '#设置B站推送 + UP主UID',
-            description: '在群聊中发送以对该群订阅该B站UP主的稿件/动态更新',
+            description: '在群聊中订阅 UP 主的稿件和动态，也可用 #订阅B站推送',
             icon: 'Bell',
             roles: Config.bilibili.push.permission === 'all' ? ['member', 'master'] : ['master']
           }
@@ -126,6 +126,12 @@ const HELP_MENU_CONFIG: RoleMenuGroup[] = [
           color: '#7fe1fa'
         },
         roles: ['master']
+      },
+      {
+        title: '#B站登录态续期',
+        description: '续期通过扫码登录保存的 B 站凭证',
+        icon: 'RefreshCw',
+        roles: Config.bilibili.loginPerm === 'all' ? ['member', 'master'] : ['master']
       }
     ]
   },

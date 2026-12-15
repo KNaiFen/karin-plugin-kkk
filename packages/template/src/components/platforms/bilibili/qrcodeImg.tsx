@@ -35,7 +35,7 @@ export const BilibiliQrcodeImg: React.FC<BilibiliQrcodeImgProps> = React.memo((p
   return (
     <DefaultLayout
       {...props}
-      className="relative overflow-hidden font-sans"
+      className="relative overflow-hidden"
       style={{
         background: theme.bg,
         color: theme.text

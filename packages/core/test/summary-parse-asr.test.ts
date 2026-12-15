@@ -892,12 +892,15 @@ describe('summary parse ASR', () => {
     expect(state.loggerMark).toHaveBeenCalledWith(expect.stringContaining('抽帧 第 10/10 张'))
   })
 
-  it('forces parsed content source for frame extraction when parsed content replay is enabled', async () => {
+  it.each([
+    ['auto', 'video-main', ['https://example.com/video-main-backup.mp4']],
+    ['summary_optimized', 'video-small', []]
+  ] as const)('uses the configured %s frame source when parsed content replay is enabled', async (sourceMode, file, backupUrls) => {
     const runner = createExecRunner()
 
     await enrichSummaryInputWithAsr(
       {
-        ...createFrameConfig(),
+        ...createFrameConfig({ sourceMode }),
         sendParsedContent: true
       },
       createInput([
@@ -913,9 +916,9 @@ describe('summary parse ASR', () => {
     )
 
     expect(state.downloadFile).toHaveBeenCalledWith(
-      'https://example.com/video-main.mp4',
+      `https://example.com/${file}.mp4`,
       expect.objectContaining({
-        backupUrls: ['https://example.com/video-main-backup.mp4']
+        backupUrls
       })
     )
   })

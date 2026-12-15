@@ -1,7 +1,7 @@
 import { logger } from 'node-karin'
 
 import { BilibiliDBBase } from './bilibili'
-import { DouyinDBBase } from './douyin'
+import { DouyinDBBase, type DouyinSlidingCacheScope } from './douyin'
 import { StatisticsDBBase } from './statistics'
 
 export * from './bilibili'
@@ -46,12 +46,17 @@ export { bilibiliDBInstance as bilibiliDB, douyinDBInstance as douyinDB, statist
  * 清理旧的动态缓存记录
  * @param platform 指定数据库，'douyin' | 'bilibili'
  * @param days 保留最近几天的记录，默认为7天
+ * @param syncedDouyinLists 本轮成功同步的抖音喜欢/推荐列表
  * @returns 删除的记录数量
  */
-export const cleanOldDynamicCache = async (platform: 'douyin' | 'bilibili', days: number = 7): Promise<number> => {
+export const cleanOldDynamicCache = async (
+  platform: 'douyin' | 'bilibili',
+  days: number = 7,
+  syncedDouyinLists?: DouyinSlidingCacheScope[]
+): Promise<number> => {
   if (platform === 'douyin') {
     const db = await getDouyinDB()
-    return await db.cleanOldAwemeCache(days)
+    return await db.cleanOldAwemeCache(days, syncedDouyinLists)
   } else {
     const db = await getBilibiliDB()
     return await db.cleanOldDynamicCache(days)

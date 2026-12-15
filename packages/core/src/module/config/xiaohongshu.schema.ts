@@ -4,6 +4,11 @@
 import type { SectionSchema } from './schema'
 import { $includes, $ne, $not, $or } from './schema'
 
+export const XIAOHONGSHU_SUB_COMMENT_RANGE = { min: 0, max: 50 }
+export const isValidXiaohongshuSubCommentCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) &&
+  value >= XIAOHONGSHU_SUB_COMMENT_RANGE.min && value <= XIAOHONGSHU_SUB_COMMENT_RANGE.max
+
 export const xiaohongshuConfigSchema: SectionSchema = {
   key: 'xiaohongshu',
   title: '小红书解析设置',
@@ -82,6 +87,15 @@ export const xiaohongshuConfigSchema: SectionSchema = {
       label: '评论解析数量',
       disabled: $or($not('switch'), $not($includes('sendContent', 'comment'))),
       rules: [{ min: 1 }]
+    },
+    {
+      key: 'subCommentCount',
+      type: 'input',
+      inputType: 'number',
+      label: '每条评论的子评论数量',
+      description: '0 仅展示原有预览，不额外请求；1–50 按需补拉。',
+      disabled: $or($not('switch'), $not($includes('sendContent', 'comment'))),
+      rules: [XIAOHONGSHU_SUB_COMMENT_RANGE]
     }
   ]
 }

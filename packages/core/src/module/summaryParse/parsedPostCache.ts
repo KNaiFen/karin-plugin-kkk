@@ -132,7 +132,7 @@ const normalizeCacheIdentityPayload = async (
     }
     case 'douyin': {
       const idData = await getDouyinID({} as any, link.url, false)
-      if (isRealtimeIdData(idData)) return null
+      if (idData.type === 'mix_work' || isRealtimeIdData(idData)) return null
       return {
         platform: link.platform,
         idData: normalizeStructuredValue({

@@ -3,6 +3,8 @@ import { $not, $or, type SectionSchema } from './schema'
 type WorkflowField = SectionSchema['fields'][number]
 type WorkflowKey = 'summaryParse' | 'detailedSummaryParse' | 'transcriptOriginal'
 
+export const aiWorkflowKeywordsDescription = '使用方式：#关键词 待解析内容；修改后需重启'
+
 export const createAiWorkflowFields = (key: WorkflowKey): WorkflowField[] => {
   const isTranscript = key === 'transcriptOriginal'
   const skipMax = isTranscript ? 3600 : 600

@@ -11,14 +11,22 @@ import {
   type RichTextNode
 } from '@kkk/richtext'
 import type { DouyinCommentProps } from '@kkk/template-contracts'
-import decode from 'heic-decode'
-import jpeg from 'jpeg-js'
 
-import { Networks } from '@/module/utils'
 import { douyinFetcher } from '@/module/utils/amagiClient'
 import { Config } from '@/module/utils/Config'
 import { dedupeImageUrls } from '@/platform/imageDedupe'
 
+import { resolveDouyinImageForRender, toDouyinOneBotImage } from './image'
+
+type CommentImage = {
+  origin_url?: { url_list?: string[] }
+  live_video?: { url_list?: unknown; play_addr?: { url_list?: unknown } }
+}
+
+const hasLivePhotoVideo = (image: CommentImage | undefined): boolean =>
+  [image?.live_video?.url_list, image?.live_video?.play_addr?.url_list].some(urls =>
+    Array.isArray(urls) && urls.some(url => typeof url === 'string' && url.trim())
+  )
 
 /**
  * @description 提取评论里的 @ 用户 sec_uid 列表
@@ -239,35 +247,6 @@ const buildDouyinRichText = async (
 }
 
 /**
- * 处理单个评论图片的HEIC转JPG
- * @param imageUrl 图片URL
- * @returns 处理后的图片URL
- */
-const processCommentImage = async (imageUrl: string | null): Promise<string | null> => {
-  if (!imageUrl) return null
-
-  const headers = await new Networks({ url: imageUrl, type: 'arraybuffer' }).getHeaders()
-  if (headers['content-type'] && headers['content-type'] === 'image/heic') {
-    const response = await new Networks({ url: imageUrl, type: 'arraybuffer' }).returnResult()
-    
-    // 使用 heic-decode 解码 HEIC 图片
-    const decoded = await decode({ buffer: response.data })
-    
-    // 使用 jpeg-js 将 RGBA 数据编码为 JPEG
-    const jpegImageData = {
-      data: Buffer.from(decoded.data),
-      width: decoded.width,
-      height: decoded.height
-    }
-    const jpegBuffer = jpeg.encode(jpegImageData, 90).data
-    
-    const base64Image = Buffer.from(jpegBuffer).toString('base64')
-    return `data:image/jpeg;base64,${base64Image}`
-  }
-  return imageUrl
-}
-
-/**
  *
  * @param {*} data 完整的评论数据
  * @param {*} emojidata 处理过后的emoji列表
@@ -282,19 +261,12 @@ export const douyinComments = async (data: Result<DyWorkComments>, emojidata: an
     const cid = comment.cid
     const aweme_id = comment.aweme_id
     const nickname = comment.user.nickname
-    const userimageurl = comment.user.avatar_thumb.url_list[0]
+    const userimageurl = await resolveDouyinImageForRender(comment.user.avatar_thumb.url_list) ?? ''
     const text = comment.text
     const ip = comment.ip_label ?? '未知'
     const label_type = comment.label_type ?? -1
-    const sticker = comment.sticker ? comment.sticker.animate_url.url_list[0] : null
+    const sticker = await resolveDouyinImageForRender(comment.sticker?.animate_url.url_list ?? [])
     const digg_count = comment.digg_count
-    const imageurl =
-      comment.image_list &&
-        comment.image_list?.[0] &&
-        comment.image_list?.[0].origin_url &&
-        comment.image_list?.[0].origin_url.url_list
-        ? comment.image_list?.[0].origin_url.url_list[0]
-        : null
     const status_label = comment.label_list?.[0]?.text ?? null
     const userintextlongid = extractMentionSecUids(comment.text_extra)
     const search_text = extractSearchText(comment.text_extra)
@@ -302,16 +274,17 @@ export const douyinComments = async (data: Result<DyWorkComments>, emojidata: an
     const richText = await buildDouyinRichText(text, emojidata, userintextlongid, searchTokens)
 
     // 在循环中处理图片HEIC转JPG
-    const processedImageUrl = await processCommentImage(imageurl)
+    const image: CommentImage | undefined = comment.image_list?.[0]
+    const processedImageUrl = await resolveDouyinImageForRender(image?.origin_url?.url_list ?? [])
 
     // 收集评论图片
     if (processedImageUrl) {
-      imageUrls.push(processedImageUrl.startsWith('data:image/jpeg;base64,') ? `base64://${processedImageUrl.replace('data:image/jpeg;base64,', '')}` : processedImageUrl)
+      imageUrls.push(toDouyinOneBotImage(processedImageUrl))
     }
 
     // 收集表情包图片
     if (sticker) {
-      imageUrls.push(sticker)
+      imageUrls.push(toDouyinOneBotImage(sticker))
     }
 
     const replyComment = await douyinFetcher.fetchCommentReplies({
@@ -332,31 +305,28 @@ export const douyinComments = async (data: Result<DyWorkComments>, emojidata: an
         const replyRichText = await buildDouyinRichText(replyItem.text, emojidata, replyUserintextlongid, replySearchTokens)
 
         // 处理回复评论的图片列表
-        const replyImageUrl = (replyItem as any).image_list?.[0]?.origin_url?.url_list?.[0]
-        const replyStickerUrl = replyItem.sticker?.animate_url?.url_list?.[0]
+        const replyImageSource = (replyItem as { image_list?: CommentImage[] | null }).image_list?.[0]
+        const replyStickerUrl = await resolveDouyinImageForRender(replyItem.sticker?.animate_url?.url_list ?? [])
 
         let replyImageList: string[] | null = null
-        if (replyImageUrl) {
-          const processedReplyImage = await processCommentImage(replyImageUrl)
-          if (processedReplyImage) {
-            replyImageList = [processedReplyImage]
-            imageUrls.push(processedReplyImage.startsWith('data:image/jpeg;base64,') ? `base64://${processedReplyImage.replace('data:image/jpeg;base64,', '')}` : processedReplyImage)
-          }
-        } else if (replyStickerUrl) {
-          replyImageList = [replyStickerUrl]
-          imageUrls.push(replyStickerUrl)
+        const processedReplyImage = await resolveDouyinImageForRender(replyImageSource?.origin_url?.url_list ?? [])
+        const replyImage = processedReplyImage ?? replyStickerUrl
+        if (replyImage) {
+          replyImageList = [replyImage]
+          imageUrls.push(toDouyinOneBotImage(replyImage))
         }
 
         replyComments.push({
           create_time: replyItem.create_time,
           nickname: replyItem.user.nickname,
-          userimageurl: replyItem.user.avatar_thumb.url_list[0],
+          userimageurl: await resolveDouyinImageForRender(replyItem.user.avatar_thumb.url_list) ?? '',
           text: replyRichText,
           digg_count: replyItem.digg_count,
           ip_label: replyItem.ip_label,
           text_extra: replyItem.text_extra,
           label_text: replyItem.label_text,
           image_list: replyImageList,
+          isLivePhoto: processedReplyImage && hasLivePhotoVideo(replyImageSource) ? true : undefined,
           cid: replyItem.cid,
           reply_to_reply_id: replyItem.reply_to_reply_id,
           reply_to_username: replyItem.reply_to_username
@@ -376,6 +346,7 @@ export const douyinComments = async (data: Result<DyWorkComments>, emojidata: an
       ip_label: ip,
       create_time: comment.create_time,
       commentimage: processedImageUrl ?? undefined,
+      isLivePhoto: processedImageUrl && hasLivePhotoVideo(image) ? true : undefined,
       label_type,
       sticker: sticker ?? undefined,
       status_label: status_label ?? undefined,

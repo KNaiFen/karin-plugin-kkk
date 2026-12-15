@@ -1,6 +1,7 @@
 import { type KuaishouDataOptionsMap } from '@ikenxuan/amagi'
 
 import { kuaishouFetcher } from '@/module/utils/amagiClient'
+import { Config } from '@/module/utils/Config'
 import { resolveSharedJsonCache } from '@/module/utils/sharedCache'
 import { KuaishouDataTypes } from '@/types'
 
@@ -53,6 +54,15 @@ export const fetchKuaishouData = async <T extends keyof KuaishouDataTypes> (
   switch (type) {
     case 'one_work': {
       const photoId = String((opt as KuaishouDataOptionsMap['videoWork']['opt']).photoId ?? '').trim()
+      if (Config.kuaishou.comment === false) {
+        const { value } = await resolveSharedJsonCache({
+          scope: 'work-bundle',
+          key: `kuaishou:one_work:video-only:${photoId}`
+        }, async () => ({
+          VideoData: await kuaishouFetcher.fetchVideoWork({ photoId, typeMode: 'strict' })
+        }), { shouldPersist: ({ VideoData }) => isValidVideoData(VideoData) })
+        return value
+      }
       const { value } = await resolveSharedJsonCache({
         scope: 'work-bundle',
         key: `kuaishou:one_work:${photoId}`

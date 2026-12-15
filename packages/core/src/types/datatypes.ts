@@ -21,6 +21,7 @@ export interface BilibiliDataTypes {
 export interface DouyinDataTypes {
   /** 单个视频 */
   one_work: 'one_work'
+  mix_work: 'mix_work'
   work_comments: 'work_comments'
   user_mix_videos: 'user_mix_videos'
   user_dynamic: 'user_dynamic'

@@ -11,7 +11,6 @@ import type { TemplateResourcePaths } from './types'
 
 export type VideoPreviewRenderOptions = {
   filename: string
-  filePath: string
   videoUrl: string
   removeCache: boolean
   createdAt: number
@@ -38,7 +37,11 @@ export const renderVideoPreviewPage = (options: VideoPreviewRenderOptions): stri
     ? Math.max(options.expireAt - serverNow, 0)
     : null
   const state: VideoPreviewState = {
-    ...options,
+    filename: options.filename,
+    videoUrl: options.videoUrl,
+    removeCache: options.removeCache,
+    createdAt: options.createdAt,
+    expireAt: options.expireAt,
     eventsUrl: options.eventsUrl ?? '',
     serverNow,
     remainingMs,

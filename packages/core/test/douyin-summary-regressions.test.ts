@@ -2,7 +2,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import type { DouyinMusicInfoProps } from '@kkk/template-contracts'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { DouyinMusicInfo } from '../../template/src/components/platforms/douyin/MusicInfo'
+import { getWorkTypeInfo } from '../src/platform/douyin/workType'
 
 const state = vi.hoisted(() => {
   const parseWork = vi.fn()
@@ -11,33 +17,6 @@ const state = vi.hoisted(() => {
   const replyPlainVideoTitle = vi.fn(async () => true)
   const processImageUrl = vi.fn(async (url: string) => url)
   const reply = vi.fn()
-  const resolveDouyinParsedPostFromWorkData = vi.fn(async (_url: string, workData: any) => ({
-    platform: 'douyin',
-    platformLabel: '抖音',
-    subtype: 'video',
-    title: workData.data.aweme_detail.desc,
-    author: {
-      name: workData.data.aweme_detail.author.nickname
-    },
-    summary: workData.data.aweme_detail.desc,
-    url: workData.data.aweme_detail.share_url,
-    contentBlocks: [{ type: 'text', text: workData.data.aweme_detail.desc }],
-    images: [],
-    videos: [{
-      url: workData.data.aweme_detail.video.bit_rate[0].play_addr.url_list[0],
-      title: workData.data.aweme_detail.desc
-    }],
-    primaryVideo: {
-      url: workData.data.aweme_detail.video.bit_rate[0].play_addr.url_list[0],
-      title: workData.data.aweme_detail.desc
-    },
-    stats: [],
-    meta: [],
-    raw: {
-      detail: workData
-    }
-  }))
-
   return {
     parseWork,
     fetchDouyinOneWork,
@@ -47,13 +26,18 @@ const state = vi.hoisted(() => {
     reply,
     record: vi.fn((file: string) => ({ type: 'record', file })),
     downloadFile: vi.fn(),
+    downloadVideo: vi.fn(),
     composeLiveVideo: vi.fn(),
     fetchMusicInfo: vi.fn(),
+    fetchUserProfile: vi.fn(),
+    fetchUserVideoList: vi.fn(),
+    ctx: vi.fn(),
+    sendContent: ['info'],
     render: vi.fn(),
+    warn: vi.fn(),
     sendGraphicBgm: undefined as boolean | undefined,
     removeCache: true,
-    tempDir: '/tmp/',
-    resolveDouyinParsedPostFromWorkData
+    tempDir: '/tmp/'
   }
 })
 
@@ -110,7 +94,7 @@ const workData = {
 }
 
 vi.mock('node-karin', () => ({
-  default: {},
+  default: { ctx: state.ctx },
   common: {
     makeForward: vi.fn()
   },
@@ -121,7 +105,7 @@ vi.mock('node-karin', () => ({
     green: (value: unknown) => String(value),
     info: vi.fn(),
     mark: vi.fn(),
-    warn: vi.fn(),
+    warn: state.warn,
     yellow: (value: unknown) => String(value)
   },
   Message: class {},
@@ -142,7 +126,7 @@ vi.mock('@/module/utils/Config', () => ({
       livePhotoMode: 'video_and_livephoto'
     },
     douyin: {
-      sendContent: ['info'],
+      get sendContent () { return state.sendContent },
       get sendGraphicBgm () { return state.sendGraphicBgm },
       displayContent: ['title', 'stats'],
       videoInfoMode: 'text',
@@ -184,21 +168,9 @@ vi.mock('@/module/utils', () => ({
         fetcher: {
           parseWork: state.parseWork,
           fetchMusicInfo: state.fetchMusicInfo,
+          fetchUserVideoList: state.fetchUserVideoList,
           fetchWorkComments: vi.fn(async () => ({ comments: [] })),
-          fetchUserProfile: vi.fn(async () => ({
-            success: true,
-            data: {
-              user: {
-                ip_location: '',
-                follower_count: 0,
-                total_favorited: 0,
-                unique_id: 'user',
-                aweme_count: 0,
-                gender: 0,
-                user_age: 0
-              }
-            }
-          }))
+          fetchUserProfile: state.fetchUserProfile
         }
       }
     }
@@ -219,7 +191,7 @@ vi.mock('@/module/utils', () => ({
   Count: (value: unknown) => String(value),
   createPlainVideoTitleContext: vi.fn(() => ({ enabled: false, platformLabel: '抖音', sent: false })),
   downloadFile: state.downloadFile,
-  downloadVideo: vi.fn(),
+  downloadVideo: state.downloadVideo,
   fetchDouyinWorkByBrowser: state.fetchDouyinWorkByBrowser,
   fileInfo: class {},
   loopVideoWithTransition: state.composeLiveVideo,
@@ -230,7 +202,7 @@ vi.mock('@/module/utils', () => ({
   recordFailureTraceStep: vi.fn(),
   Render: state.render,
   replyPlainVideoTitle: state.replyPlainVideoTitle,
-  replyRenderedImages: vi.fn(),
+  replyRenderedImages: (event: { reply: (images: unknown[]) => Promise<unknown> }, images: unknown[]) => event.reply(images),
   uploadFile: vi.fn()
 }))
 
@@ -305,15 +277,31 @@ vi.mock('@/platform/douyin/liveRecorder', () => ({
   selectDouyinLiveStream: vi.fn()
 }))
 
-vi.mock('@/platform/resolveParsedPost', () => ({
-  resolveDouyinParsedPostFromWorkData: state.resolveDouyinParsedPostFromWorkData
+vi.mock('@/module', () => ({ baseHeaders: {} }))
+
+vi.mock('@/module/utils/amagiClient', () => ({ amagiClient: {} }))
+
+vi.mock('@/module/utils/Network/Network', () => ({
+  Network: class {
+    constructor (private readonly options: { url: string }) {}
+
+    async getLongLink () {
+      return this.options.url
+    }
+  }
+}))
+
+vi.mock('@/platform/resolveParsedPost', async () => ({
+  resolveDouyinParsedPostFromWorkData: (await import('../src/platform/resolveParsedPost/resolvers/douyin')).resolveDouyinParsedPostFromWorkData
 }))
 
 const { DouYin } = await import('../src/platform/douyin/douyin')
+const { resolveDouyinParsedPostFromWorkData } = await import('../src/platform/resolveParsedPost/resolvers/douyin')
 
 describe('douyin parsed post regressions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    state.sendContent = ['info']
     state.parseWork.mockRejectedValue(new Error('parse failed'))
     state.fetchDouyinOneWork.mockResolvedValue({
       htmlWork: {
@@ -365,6 +353,53 @@ describe('douyin parsed post regressions', () => {
     expect(payload.some((item: any) => item.type === 'image')).toBe(false)
     expect(payload.some((item: any) => item.text?.includes('作者'))).toBe(false)
   })
+
+  it.each([
+    { type: 4, video: { play_addr: { url_list: ['https://example.com/play.mp4'] } }, url: 'https://example.com/play.mp4' },
+    { type: 61, video: { play_addr_h264: { url_list: ['https://example.com/h264.mp4'] } }, url: 'https://example.com/h264.mp4' },
+    {
+      type: 61,
+      video: { play_addr: { uri: 'video-uri' } },
+      url: 'https://aweme.snssdk.com/aweme/v1/play/?video_id=video-uri&ratio=1080p&line=0'
+    }
+  ])('treats aweme_type $type as a video in the summary and chat with playback from $video', async ({ type, video, url }) => {
+    const id = { type: 'one_work', aweme_id: '123' } as const
+    const aweme = {
+      ...workData.data.aweme_detail,
+      aweme_type: type,
+      images: [{ url_list: ['https://example.com/episode-cover.jpg'] }],
+      video: { ...workData.data.aweme_detail.video, ...video, bit_rate: [{}] }
+    }
+    const response = { data: { aweme_detail: aweme } }
+    state.fetchDouyinOneWork.mockResolvedValue({ htmlWork: { subtype: 'video' }, workData: response, source: 'api' })
+    state.sendContent = ['info', 'video']
+    const event = { reply: state.reply, messageId: '1' } as unknown as ConstructorParameters<typeof DouYin>[0]
+    const post = await resolveDouyinParsedPostFromWorkData(
+      aweme.share_url,
+      response as unknown as Parameters<typeof resolveDouyinParsedPostFromWorkData>[1],
+      id
+    )
+
+    expect(getWorkTypeInfo(aweme).isVideo).toBe(true)
+    expect(post).toMatchObject({ subtype: 'video', videos: [{ url }], primaryVideo: { url } })
+    await expect(new DouYin(event, id).DouyinHandler(id)).resolves.toBe(true)
+    expect(state.replyPlainVideoTitle).toHaveBeenCalledWith(event, expect.anything(), aweme.desc, '作者甲', 'video')
+    expect(state.downloadVideo).toHaveBeenCalledExactlyOnceWith(event, expect.objectContaining({ video_url: url }), expect.anything())
+  })
+
+  it('keeps video subtype when the video has no playable media', async () => {
+    const aweme = { ...workData.data.aweme_detail, aweme_type: 4, video: { bit_rate: [] } }
+    const response = { data: { aweme_detail: aweme } }
+
+    const post = await resolveDouyinParsedPostFromWorkData(
+      aweme.share_url,
+      response as unknown as Parameters<typeof resolveDouyinParsedPostFromWorkData>[1],
+      { type: 'one_work', aweme_id: aweme.aweme_id }
+    )
+
+    expect(post).toMatchObject({ subtype: 'video', videos: [] })
+    expect(post.primaryVideo).toBeUndefined()
+  })
 })
 
 describe('douyin graphic background audio', () => {
@@ -389,8 +424,10 @@ describe('douyin graphic background audio', () => {
       return { success: true }
     })
     state.render.mockResolvedValue([])
+    state.fetchUserProfile.mockReset().mockResolvedValue({ success: true, data: { user: { unique_id: 'user' } } })
     state.removeCache = true
     state.sendGraphicBgm = undefined
+    state.sendContent = ['info']
   })
 
   afterEach(() => {
@@ -463,6 +500,7 @@ describe('douyin graphic background audio', () => {
 
   it('continues to send standalone music as voice when graphic background audio is disabled', async () => {
     state.sendGraphicBgm = false
+    state.sendContent = ['video']
     state.fetchMusicInfo.mockResolvedValue({
       data: {
         music_info: {
@@ -485,5 +523,107 @@ describe('douyin graphic background audio', () => {
     }))
     expect(state.record).toHaveBeenCalledExactlyOnceWith('base64://YXVkaW8=', false)
     expect(state.reply).toHaveBeenCalledWith({ type: 'record', file: 'base64://YXVkaW8=' })
+    expect(state.render).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('only fetches a music card when info is enabled (%s)', async info => {
+    state.sendContent = info ? ['info'] : []
+    state.fetchMusicInfo.mockResolvedValue({
+      data: {
+        music_info: {
+          sec_uid: 'author',
+          title: '仅音乐信息',
+          id: 123,
+          user_count: 0,
+          cover_hd: { url_list: [imageUrl] },
+          avatar_large: { url_list: [imageUrl] }
+        }
+      }
+    })
+    state.render.mockResolvedValue(['music-card'])
+
+    await handle({ type: 'music_work', music_id: '123' })
+
+    expect(state.fetchMusicInfo).toHaveBeenCalledTimes(Number(info))
+    expect(state.render).toHaveBeenCalledTimes(Number(info))
+    if (info) {
+      expect(state.render).toHaveBeenCalledWith(expect.anything(), 'douyin/musicinfo', expect.objectContaining({ desc: '仅音乐信息' }))
+      expect(state.reply).toHaveBeenCalledExactlyOnceWith(['music-card'])
+    } else expect(state.reply).not.toHaveBeenCalled()
+    expect(state.downloadFile).not.toHaveBeenCalled()
+    expect(state.record).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { secUid: undefined, profileStatus: 'skipped', author: '音乐作者' },
+    { secUid: ' ', profileStatus: 'skipped', author: '音乐作者' },
+    { secUid: 'author', profileStatus: 'throws', author: '音乐作者' },
+    { secUid: 'author', profileStatus: 'missing user', author: '未知音乐人' },
+    { secUid: 'author', profileStatus: 'zeros', author: 'PGC 音乐人' }
+  ])('renders and sends music with profile status $profileStatus and sec_uid $secUid', async ({ secUid, profileStatus, author }) => {
+    const hasProfile = profileStatus === 'zeros'
+    state.sendContent = ['info', 'video']
+    state.fetchMusicInfo.mockResolvedValue({
+      data: {
+        music_info: {
+          sec_uid: secUid,
+          title: 'PGC 音乐',
+          id: 123,
+          user_count: 12,
+          is_pgc: true,
+          duration: 76,
+          material_use_count: 0,
+          ...(hasProfile ? { cover_color_hsv: { h: 240, s: 0.5, v: 0.5 } } : {}),
+          original_musician_display_name: hasProfile ? ' PGC 音乐人 ' : ' ',
+          owner_nickname: '',
+          author: profileStatus === 'missing user' ? ' ' : '音乐作者',
+          ...(hasProfile ? { cover_large: { url_list: [imageUrl] } } : { cover_medium: { url_list: [imageUrl] } }),
+          play_url: { uri: bgmUrl }
+        }
+      }
+    })
+    if (profileStatus === 'throws') state.fetchUserProfile.mockRejectedValueOnce(new Error('主页暂时不可用'))
+    else if (profileStatus !== 'skipped') state.fetchUserProfile.mockResolvedValueOnce({
+      success: true,
+      data: hasProfile
+        ? { user: { unique_id: 'user', mplatform_followers_count: 0, follower_count: 99, following_count: 0, total_favorited: 0 } }
+        : { user: undefined }
+    })
+    let cardHtml = ''
+    state.render.mockImplementationOnce(async (_event, _template, data: DouyinMusicInfoProps['data']) => {
+      cardHtml = renderToStaticMarkup(React.createElement(DouyinMusicInfo, { data, qrCodeDataUrl: imageUrl }))
+      return ['music-card']
+    })
+
+    await handle({ type: 'music_work', music_id: '123' })
+
+    expect(state.fetchUserProfile).toHaveBeenCalledTimes(profileStatus === 'skipped' ? 0 : 1)
+    expect(state.warn).toHaveBeenCalledTimes(['throws', 'missing user'].includes(profileStatus) ? 1 : 0)
+    expect(state.reply).toHaveBeenCalledWith(['music-card'])
+    expect(state.reply).toHaveBeenCalledWith({ type: 'record', file: 'base64://YXVkaW8=' })
+    expect(cardHtml).toContain(author)
+    expect(cardHtml).toContain(imageUrl)
+    expect(cardHtml).toContain('曲库音乐')
+    expect(cardHtml).toContain('1:16')
+    expect(cardHtml).toContain(hasProfile ? 'hsla(240, 19%, 89%, 0.75)' : 'rgba(15, 23, 42, 0.05)')
+    expect(state.render).toHaveBeenCalledWith(expect.anything(), 'douyin/musicinfo', expect.objectContaining({
+      duration: 76, is_pgc: true, material_use_count: 0, has_author_profile: hasProfile,
+      cover_color_hsv: hasProfile ? { h: 240, s: 0.5, v: 0.5 } : undefined
+    }))
+    expect(cardHtml).not.toContain('undefined')
+    expect(cardHtml).not.toContain('alt="头像"')
+    for (const label of ['获赞:', '关注:', '粉丝:']) {
+      if (hasProfile) expect(cardHtml).toContain(label + ' 0')
+      else expect(cardHtml).not.toContain(label)
+    }
+  })
+
+  it('skips profile fetches and selection when info is disabled', async () => {
+    state.sendContent = ['video']
+    await handle({ type: 'user_dynamic', sec_uid: 'author' })
+    expect(state.fetchUserVideoList).not.toHaveBeenCalled()
+    expect(state.ctx).not.toHaveBeenCalled()
+    expect(state.render).not.toHaveBeenCalled()
+    expect(state.reply).not.toHaveBeenCalled()
   })
 })

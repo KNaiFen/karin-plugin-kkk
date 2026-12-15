@@ -26,6 +26,12 @@ export const DouyinWeb = (all: ConfigType) => {
               description: '抖音解析开关，此开关为单独开关',
               defaultSelected: all.douyin.switch
             }),
+            components.switch.create('douyin:shareCommandParse', {
+              label: '解析抖音分享口令',
+              description: '免签匿名解析抖音分享口令，需同时开启抖音解析',
+              defaultSelected: all.douyin.shareCommandParse,
+              isDisabled: !all.douyin.switch
+            }),
             components.checkbox.group('sendContent', {
               label: '解析时发送的内容',
               description: '若什么都不选，可能不会返回任何解析结果',
@@ -36,7 +42,7 @@ export const DouyinWeb = (all: ConfigType) => {
                 components.checkbox.create('sendContent:checkbox:1', {
                   label: '视频信息',
                   value: 'info',
-                  description: '仅解析视频时有效'
+                  description: '对视频、图集/图文、文章、音乐、主页及直播间信息有效'
                 }),
                 components.checkbox.create('sendContent:checkbox:2', {
                   label: '评论列表',
@@ -472,7 +478,7 @@ export const DouyinWeb = (all: ConfigType) => {
             }),
             components.input.string('push:cron', {
               label: '定时任务表达式',
-              description: '定时推送的时间，格式为cron表达式（默认为每十分钟执行一次）',
+              description: '定时推送的时间，格式为 cron 表达式（默认每十分钟执行一次）；修改后需重启',
               defaultValue: all.douyin.push.cron,
               color: 'warning',
               isDisabled: !all.douyin.push.switch

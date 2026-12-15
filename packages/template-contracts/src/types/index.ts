@@ -4,6 +4,8 @@
 export interface QRCodeSectionProps {
   /** 预生成的二维码数据URL */
   qrCodeDataUrl: string
+  /** SSR 预取的二维码中心头像 */
+  qrAvatarDataUrl?: string
   /** 是否使用深色主题 */
   useDarkTheme?: boolean
 }
@@ -77,7 +79,7 @@ export interface BaseComponentProps<T = Record<string, any>> extends Pick<Render
 /**
  * 抖音平台组件ID
  */
-type DouyinComponentIds = 'article-work' | 'comment' | 'favorite-list' | 'image-work' | 'live' | 'long-text-work' | 'musicinfo' | 'recommend-list' | 'user_profile' | 'userlist' | 'video-work' | 'videoInfo' | 'qrcodeImg'
+type DouyinComponentIds = 'article-work' | 'comment' | 'favorite-list' | 'image-work' | 'live' | 'long-text-work' | 'mix' | 'musicinfo' | 'recommend-list' | 'user_profile' | 'userlist' | 'video-work' | 'videoInfo' | 'qrcodeImg'
 
 /**
  * B站平台组件ID
@@ -137,6 +139,7 @@ interface PathToDataTypeMap {
   'douyin/article-work': import('./platforms/douyin').DouyinArticleWorkProps['data']
   'douyin/live': import('./platforms/douyin').DouyinLiveProps['data']
   'douyin/long-text-work': import('./platforms/douyin').DouyinLongTextWorkProps['data']
+  'douyin/mix': import('./platforms/douyin').DouyinMixProps['data']
   'douyin/musicinfo': import('./platforms/douyin').DouyinMusicInfoProps['data']
   'douyin/recommend-list': import('./platforms/douyin').DouyinRecommendListProps['data']
   'douyin/user_profile': import('./platforms/douyin/UserVideoList').DouyinUserVideoListProps['data']
@@ -192,7 +195,7 @@ export type ExtractDataTypeFromPath<P extends string> = P extends keyof PathToDa
  */
 export interface DataTypeMap {
   /** 抖音平台数据类型 */
-  douyin: import('./platforms/douyin').DouyinCommentProps['data'] | import('./platforms/douyin').DouyinFavoriteListProps['data'] | import('./platforms/douyin').DouyinLiveProps['data'] | import('./platforms/douyin').DouyinMusicInfoProps['data'] | import('./platforms/douyin').DouyinQrcodeImgProps['data'] | import('./platforms/douyin').DouyinRecommendListProps['data'] | import('./platforms/douyin/UserVideoList').DouyinUserVideoListProps['data']
+  douyin: import('./platforms/douyin').DouyinCommentProps['data'] | import('./platforms/douyin').DouyinFavoriteListProps['data'] | import('./platforms/douyin').DouyinLiveProps['data'] | import('./platforms/douyin').DouyinMixProps['data'] | import('./platforms/douyin').DouyinMusicInfoProps['data'] | import('./platforms/douyin').DouyinQrcodeImgProps['data'] | import('./platforms/douyin').DouyinRecommendListProps['data'] | import('./platforms/douyin/UserVideoList').DouyinUserVideoListProps['data']
   /** B站平台数据类型 */
   bilibili: import('./platforms/bilibili').BilibiliCommentProps['data'] | import('./platforms/bilibili/dynamic/forward').BilibiliForwardDynamicProps['data']
   /** 快手平台数据类型 */

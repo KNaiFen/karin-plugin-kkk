@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<{ reg: RegExp, handler: (...args: any[]) => unknown, options: { name: string, priority?: number } }>,
   config: {
     app: {
+      EmojiReply: false,
       errorLogSendTo: ['trigger'],
       videoTool: false,
       priority: undefined as unknown,
@@ -203,6 +204,7 @@ const state = vi.hoisted(() => ({
 }))
 
 vi.mock('node-karin', () => ({
+  hooks: { message: vi.fn() },
   default: {
     command: (reg: RegExp, handler: (...args: any[]) => unknown, options: { name: string, priority?: number }) => {
       state.commands.push({ reg, handler, options })
@@ -218,6 +220,10 @@ vi.mock('node-karin', () => ({
     warn: vi.fn(),
     runContext: (fn: () => unknown) => ({ run: fn, logs: () => [] })
   }
+}))
+
+vi.mock('@/platform/douyin/shareCommand', () => ({
+  MAX_DOUYIN_SHARE_MESSAGE_LENGTH: 2000
 }))
 
 vi.mock('@/module', () => ({
@@ -414,6 +420,9 @@ const commandRegex = (name: string) => {
 describe('video parse command priority', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    state.config.app.EmojiReply = false
+    state.config.douyin.switch = true
+    state.config.github.switch = true
     state.config.app.videoTool = false
     state.config.app.priority = undefined
     state.config.app.summaryParse.keywords = ['总结']
@@ -565,6 +574,34 @@ describe('video parse command priority', () => {
     expect(state.douyinHandler).toHaveBeenCalled()
   })
 
+  it('registers parsing when initially disabled and honors switch changes without disabling quoted links', async () => {
+    state.config.douyin.switch = false
+    await loadTools()
+    const parse = commandHandler('kkk-视频功能-抖音')
+    const msg = 'https://v.douyin.com/Br9x2Q4WNfQ/'
+    const setMsgReaction = vi.fn()
+    state.config.app.EmojiReply = true
+    const newEvent = () => ({ msg, isGroup: false, reply: vi.fn(), bot: { setMsgReaction } })
+    const next = vi.fn()
+
+    await parse(newEvent(), next)
+    expect(state.douyinHandler).not.toHaveBeenCalled()
+    expect(setMsgReaction).not.toHaveBeenCalled()
+    state.config.douyin.switch = true
+    await parse(newEvent(), next)
+    expect(state.douyinHandler).toHaveBeenCalledTimes(1)
+    state.config.douyin.switch = false
+    await parse(newEvent(), next)
+    expect(state.douyinHandler).toHaveBeenCalledTimes(1)
+    expect(next).toHaveBeenCalledTimes(2)
+    state.getReplyMessage.mockResolvedValueOnce(msg)
+    await commandHandler('kkk-视频功能-引用解析')({ ...newEvent(), msg: '#解析' }, next)
+    expect(state.douyinHandler).toHaveBeenCalledTimes(2)
+    state.config.douyin.switch = true
+    await parse(newEvent(), next)
+    expect(state.douyinHandler).toHaveBeenCalledTimes(3)
+  })
+
   it('lets TikTok use its own custom priority when global default parsing is on', async () => {
     state.config.app.videoTool = true
     state.config.tiktok.videoTool = false
@@ -648,16 +685,20 @@ describe('video parse command priority', () => {
       })
     state.shouldTriggerSummaryParse.mockReturnValue(null)
 
-    const handler = commandHandler('kkk-视频功能-解析总结')
-    await handler({
-      msg: '#总结 https://www.tiktok.com/@good.ball21/video/7643493503778966797',
-      isGroup: false,
-      reply: vi.fn()
-    }, vi.fn())
+    state.config.app.EmojiReply = true
+    const message = '#总结 https://www.tiktok.com/@good.ball21/video/7643493503778966797'
+    const event = { msg: message, isGroup: false, reply: vi.fn(), bot: { setMsgReaction: vi.fn() } }
+    const next = vi.fn()
+    await commandHandler('kkk-视频功能-解析总结')(event, next)
 
     expect(state.runSummaryParse).toHaveBeenCalled()
     expect(state.resolveSummaryParseContext).toHaveBeenCalledTimes(1)
-    expect(state.shouldTriggerSummaryParse).toHaveBeenCalledTimes(1)
+    expect(state.shouldTriggerSummaryParse).not.toHaveBeenCalled()
+    expect(state.tiktokHandler).toHaveBeenCalledTimes(1)
+    expect(state.tiktokConstructArgs[0][2].plainVideoTitle.enabled).toBe(false)
+    expect(event.msg).toBe(message)
+    expect(event.bot.setMsgReaction).toHaveBeenCalledTimes(1)
+    expect(next).not.toHaveBeenCalled()
   })
 
   it('replays parsed content without triggering plain title replies in detailed summary mode', async () => {
@@ -676,16 +717,20 @@ describe('video parse command priority', () => {
       })
     state.shouldTriggerDetailedSummaryParse.mockReturnValue(null)
 
-    const handler = commandHandler('kkk-视频功能-详细解析总结')
-    await handler({
-      msg: '#详细总结 https://www.tiktok.com/@good.ball21/video/7643493503778966797',
-      isGroup: false,
-      reply: vi.fn()
-    }, vi.fn())
+    state.config.app.EmojiReply = true
+    const message = '#详细总结 https://www.tiktok.com/@good.ball21/video/7643493503778966797'
+    const event = { msg: message, isGroup: false, reply: vi.fn(), bot: { setMsgReaction: vi.fn() } }
+    const next = vi.fn()
+    await commandHandler('kkk-视频功能-详细解析总结')(event, next)
 
     expect(state.runDetailedSummaryParse).toHaveBeenCalled()
     expect(state.resolveDetailedSummaryParseContext).toHaveBeenCalledTimes(1)
-    expect(state.shouldTriggerDetailedSummaryParse).toHaveBeenCalledTimes(1)
+    expect(state.shouldTriggerDetailedSummaryParse).not.toHaveBeenCalled()
+    expect(state.tiktokHandler).toHaveBeenCalledTimes(1)
+    expect(state.tiktokConstructArgs[0][2].plainVideoTitle.enabled).toBe(false)
+    expect(event.msg).toBe(message)
+    expect(event.bot.setMsgReaction).toHaveBeenCalledTimes(1)
+    expect(next).not.toHaveBeenCalled()
   })
 
   it('replays parsed content without triggering plain title replies in transcript original mode', async () => {
@@ -704,16 +749,20 @@ describe('video parse command priority', () => {
       })
     state.shouldTriggerTranscriptOriginal.mockReturnValue(null)
 
-    const handler = commandHandler('kkk-视频功能-转写原文')
-    await handler({
-      msg: '#转写原文 https://www.tiktok.com/@good.ball21/video/7643493503778966797',
-      isGroup: false,
-      reply: vi.fn()
-    }, vi.fn())
+    state.config.app.EmojiReply = true
+    const message = '#转写原文 https://www.tiktok.com/@good.ball21/video/7643493503778966797'
+    const event = { msg: message, isGroup: false, reply: vi.fn(), bot: { setMsgReaction: vi.fn() } }
+    const next = vi.fn()
+    await commandHandler('kkk-视频功能-转写原文')(event, next)
 
     expect(state.runTranscriptOriginal).toHaveBeenCalled()
     expect(state.resolveTranscriptOriginalContext).toHaveBeenCalledTimes(1)
-    expect(state.shouldTriggerTranscriptOriginal).toHaveBeenCalledTimes(1)
+    expect(state.shouldTriggerTranscriptOriginal).not.toHaveBeenCalled()
+    expect(state.tiktokHandler).toHaveBeenCalledTimes(1)
+    expect(state.tiktokConstructArgs[0][2].plainVideoTitle.enabled).toBe(false)
+    expect(event.msg).toBe(message)
+    expect(event.bot.setMsgReaction).toHaveBeenCalledTimes(1)
+    expect(next).not.toHaveBeenCalled()
   })
 
   it('falls back to normal github parsing when transcript original command targets a github repository', async () => {
@@ -733,6 +782,18 @@ describe('video parse command priority', () => {
     expect(state.runTranscriptOriginal).not.toHaveBeenCalled()
     expect(state.getGithubID).toHaveBeenCalledWith('https://github.com/openai/openai-node')
     expect(state.githubHandler).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets the transcript original GitHub fallback continue to next when GitHub is disabled', async () => {
+    await loadTools()
+    state.config.github.switch = false
+    const next = vi.fn()
+    await commandHandler('kkk-视频功能-转写原文')({
+      msg: '#转写原文 https://github.com/openai/openai-node',
+      reply: vi.fn()
+    }, next)
+    expect(state.githubHandler).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledOnce()
   })
 
   it('does not intercept unrelated slash commands when summary keyword does not match', async () => {

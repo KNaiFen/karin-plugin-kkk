@@ -203,7 +203,7 @@ const state = vi.hoisted(() => ({
       bilibili: []
     }
   },
-  renderedConfig: undefined as unknown,
+  renderedConfig: undefined as ConfigType | undefined,
   modifyPro: vi.fn(),
   reloadAmagiConfig: vi.fn(),
   syncConfigToDatabase: vi.fn()
@@ -269,7 +269,8 @@ vi.mock('@/module/utils/amagiClient', () => ({
 vi.mock('@/module/utils/Config', () => ({
   Config: {
     All: () => state.renderedConfig ?? state.allConfig,
-    ModifyPro: (...args: unknown[]) => state.modifyPro(...args),
+    ModifyPro: (module: string, changes: unknown) =>
+      state.modifyPro(module, typeof changes === 'function' ? changes(state.renderedConfig?.cookies) : changes),
     syncConfigToDatabase: () => state.syncConfigToDatabase()
   }
 }))
@@ -734,10 +735,14 @@ describe('web config save normalization', () => {
     expect(panelControls((sections.find(section => section.key === 'app')!.children as SettingsComponent[])[1])
       .find(control => control.key === 'multiPageTriggerAspectRatio')?.isDisabled).toBe(true)
     values.app[0].EmojiReply.value = false
+    const livePhotoPanel = values.app.find(panel => 'livePhotoTip' in panel)!
+    expect(livePhotoPanel.livePhotoTip.value).toBe(true)
+    livePhotoPanel.livePhotoTip.value = false
     values.app[3].sharedCacheTtlHours.value = '36'
     values.douyin[0]['douyin:sendGraphicBgm'].value = false
     values.douyin[2]['douyin:burnDanmaku'].value = true
     values.douyin[3]['push:jitterSeconds'].value = '90'
+    values.bilibili[0]['bilibili:sendDynamicInfoCard'].value = false
     values.guestCookie[1]['guestCookie:douyin:switch'].value = false
     values.summaryParse[0]['summaryParse:keywords'].value = []
     values.summaryParse[1]['summaryParse:llm:reasoningEnabled'].value = false
@@ -747,34 +752,115 @@ describe('web config save normalization', () => {
     const result = await webConfig.save(getComponentResult(values))
 
     const expected = structuredClone(defaults)
-    // Karin 把 YAML 中未填写的 Cookie 初始化为空字符串。
-    expected.cookies = Object.fromEntries(Object.keys(defaults.cookies).map(key => [key, ''])) as ConfigType['cookies']
+    // Karin 把 YAML 中未填写的公开 Cookie 初始化为空字符串；B 站原样提交的值不参与写入。
+    const { bilibiliRefreshToken: _token, bilibili: _untouched, ...publicCookies } = defaults.cookies
+    const expectedCookieForm = Object.fromEntries(Object.keys(publicCookies).map(key => [key, '']))
+    const expectedMergedCookies = { ...expectedCookieForm, bilibili: defaults.cookies.bilibili }
     expected.app.EmojiReply = false
+    expected.app.livePhotoTip = false
     expected.app.sharedCacheTtlHours = 36
     expected.douyin.sendGraphicBgm = false
     expected.douyin.burnDanmaku = true
     expected.douyin.push.jitterSeconds = 90
+    expected.bilibili.sendDynamicInfoCard = false
     expected.guestCookie.douyin.switch = false
     expected.app.summaryParse.keywords = []
     expected.app.summaryParse.llm.reasoningEnabled = false
     expected.app.summaryParse.asr.cloud.timeoutMs = 56000
     expected.app.summaryParse.asr.videoFrames.maxImages = 9
 
-    const editablePaths = configLeafPaths(expected).filter(path => !/^guestCookie\.[^.]+\.requiredCookies$/.test(path))
+    const editablePaths = configLeafPaths({ ...expected, cookies: expectedCookieForm }).filter(path => !/^guestCookie\.[^.]+\.requiredCookies$/.test(path))
     expect(configLeafPaths(result.formatCfg).sort()).toEqual(editablePaths.sort())
     expect(result.formatCfg.app).toEqual(expected.app)
     expect(result.formatCfg.douyin).toEqual(expected.douyin)
+    expect(result.formatCfg.bilibili).toEqual(expected.bilibili)
     expect(result.formatCfg.pushlist).toEqual(expected.pushlist)
-    expect(result.mergeCfg).toEqual(expected)
+    expect(result.mergeCfg).toEqual({ ...expected, cookies: expectedMergedCookies })
     expect(result.success).toBe(true)
     expect(state.modifyPro.mock.calls).toEqual([
       ['app', expected.app],
-      ['cookies', expected.cookies],
+      ['bilibili', expected.bilibili],
       ['douyin', expected.douyin],
       ['guestCookie', expected.guestCookie]
     ])
     expect(state.syncConfigToDatabase).toHaveBeenCalledTimes(1)
   })
+
+  it('does not return or accept the internal token and only saves changed public Cookie fields', async () => {
+    const defaults = loadDefaults()
+    Object.assign(defaults.cookies, { bilibili: 'bili-current', bilibiliRefreshToken: 'private-token', douyin: 'douyin-current' })
+    state.renderedConfig = defaults
+    const result = await webConfig.save({ cookies: [{ bilibili: 'bili-current', douyin: 'douyin-next', bilibiliRefreshToken: 'injected' }] })
+
+    expect(state.modifyPro).toHaveBeenCalledExactlyOnceWith('cookies', { douyin: 'douyin-next' })
+    expect(result.formatCfg.cookies).toEqual({ bilibili: 'bili-current', douyin: 'douyin-next' })
+    expect(result.mergeCfg.cookies).toMatchObject({ bilibili: 'bili-current', douyin: 'douyin-next' })
+    expect(JSON.stringify(result)).not.toMatch(/bilibiliRefreshToken|private-token|injected/)
+  })
+
+  it('preserves freshly renewed credentials when a previously opened Karin form is saved unchanged', async () => {
+    const defaults = loadDefaults()
+    Object.assign(defaults.cookies, { bilibili: 'bili-before', bilibiliRefreshToken: 'token-before', douyin: 'douyin-before' })
+    state.renderedConfig = defaults
+    const cookieSection = (await getSettingsComponents()).find(section => section.key === 'cookies')!
+    const values = getComponentValue([cookieSection])
+    const panel = values.cookies.find(item => 'douyin' in item)!
+    panel.douyin.value = 'douyin-next'
+    Object.assign(defaults.cookies, { bilibili: 'bili-renewed', bilibiliRefreshToken: 'token-renewed' })
+
+    const result = await webConfig.save(getComponentResult(values))
+    expect(state.modifyPro).toHaveBeenCalledExactlyOnceWith('cookies', { douyin: 'douyin-next' })
+    expect(result.mergeCfg.cookies?.bilibili).toBe('bili-renewed')
+    expect(JSON.stringify(result)).not.toMatch(/bilibiliRefreshToken|token-before|token-renewed/)
+  })
+
+  it.each(['manual-cookie', ''])('clears the token when a user edits the Bilibili Cookie to %j in the form', async newCookie => {
+    const defaults = loadDefaults()
+    Object.assign(defaults.cookies, { bilibili: 'bili-current', bilibiliRefreshToken: 'private-token' })
+    state.renderedConfig = defaults
+    const cookieSection = (await getSettingsComponents()).find(section => section.key === 'cookies')!
+    const values = getComponentValue([cookieSection])
+    const panel = values.cookies.find(item => 'douyin' in item)!
+    const key = Object.keys(panel).find(key => key.startsWith('bilibili:'))!
+    panel[key].value = newCookie
+
+    const result = await webConfig.save(getComponentResult(values))
+    expect(state.modifyPro).toHaveBeenCalledExactlyOnceWith('cookies', { bilibili: newCookie, bilibiliRefreshToken: '' })
+    expect(result.mergeCfg.cookies?.bilibili).toBe(newCookie)
+    expect(JSON.stringify(result)).not.toMatch(/bilibiliRefreshToken|private-token/)
+  })
+
+  it.each([-1, 51, 0.5, '1.5', '', null])('rejects invalid Xiaohongshu sub-comment count %j in the form', async subCommentCount => {
+    state.renderedConfig = loadDefaults()
+    const result = await webConfig.save({ xiaohongshu: [{ subCommentCount }] })
+    expect(result).toMatchObject({ success: false, message: '小红书子评论数量须为 0 到 50 的整数' })
+    expect(state.modifyPro).not.toHaveBeenCalled()
+  })
+
+  it('exposes the Xiaohongshu field and accepts the integer endpoints from the form', async () => {
+    state.renderedConfig = loadDefaults()
+    const section = (await getSettingsComponents()).find(section => section.key === 'xiaohongshu')!
+    const control = panelControls(section).flatMap(panelControls).find(control => control.key === 'subCommentCount')
+    expect(control).toMatchObject({ defaultValue: '0', rules: [{ min: 0, max: 50 }] })
+    for (const value of ['0', '50']) {
+      const result = await webConfig.save({ xiaohongshu: [{ subCommentCount: value }] })
+      expect(result.formatCfg.xiaohongshu.subCommentCount).toBe(Number(value))
+    }
+    expect(state.modifyPro).toHaveBeenCalledExactlyOnceWith('xiaohongshu', expect.objectContaining({ subCommentCount: 50 }))
+  })
+
+  it.each(['video_only', 'video_and_livephoto', 'livephoto_only'] as const)(
+    'disables the Live Photo tip and system fields only without still images (%s)', async mode => {
+      const defaults = loadDefaults()
+      defaults.app.livePhotoMode = mode
+      state.renderedConfig = defaults
+      const app = (await getSettingsComponents()).find(section => section.key === 'app')!
+      const fields = panelControls(app).flatMap(panelControls)
+      for (const key of ['livePhotoTip', 'livePhotoSystem']) {
+        expect(fields.find(field => field.key === key)?.isDisabled).toBe(mode === 'video_only')
+      }
+    }
+  )
 
   it('accepts legacy module objects and multiple panels with prefixed fields and later values', async () => {
     const result = await webConfig.save({
@@ -796,6 +882,20 @@ describe('web config save normalization', () => {
     const legacy = { switch: true, sendGraphicBgm: false }
     expect((await webConfig.save({ douyin: legacy })).formatCfg.douyin).toEqual(legacy)
     expect((await webConfig.save({ douyin: [legacy] })).formatCfg.douyin).toEqual(legacy)
+  })
+
+  it.each([true, false])('renders and saves the opt-in Douyin command switch as %s', async value => {
+    const defaults = loadDefaults()
+    expect(defaults.douyin.shareCommandParse).toBe(false)
+    defaults.douyin.shareCommandParse = !value
+    state.renderedConfig = defaults
+    const values = getComponentValue(await getSettingsComponents())
+    const field = values.douyin[0]['douyin:shareCommandParse']
+    expect(field.value).toBe(!value)
+    field.value = value
+    const result = await webConfig.save(getComponentResult(values))
+    expect(result.success).toBe(true)
+    expect(state.modifyPro).toHaveBeenCalledWith('douyin', expect.objectContaining({ shareCommandParse: value }))
   })
 
   it('preserves the complete key order, nested options and defaults of every AI accordion', async () => {

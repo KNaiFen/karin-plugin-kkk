@@ -24,6 +24,7 @@ export interface DouyinArticleWorkProps extends BaseComponentProps {
     useDarkTheme?: boolean
     /** 文章标题 */
     title: string
+    cover_url?: string
     /** 文章Markdown内容 */
     markdown: string
     /** 文章图片列表 */

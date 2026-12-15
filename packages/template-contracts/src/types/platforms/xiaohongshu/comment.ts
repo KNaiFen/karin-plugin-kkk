@@ -18,11 +18,13 @@ export interface XiaohongshuCommentProps extends BaseComponentProps {
     ImageLength?: number
     /** 分享链接 */
     share_url: string
+    AuthorAvatar?: string
     /** 评论数据 - 简化为直接的评论数组 */
     CommentsData: XiaohongshuCommentItem[]
   }
   /** 预生成的二维码数据URL */
   qrCodeDataUrl: string
+  qrAvatarDataUrl?: string
 }
 
 /**
@@ -124,6 +126,7 @@ export interface XiaohongshuSubComment {
 export interface XiaohongshuQRCodeSectionProps {
   /** 预生成的二维码数据URL */
   qrCodeDataUrl: string
+  qrAvatarDataUrl?: string
 }
 
 /**
@@ -138,6 +141,7 @@ export interface XiaohongshuNoteInfoHeaderProps {
   imageLength?: number
   /** 预生成的二维码数据URL */
   qrCodeDataUrl: string
+  qrAvatarDataUrl?: string
   /** 是否使用深色主题 */
   useDarkTheme?: boolean
 }

@@ -1,12 +1,16 @@
+import { createHash } from 'node:crypto'
 import os from 'node:os'
 
 import { components, defineConfig } from 'node-karin'
 import _ from 'node-karin/lodash'
 
 import { Root } from '@/module'
+import { cookiesConfigSchema } from '@/module/config/cookies.schema'
+import { isValidXiaohongshuSubCommentCount } from '@/module/config/xiaohongshu.schema'
 import { reloadAmagiConfig } from '@/module/utils/amagiClient'
 import { Config } from '@/module/utils/Config'
 import { createGuestCookieWebConfig, normalizeGuestCookieFrontendConfig } from '@/module/utils/guestCookieWebConfig'
+import { publicConfig, updatePublicCookies } from '@/module/utils/publicCookieConfig'
 import { BilibiliWeb } from '@/platform/bilibili/web.config'
 import { DouyinWeb } from '@/platform/douyin/web.config'
 import { GithubWeb } from '@/platform/github/web.config'
@@ -39,6 +43,8 @@ const isSummaryModuleKey = (key: string): key is SummaryModuleKey => {
 const normalizeModuleProp = (moduleKey: FrontendModuleKey, prop: string): string => {
   return prop.startsWith(`${moduleKey}:`) ? prop.slice(`${moduleKey}:`.length) : prop
 }
+
+const cookieFormRevision = (cookie: string) => createHash('sha256').update(cookie).digest('hex')
 
 /** 前端传回来新配置的类型 */
 type newConfigType = Partial<PushConfigType> & Partial<Record<FrontendModuleKey, unknown>>
@@ -136,7 +142,7 @@ const createAiWorkflowAccordion = (all: ConfigType, spec: AiWorkflowAccordionSpe
             maxRows: 2,
             itemsPerRow: 4,
             data: config?.keywords ?? [],
-            description: `不带前导 \`#\`；例如配置 \`${spec.keyword}\` 后，使用 \`#${spec.keyword} 待解析内容\``,
+            description: `不带前导 \`#\`；例如配置 \`${spec.keyword}\` 后，使用 \`#${spec.keyword} 待解析内容\`；修改后需重启`,
             template: components.input.string(key('keywords:item'), {
               placeholder: `例如：${spec.keyword}`,
               label: '',
@@ -728,6 +734,7 @@ export const webConfig = defineConfig({
             children: [
               components.radio.group('Theme', {
                 label: '渲染图片的主题色',
+                description: '注：外链通用卡片固定使用浅色主题',
                 orientation: 'horizontal',
                 defaultValue: all.app.Theme.toString(),
                 radio: [
@@ -865,6 +872,12 @@ export const webConfig = defineConfig({
                   })
                 ]
               }),
+              components.switch.create('livePhotoTip', {
+                label: '发送实况图保存提示',
+                description: '生成实况图时，是否在合集中附带保存提示图',
+                defaultSelected: all.app.livePhotoTip !== false,
+                isDisabled: all.app.livePhotoMode === 'video_only'
+              }),
               components.radio.group('livePhotoSystem', {
                 label: 'Live Photo 静态图兼容系统',
                 description: '当解析到作品/动态包含 Live Photo 时，合并转发里发送的 Live Photo 静态图按所选系统生成。推荐 OPPO，兼容性最广',
@@ -990,7 +1003,7 @@ export const webConfig = defineConfig({
                 rules: undefined,
                 isRequired: false
               }),
-              components.input.string('bilibili', {
+              components.input.string(`bilibili:${cookieFormRevision(all.cookies.bilibili ?? '')}`, {
                 label: 'B站',
                 type: 'text',
                 description: '请输入你的B站Cookies，不输入部分功能将受限噢',
@@ -1503,7 +1516,7 @@ export const webConfig = defineConfig({
                   }),
                   components.radio.create('push:douyin:filterMode.radio-2', {
                     label: '白名单模式',
-                    description: '命中以下内容时，才推送',
+                    description: '命中以下内容时才推送；关键词与标签均为空时默认不过滤（抖音直播通知无作品标签，按直播间标题参与过滤）',
                     value: 'whitelist'
                   })
                 ]
@@ -1642,7 +1655,7 @@ export const webConfig = defineConfig({
                   }),
                   components.radio.create('push:bilibili:filterMode.radio-2', {
                     label: '白名单模式',
-                    description: '命中以下内容时，才推送',
+                    description: '命中以下内容时才推送；关键词与标签均为空时默认不过滤',
                     value: 'whitelist'
                   })
                 ]
@@ -1681,6 +1694,10 @@ export const webConfig = defineConfig({
   save: async (config: newConfigType) => {
     const formatCfg = processFrontendData(config)
     const oldAllCfg = await Config.All()
+    if (formatCfg.xiaohongshu && Object.hasOwn(formatCfg.xiaohongshu, 'subCommentCount') &&
+      !isValidXiaohongshuSubCommentCount(formatCfg.xiaohongshu.subCommentCount)) {
+      return { mergeCfg: publicConfig(oldAllCfg), formatCfg, success: false, message: '小红书子评论数量须为 0 到 50 的整数' }
+    }
     const mergeCfg = _.mergeWith({}, oldAllCfg, formatCfg, customizer)
 
     // 使用通用的扁平化字段清理方法
@@ -1696,15 +1713,20 @@ export const webConfig = defineConfig({
     let subscriptionSyncSucceeded = false
 
     for (const key of Object.keys(mergeCfg) as Array<keyof ConfigType>) {
-      const configValue = mergeCfg[key]
+      const configValue = key === 'cookies'
+        ? Object.fromEntries(Object.entries(formatCfg.cookies ?? {}).filter(([field, value]) =>
+          value !== (oldAllCfg.cookies[field as keyof ConfigType['cookies']] ?? '')))
+        : mergeCfg[key]
 
       // 检查配置是否有效且不为空
       if (configValue &&
         typeof configValue === 'object' &&
         Object.keys(configValue).length > 0) {
-        isChange = deepEqual(configValue, oldAllCfg[key])
+        isChange = key === 'cookies' || deepEqual(configValue, oldAllCfg[key])
         if (isChange) {
-          const modifySuccess = await Config.ModifyPro(key, configValue)
+          const modifySuccess = key === 'cookies'
+            ? await updatePublicCookies(configValue as Partial<ConfigType['cookies']>)
+            : await Config.ModifyPro<keyof ConfigType>(key, configValue)
           if (modifySuccess) {
             success = true
             // 检查是否需要重载 Amagi Client
@@ -1740,7 +1762,7 @@ export const webConfig = defineConfig({
       (success || subscriptionSyncSucceeded)
 
     return {
-      mergeCfg,
+      mergeCfg: publicConfig(mergeCfg),
       formatCfg,
       success: saveSucceeded,
       message: subscriptionSyncFailed
@@ -1862,6 +1884,8 @@ const stringOnlyFrontendProps = new Set([
   'proxy.auth.password'
 ])
 
+const publicCookieFields = new Set(cookiesConfigSchema.fields.flatMap(field => 'key' in field ? [field.key] : []))
+
 const normalizeFrontendValue = (prop: string, value: unknown): unknown => {
   if (prop === 'keywords' && Array.isArray(value)) {
     return value
@@ -1910,7 +1934,7 @@ const processFrontendData = (data: newConfigType): ConfigType => {
   const result: Partial<Record<keyof ConfigType, any>> = {}
 
   const configKeys = Object.keys(data).filter((key): key is FrontendModuleKey => {
-    return !key.includes('pushlist')
+    return !key.includes('pushlist') && key !== 'bilibiliRefreshToken'
   })
 
   for (const key of configKeys) {
@@ -1918,8 +1942,19 @@ const processFrontendData = (data: newConfigType): ConfigType => {
     const directFields: Record<string, unknown> = {}
     for (const [prop, value] of Object.entries(mergeAccordionItems(data[key]))) {
       const field = normalizeModuleProp(key, prop)
+      if (key === 'cookies') {
+        if (typeof value !== 'string') continue
+        const revision = /^bilibili:([a-f0-9]{64})$/.exec(field)?.[1]
+        if (revision) {
+          // Karin 提交整个表单；原样带回的 Cookie 可能早已被续期替换。
+          if (cookieFormRevision(value) !== revision) directFields.bilibili = value
+        } else if (publicCookieFields.has(field)) {
+          directFields[field] = value
+        }
+        continue
+      }
       const fieldValue = normalizeFrontendValue(field, value)
-      if (fieldValue === undefined || fieldValue === null) continue
+      if ((fieldValue === undefined || fieldValue === null) && !(key === 'xiaohongshu' && field === 'subCommentCount')) continue
 
       if (field.includes(':')) {
         setNestedProperty(nestedFields, field.split(':'), fieldValue)

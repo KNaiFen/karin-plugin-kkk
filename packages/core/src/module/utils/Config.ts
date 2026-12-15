@@ -172,7 +172,7 @@ class Cfg {
         return {}
       }
 
-      const message = error instanceof Error ? error.message : String(error)
+      const message = name === 'cookies' ? 'Cookies 配置格式无效' : error instanceof Error ? error.message : String(error)
       throw new Error(`[Config] 无法解析配置文件 ${filePath}: ${message}`)
     }
   }
@@ -243,17 +243,17 @@ class Cfg {
   /**
    * 修改整个配置文件，保留注释
    * @param name 文件名
-   * @param config 完整的配置对象
+   * @param config 要合并的字段，或在写入队列中依据当前配置生成字段的函数
    * @param type 配置文件类型，默认为用户配置文件 `config`
    */
   ModifyPro<T extends keyof ConfigType> (
     name: T,
-    config: ConfigType[T],
+    config: Partial<ConfigType[T]> | ((current: ConfigType[T]) => Partial<ConfigType[T]>),
     type: ConfigDirType = 'config'
   ) {
     const operation = this.modifyProQueue
       .catch(() => undefined)
-      .then(() => this.runModifyPro(name, config, type))
+      .then(() => this.runModifyPro(name, typeof config === 'function' ? config(this.getDefOrConfig(name)) : config, type))
     this.modifyProQueue = operation.then(
       () => undefined,
       () => undefined
@@ -261,9 +261,9 @@ class Cfg {
     return operation
   }
 
-  private async runModifyPro<T extends keyof ConfigType> (
-    name: T,
-    config: ConfigType[T],
+  private async runModifyPro (
+    name: keyof ConfigType,
+    config: Partial<ConfigType[keyof ConfigType]>,
     type: ConfigDirType
   ) {
     const filePath =
@@ -278,11 +278,11 @@ class Cfg {
 
       // 2. 将新配置转换为YAML节点（不解析注释）
       let filterCfg = config
-      if (name === 'pushlist' && config && typeof config === 'object' && ('douyin' in config || 'bilibili' in config)) {
-        const cleanedConfig = { ...config } as pushlistConfig
+      if (name === 'pushlist') {
+        const cleanedConfig = { ...config } as Partial<pushlistConfig>
 
         // 处理抖音配置
-        if ('douyin' in cleanedConfig) {
+        if (cleanedConfig.douyin) {
           cleanedConfig.douyin = cleanedConfig.douyin.map(item => {
             const { Keywords, Tags, filterMode, ...rest } = item
             return rest as Omit<douyinPushItem, 'Keywords' | 'Tags' | 'filterMode'>
@@ -290,14 +290,14 @@ class Cfg {
         }
 
         // 处理B站配置
-        if ('bilibili' in cleanedConfig) {
+        if (cleanedConfig.bilibili) {
           cleanedConfig.bilibili = cleanedConfig.bilibili.map(item => {
             const { Keywords, Tags, filterMode, ...rest } = item
             return rest as Omit<bilibiliPushItem, 'Keywords' | 'Tags' | 'filterMode'>
           })
         }
 
-        filterCfg = cleanedConfig as ConfigType[T]
+        filterCfg = cleanedConfig
       }
 
       const newConfigNode = YAML.parseDocument(YAML.stringify(filterCfg)).contents
@@ -317,14 +317,14 @@ class Cfg {
 
         if (name === 'pushlist' && type === 'config') {
           // 只有请求明确提交的推送平台才同步过滤配置。
-          const submitted = config as ConfigType['pushlist']
+          const submitted = config as Partial<pushlistConfig>
           const { getDouyinDB, getBilibiliDB } = await import('../db')
-          if (Object.hasOwn(submitted, 'douyin')) {
+          if (submitted.douyin) {
             const douyinDB = await getDouyinDB()
             await this.syncFilterConfigToDb(submitted.douyin, douyinDB, 'sec_uid')
             logger.debug('已同步抖音过滤配置到数据库')
           }
-          if (Object.hasOwn(submitted, 'bilibili')) {
+          if (submitted.bilibili) {
             const bilibiliDB = await getBilibiliDB()
             await this.syncFilterConfigToDb(submitted.bilibili, bilibiliDB, 'host_mid')
             logger.debug('已同步B站过滤配置到数据库')
@@ -337,7 +337,7 @@ class Cfg {
       }
       return true
     } catch (error) {
-      logger.error(`修改配置文件时发生错误：${error}`)
+      logger.error(name === 'cookies' ? '修改 Cookies 配置文件失败' : `修改配置文件时发生错误：${error}`)
       return false
     }
   }

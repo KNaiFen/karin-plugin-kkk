@@ -5,6 +5,9 @@ export interface douyinConfig {
   /** 抖音解析开关，单独开关，受「总开关」影响 */
   switch: boolean
 
+  /** 匿名解析抖音分享口令 */
+  shareCommandParse: boolean
+
   /** 解析时发送的内容，可选值：'info'(视频信息)、'comment'(评论图片)、'video'(视频文件/直播片段) */
   sendContent: ('info' | 'comment' | 'video')[]
 

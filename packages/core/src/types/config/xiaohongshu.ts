@@ -14,6 +14,9 @@ export interface xiaohongshuConfig {
   /** 小红书评论数量 */
   numcomment: number
 
+  /** 每条一级评论的子评论展示数量；0 仅展示已有预览 */
+  subCommentCount: number
+
   /**
    * 视频画质偏好设置，'adapt' 为自动根据「maxAutoVideoSize」大小选择，其他为固定画质
    * - '540p': 540P 标清

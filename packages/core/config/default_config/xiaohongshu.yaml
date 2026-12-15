@@ -15,8 +15,11 @@ plainTitleReply:
     - video
     - image
 
-# 小红书评论数量（预留）
+# 小红书一级评论展示数量
 numcomment: 10
+
+# 每条一级评论的子评论展示数量（0 仅使用已有预览，1–50 按需补拉）
+subCommentCount: 0
 
 # 视频画质偏好设置，'adapt' 为自动根据「maxAutoVideoSize」大小选择，其他为固定画质
 #  - '540p': 540P 标清

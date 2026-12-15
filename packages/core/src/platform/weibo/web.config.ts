@@ -53,7 +53,7 @@ export const WeiboWeb = (all: ConfigType) => {
             }),
             components.switch.create('weibo:renderCard:includeImages', {
               label: '原图并入渲染图合集',
-              description: '仅在渲染图发送模式下生效，开启后会把解析出的原图并入同一个图片合集',
+              description: '仅在同时勾选信息、图片并开启渲染图时生效；关闭后仅发已内嵌图片的渲染卡，不再单独发原图；开启后将原图并入同一合集',
               defaultSelected: all.weibo.renderCard.includeImages,
               isDisabled: !all.weibo.switch || !all.weibo.sendContent.includes('info') || !all.weibo.renderCard.enable
             }),

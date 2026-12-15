@@ -1,219 +1,83 @@
-import type {
-  DouyinMusicInfoProps,
-  MusicAuthorInfoProps,
-  MusicCoverProps,
-  MusicInfoProps,
-  MusicQRCodeProps
-} from '@kkk/template-contracts'
-import { Hash, Heart, Maximize, Music, QrCode, UserPlus, Users } from 'lucide-react'
+import type { DouyinMusicInfoProps } from '@kkk/template-contracts'
+import { Music, QrCode } from 'lucide-react'
 import React from 'react'
 
+import { QRCodeWithAvatar } from '../../common/QRCodeWithAvatar'
 import { DefaultLayout } from '../../layouts/DefaultLayout'
 
-/**
- * 抖音Logo头部组件
- * @param props 组件属性
- * @returns JSX元素
- */
-const DouyinHeader: React.FC<{ useDarkTheme?: boolean }> = ({ useDarkTheme }) => {
-  return (
-    <div className='flex items-center px-12 py-15'>
-      <div className='w-[39%] h-50 bg-cover bg-center bg-fixed'>
-        <img
-          src={useDarkTheme ? '/image/douyin/dylogo-light.svg' : '/image/douyin/dylogo-dark.svg'}
-          alt='抖音Logo'
-          className='object-contain w-full h-full select-text'
-        />
-      </div>
-      <span className='text-[65px] ml-4 text-foreground select-text'>
-        记录美好生活
-      </span>
-    </div>
-  )
-}
-
-/**
- * 音乐封面组件
- * @param props 组件属性
- * @returns JSX元素
- */
-const MusicCoverSection: React.FC<MusicCoverProps> = ({ imageUrl }) => {
-  return (
-    <div className='flex flex-col items-center my-5'>
-      <div className='flex flex-col items-center overflow-hidden shadow-large rounded-[25px] w-[90%] relative'>
-        <img
-          className='rounded-[25px] object-contain w-full h-full select-text'
-          src={imageUrl}
-          alt='音乐封面'
-        />
-      </div>
-    </div>
-  )
-}
-
-/**
- * 音乐信息组件
- * @param props 组件属性
- * @returns JSX元素
- */
-const MusicInfoSection: React.FC<MusicInfoProps & { desc: string }> = ({ 
-  desc, 
-  musicId, 
-  userCount, 
-  createTime
-}) => {
-  return (
-    <div className='flex flex-col px-16 py-5'>
-      <div
-        className='text-[70px] font-bold leading-relaxed mb-9 text-foreground select-text'
-        style={{ letterSpacing: '1.5px', wordWrap: 'break-word' }}
-        dangerouslySetInnerHTML={{ __html: desc }}
-      />
-      <div className='flex flex-col gap-2 text-[45px] text-muted font-light mb-2.5'>
-        <div className='flex gap-2 items-center select-text'>
-          <Music className='w-11 h-11' />
-          <span>音乐ID: {musicId}</span>
-        </div>
-        <div className='flex gap-2 items-center select-text'>
-          <Users className='w-11 h-11 text-follow' />
-          <span>{userCount} 人使用过</span>
-        </div>
-      </div>
-      <div className='flex items-center gap-2 text-[45px] text-muted font-light select-text'>
-        <Maximize className='w-11 h-11 text-time' />
-        <span>图片生成于: {createTime}</span>
-      </div>
-    </div>
-  )
-}
-
-/**
- * 音乐作者信息组件
- * @param props 组件属性
- * @returns JSX元素
- */
-const MusicAuthorInfoSection: React.FC<MusicAuthorInfoProps> = ({
-  avatarUrl,
-  username,
-  userShortId,
-  totalFavorited,
-  followingCount,
-  fans
-}) => {
-  return (
-    <div className='flex flex-col pl-16'>
-      <div className='flex items-center mb-6'>
-        <img
-          src={avatarUrl}
-          alt='头像'
-          className='w-50 h-50 rounded-full mr-7 shadow-large select-text'
-        />
-        <div className='flex flex-col'>
-          <span className='text-[80px] font-bold text-foreground select-text'>
-            {username}
-          </span>
-        </div>
-      </div>
-      <div
-        className='flex flex-col text-[35px] mt-6 space-y-1 text-foreground select-text' 
-        style={{ letterSpacing: '2.5px' }}
-      >
-        <div className='flex gap-2 items-center'>
-          <Hash className='w-8 h-8' />
-          <span>ID: {userShortId}</span>
-        </div>
-        <div className='flex gap-2 items-center'>
-          <Heart className='w-8 h-8 text-like' />
-          <span>获赞: {totalFavorited}</span>
-        </div>
-        <div className='flex gap-2 items-center'>
-          <UserPlus className='w-8 h-8' />
-          <span>关注: {followingCount}</span>
-        </div>
-        <div className='flex gap-2 items-center'>
-          <Users className='w-8 h-8 text-follow' />
-          <span>粉丝: {fans}</span>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/**
- * 音乐二维码组件
- * @param props 组件属性
- * @returns JSX元素
- */
-const MusicQRCodeSection: React.FC<MusicQRCodeProps> = ({ qrCodeDataUrl }) => {
-  return (
-    <div className='flex flex-col-reverse items-center -mb-12 mr-18'>
-      <div className='flex items-center gap-2 text-[45px] text-right mt-5 text-muted select-text'>
-        <QrCode className='w-11 h-11' />
-        <span>文件直链：永久有效</span>
-      </div>
-      <div className='p-2.5 rounded-sm border-[7px] border-dashed border-border'>
-        <img
-          src={qrCodeDataUrl}
-          alt='二维码'
-          className='w-87.5 h-87.5 select-text'
-        />
-      </div>
-    </div>
-  )
-}
-
-/**
- * 抖音音乐信息组件
- * @param props 组件属性
- * @returns JSX元素
- */
-export const DouyinMusicInfo: React.FC<Omit<DouyinMusicInfoProps, 'templateType' | 'templateName'>> = (props) => {
-  const { data, qrCodeDataUrl } = props
+export const DouyinMusicInfo = (props: DouyinMusicInfoProps) => {
+  const { data, qrCodeDataUrl, qrAvatarDataUrl } = props
+  const dark = data.useDarkTheme
+  const hsv = data.cover_color_hsv
+  const tint = hsv
+    ? `hsla(${hsv.h}, ${Math.min(38, Math.round(hsv.s * 38))}%, ${dark ? Math.round(18 + hsv.v * 10) : Math.round(93 - hsv.v * 8)}%, ${dark ? 0.55 : 0.75})`
+    : (dark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(15, 23, 42, 0.05)')
+  const accountDetails = [
+    ['ID', data.user_shortid],
+    ['获赞', data.total_favorited],
+    ['关注', data.following_count],
+    ['粉丝', data.fans]
+  ].filter(([, value]) => value !== undefined && value !== '')
+  const duration = data.duration === undefined
+    ? undefined
+    : `${Math.floor(data.duration / 60)}:${String(Math.floor(data.duration % 60)).padStart(2, '0')}`
+  const facts = [
+    ['音乐 ID', data.music_id],
+    ['时长', duration],
+    ['使用人数', data.user_count],
+    ['素材使用量', data.material_use_count]
+  ].filter(([, value]) => value !== undefined && value !== '')
 
   return (
     <DefaultLayout {...props}>
-      <div>
-        <DouyinHeader useDarkTheme={data.useDarkTheme} />
-
-        {/* 音乐封面 */}
-        <MusicCoverSection 
-          imageUrl={data.image_url} 
-          description={data.desc}
-          useDarkTheme={data.useDarkTheme}
-        />
-        <div className='h-22.5' />
-
-        {/* 音乐信息 */}
-        <MusicInfoSection
-          desc={data.desc}
-          musicId={data.music_id}
-          userCount={data.user_count}
-          createTime={data.create_time}
-          useDarkTheme={data.useDarkTheme}
-        />
-        <div className='h-25' />
-
-        {/* 底部文字 */}
-        <div className='text-[70px] text-right mr-21 -mb-11 z-[-1] text-muted select-text'>
-          抖音音乐信息
+      <div
+        className='px-20 pt-16 pb-20'
+        style={{ backgroundImage: `linear-gradient(168deg, ${tint} 0%, transparent 56%)` }}
+      >
+        <div className='flex items-center justify-between gap-8 pb-10 text-4xl font-medium text-foreground/75'>
+          <span className='inline-flex items-center gap-4'><Music size={40} /> 抖音音乐</span>
+          {data.is_pgc && <span className='rounded-full bg-surface px-6 py-3 ring-1 ring-border/50'>曲库音乐</span>}
         </div>
-
-        {/* 用户信息和二维码 */}
-        <div className='flex justify-between items-center px-0 pt-25'>
-          <MusicAuthorInfoSection
-            avatarUrl={data.avater_url}
-            username={data.username}
-            userShortId={data.user_shortid}
-            totalFavorited={data.total_favorited}
-            followingCount={data.following_count}
-            fans={data.fans}
-            useDarkTheme={data.useDarkTheme}
-          />
-          <MusicQRCodeSection
-            qrCodeDataUrl={qrCodeDataUrl}
-            useDarkTheme={data.useDarkTheme}
-          />
-        </div>
+        {data.image_url && (
+          <div className='overflow-hidden rounded-[2.5rem] bg-surface shadow-large' data-page-avoid-split>
+            <img src={data.image_url} alt='音乐封面' className='block h-auto max-h-[920px] w-full object-cover' />
+          </div>
+        )}
+        <section className='py-14' data-page-avoid-split>
+          <h1 className='text-8xl leading-tight font-bold text-foreground wrap-break-word'>{data.desc}</h1>
+          <p className='mt-5 text-5xl text-foreground/70'>{data.username}</p>
+          <dl className='mt-12 grid grid-cols-2 gap-8 rounded-3xl bg-surface/85 p-9 ring-1 ring-border/50'>
+            {facts.map(([label, value]) => (
+              <div className='min-w-0' key={label}>
+                <dt className='text-3xl text-muted'>{label}</dt>
+                <dd className='mt-2 wrap-break-word text-5xl font-medium text-foreground'>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+        {(data.has_author_profile || accountDetails.length > 0) && (
+          <section className='flex items-center gap-9 rounded-3xl bg-surface p-9 ring-1 ring-border/50' data-page-avoid-split>
+            {data.avater_url && <img src={data.avater_url} alt='音乐作者头像' className='size-32 shrink-0 rounded-full object-cover' />}
+            <div className='min-w-0'>
+              <p className='text-3xl text-muted'>音乐作者</p>
+              <h2 className='mt-2 wrap-break-word text-5xl font-semibold'>{data.username}</h2>
+              <div className='mt-5 flex flex-wrap gap-x-6 gap-y-3 text-3xl text-muted empty:hidden'>
+                {accountDetails.map(([label, value]) => <span key={label}>{label}: {value}</span>)}
+              </div>
+            </div>
+          </section>
+        )}
+        {qrCodeDataUrl && (
+          <div className='mt-12 flex items-center justify-between gap-8 border-t border-border/60 pt-10' data-page-avoid-split>
+            <div className='flex items-center gap-5 text-4xl text-muted'>
+              <QrCode size={44} /> 扫码打开音乐直链
+            </div>
+            <div className='w-70 shrink-0'>
+              <QRCodeWithAvatar qrCodeDataUrl={qrCodeDataUrl} avatarUrl={qrAvatarDataUrl} />
+            </div>
+          </div>
+        )}
+        <p className='mt-9 text-3xl text-muted'>图片生成于: {data.create_time}</p>
       </div>
     </DefaultLayout>
   )

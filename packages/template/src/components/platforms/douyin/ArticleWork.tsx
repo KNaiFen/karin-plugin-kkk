@@ -1,29 +1,57 @@
+import { AppleEmojiImage, splitUnicodeEmoji } from '@kkk/richtext'
 import type { DouyinArticleWorkProps } from '@kkk/template-contracts'
 import { format } from 'date-fns'
 import { Bookmark, Clock, Eye, Hash, Heart, Maximize, MessageCircle, Share2, Users } from 'lucide-react'
 import React from 'react'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { type AllowElement, defaultUrlTransform } from 'react-markdown'
 
 import { DefaultLayout } from '../../layouts/DefaultLayout'
+
+type MarkdownParent = NonNullable<Parameters<AllowElement>[2]>
+
+const rehypeAppleEmoji = () => function replaceEmoji (parent: MarkdownParent): void {
+  if (parent.type === 'element' && (parent.tagName === 'pre' || parent.tagName === 'code')) return
+  // 逆序替换，原始文本的下标不会因前面插入的节点变化。
+  for (let i = parent.children.length - 1; i >= 0; i--) {
+    const child = parent.children[i]
+    if (child.type === 'element') replaceEmoji(child)
+    if (child.type !== 'text') continue
+    const parts = splitUnicodeEmoji(child.value)
+    if (!parts.some(part => part.type === 'emoji')) continue
+    parent.children.splice(i, 1, ...parts.map<MarkdownParent['children'][number]>(part => part.type === 'text'
+      ? { type: 'text', value: part.text }
+      : { type: 'element', tagName: 'img', properties: { dataAppleEmoji: true, src: part.src, alt: part.text }, children: [] }))
+  }
+}
 
 /**
  * 抖音Logo头部组件
  */
 const DouyinHeader: React.FC<{ useDarkTheme?: boolean }> = ({ useDarkTheme }) => {
   return (
-    <div className='flex items-center px-12 py-15' data-page-avoid-split>
-      <div className='w-[39%] h-50 bg-cover bg-center bg-fixed'>
+    <div className='flex items-center gap-8 px-16 pt-16 pb-10' data-page-avoid-split>
+      <div className='w-62 h-24'>
         <img
           src={useDarkTheme ? '/image/douyin/dylogo-light.svg' : '/image/douyin/dylogo-dark.svg'}
           alt='抖音Logo'
           className='object-contain w-full h-full'
         />
       </div>
-      <span className='text-[65px] ml-4 text-foreground/70'>
-        记录美好生活
+      <span className='border-l border-border pl-8 text-4xl text-muted'>
+        文章
       </span>
     </div>
   )
+}
+
+const renderTextWithAppleEmoji = (text: string): React.ReactNode => {
+  const parts = splitUnicodeEmoji(text)
+  if (!parts.some(part => part.type === 'emoji')) return text
+  return parts.map((part, index) => (
+    part.type === 'text'
+      ? <React.Fragment key={index}>{part.text}</React.Fragment>
+      : <AppleEmojiImage key={index} src={part.src} text={part.text} />
+  ))
 }
 
 /**
@@ -31,20 +59,16 @@ const DouyinHeader: React.FC<{ useDarkTheme?: boolean }> = ({ useDarkTheme }) =>
  */
 const TitleSection: React.FC<{ title: string; createTime: string; readTime: number }> = ({ title, createTime, readTime }) => {
   return (
-    <div className='flex flex-col px-16 py-5' data-page-avoid-split>
-      <h1 className='text-8xl font-bold leading-relaxed mb-6 text-foreground select-text tracking-wide wrap-break-word'>
-        {title}
+    <div className='flex flex-col px-16 pt-9 pb-8' data-page-avoid-split>
+      <h1 className='text-8xl font-bold leading-tight mb-7 text-foreground select-text wrap-break-word'>
+        {renderTextWithAppleEmoji(title)}
       </h1>
-      <div className='flex items-center gap-8 text-5xl text-muted'>
+      <div className='flex flex-wrap items-center gap-7 text-4xl text-muted'>
         <div className='flex items-center gap-2'>
           <Clock className='w-10 h-10' />
           <span>{createTime}</span>
         </div>
-        <span>·</span>
-        <div className='flex items-center gap-2'>
-          <Clock className='w-10 h-10 text-accent' />
-          <span>阅读 {readTime} 分钟</span>
-        </div>
+        {readTime > 0 && <span>· 阅读 {readTime} 分钟</span>}
       </div>
     </div>
   )
@@ -69,10 +93,12 @@ const ContentSection: React.FC<{ markdown: string; images: DouyinArticleWorkProp
   )
 
   return (
-    <div className='flex flex-col px-16 py-5'>
-      <div className='prose prose-lg max-w-none text-foreground select-text'>
+    <div className='px-16 py-8'>
+      <div className='text-6xl leading-[1.65] text-foreground select-text wrap-break-word'>
         <ReactMarkdown
           children={preprocessedMarkdown}
+          rehypePlugins={[rehypeAppleEmoji]}
+          urlTransform={(url, key, node) => key === 'src' && node.properties.dataAppleEmoji ? url : defaultUrlTransform(url)}
           components={{
             h1: ({ children }) => (
               <h1 className='text-8xl font-bold mb-8 mt-12 text-foreground'>{children}</h1>
@@ -87,20 +113,23 @@ const ContentSection: React.FC<{ markdown: string; images: DouyinArticleWorkProp
               <h4 className='text-5xl font-bold mb-4 mt-6 text-foreground'>{children}</h4>
             ),
             p: ({ children }) => (
-              <p className='text-6xl leading-relaxed mb-6 text-foreground/90 tracking-wide' data-page-block>
+              <p className='mb-8 text-foreground/90' data-page-block>
                 {children}
               </p>
             ),
             ul: ({ children }) => (
-              <ul className='list-disc list-inside mb-6 text-6xl text-foreground/90'>{children}</ul>
+              <ul className='list-disc pl-12 mb-8 text-foreground/90'>{children}</ul>
             ),
             ol: ({ children }) => (
-              <ol className='list-decimal list-inside mb-6 text-6xl text-foreground/90'>{children}</ol>
+              <ol className='list-decimal pl-12 mb-8 text-foreground/90'>{children}</ol>
             ),
             li: ({ children }) => (
               <li className='mb-3 leading-relaxed'>{children}</li>
             ),
-            img: ({ src, alt }) => {
+            img: ({ src, alt, node }) => {
+              if (node?.properties.dataAppleEmoji && typeof src === 'string') {
+                return <AppleEmojiImage src={src} text={alt ?? ''} />
+              }
               const highQualityUrl = src ? imageMap.get(src) || src : ''
               return (
                 <span className='flex flex-col items-center my-8 w-full' data-page-avoid-split>
@@ -122,12 +151,17 @@ const ContentSection: React.FC<{ markdown: string; images: DouyinArticleWorkProp
               <em className='italic text-foreground/80'>{children}</em>
             ),
             blockquote: ({ children }) => (
-              <blockquote className='border-l-4 border-accent pl-6 my-6 text-foreground/80 italic'>
+              <blockquote className='my-9 rounded-r-2xl border-l-4 border-accent bg-surface px-8 py-5 text-foreground/85 [&>p:last-child]:mb-0'>
                 {children}
               </blockquote>
             ),
+            pre: ({ children }) => (
+              <pre className='my-9 rounded-2xl bg-surface p-8 text-4xl leading-relaxed whitespace-pre-wrap' data-page-block>
+                {children}
+              </pre>
+            ),
             code: ({ children }) => (
-              <code className='bg-surface px-3 py-1 rounded text-5xl text-accent font-mono'>
+              <code className='rounded bg-surface px-2 text-[0.88em] font-mono text-foreground [pre>&]:px-0'>
                 {children}
               </code>
             )
@@ -241,15 +275,16 @@ const UserInfoSection: React.FC<DouyinArticleWorkProps> = (props) => {
 export const DouyinArticleWork: React.FC<Omit<DouyinArticleWorkProps, 'templateType' | 'templateName'>> = (props) => {
   return (
     <DefaultLayout {...props}>
-      <div>
-        {/* 头部Logo */}
-        <div className='h-15' />
+      <div className='bg-background'>
         <DouyinHeader useDarkTheme={props.data.useDarkTheme} />
-        <div className='h-15' />
+        {props.data.cover_url && (
+          <div className='mx-16 overflow-hidden rounded-3xl bg-surface' data-page-avoid-split>
+            <img src={props.data.cover_url} alt='文章封面' className='block aspect-[2.25] w-full object-cover' />
+          </div>
+        )}
 
         {/* 文章标题 */}
         <TitleSection title={props.data.title} createTime={props.data.create_time} readTime={props.data.read_time} />
-        <div className='h-5' />
 
         {/* 文章内容 */}
         <ContentSection markdown={props.data.markdown} images={props.data.images} />

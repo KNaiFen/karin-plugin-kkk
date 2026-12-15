@@ -7,6 +7,9 @@ sendContent:
   - video
   - comment
 
+# 解析 B站 动态/专栏链接时是否渲染并发送动态信息卡片（关闭后仍保留原图、纯链接补发标题与评论等其他输出，不影响定时推送）
+sendDynamicInfoCard: true
+
 # 当消息内容只有 B站 链接/BV号/AV号时，解析成功后额外发送「【B站】作者：标题」
 plainTitleReply:
   switch: true

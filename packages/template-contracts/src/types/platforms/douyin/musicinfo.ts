@@ -18,23 +18,30 @@ export interface DouyinMusicInfoProps extends BaseComponentProps {
     create_time: string
     /** 使用该音乐的用户数量 */
     user_count: string
+    /** 音乐时长（秒） */
+    duration?: number
+    is_pgc?: boolean
+    material_use_count?: number
+    cover_color_hsv?: { h: number; s: number; v: number }
+    has_author_profile?: boolean
     /** 用户头像URL */
-    avater_url: string
+    avater_url?: string
     /** 用户名 */
     username: string
     /** 用户短ID */
-    user_shortid: string
+    user_shortid?: string
     /** 获赞数 */
-    total_favorited: number
+    total_favorited?: number
     /** 关注数 */
-    following_count: number
+    following_count?: number
     /** 粉丝数 */
-    fans: number
+    fans?: number
     /** 分享链接 */
     share_url: string
   }
   /** 预生成的二维码数据URL */
   qrCodeDataUrl: string
+  qrAvatarDataUrl?: string
 }
 
 /**
@@ -68,17 +75,17 @@ export interface MusicInfoProps {
  */
 export interface MusicAuthorInfoProps {
   /** 用户头像URL */
-  avatarUrl: string
+  avatarUrl?: string
   /** 用户名 */
   username: string
   /** 用户短ID */
-  userShortId: string
+  userShortId?: string
   /** 获赞数 */
-  totalFavorited: number
+  totalFavorited?: number
   /** 关注数 */
-  followingCount: number
+  followingCount?: number
   /** 粉丝数 */
-  fans: number
+  fans?: number
   /** 是否使用深色主题 */
   useDarkTheme?: boolean
 }

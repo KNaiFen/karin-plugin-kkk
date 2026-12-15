@@ -7,12 +7,19 @@ import { CircleEllipsis, Heart, MessageCircle, QrCode, Search, Share2, Star } fr
 import React, { type ReactNode } from 'react'
 
 import { cn } from '../../../utils/cn'
+import { QRCodeWithAvatar } from '../../common/QRCodeWithAvatar'
 import { DefaultLayout } from '../../layouts/DefaultLayout'
 
 const douyinMentionClassName = 'text-[#04498d] dark:text-[#face15]'
 const douyinSearchKeywordClassName = 'font-medium text-[#04498d] dark:text-[#face15]'
 const douyinSearchKeywordIconClassName = 'opacity-90'
 const emptyDouyinRichText = createRichTextDocument([], { platform: 'douyin' })
+
+const LivePhotoBadge = () => (
+  <span className='absolute top-4 left-4 rounded-full bg-black/70 px-4 py-2 text-3xl font-medium text-white'>
+    Live Photo
+  </span>
+)
 
 const renderDouyinCommentRichText = (content: DouyinSubComment['text'] | DouyinCommentProps['data']['CommentsData'][number]['text']): ReactNode => {
   return renderRichTextToReact(content, {
@@ -83,14 +90,15 @@ const formatPublishTime = (timestamp: number): string => {
  * @returns JSX元素
  */
 const QRCodeSection: React.FC<QRCodeSectionProps> = ({
-  qrCodeDataUrl
+  qrCodeDataUrl,
+  qrAvatarDataUrl
 }) => {
   return (
     <div className='flex flex-col items-center'>
       <div className='flex justify-center items-center w-100 h-100 p-4'>
         {qrCodeDataUrl
           ? (
-            <img src={qrCodeDataUrl} alt='二维码' className='object-contain w-full h-full rounded-lg' />
+            <QRCodeWithAvatar qrCodeDataUrl={qrCodeDataUrl} avatarUrl={qrAvatarDataUrl} />
           )
           : (
             <div className='flex flex-col justify-center items-center text-muted'>
@@ -108,7 +116,7 @@ const QRCodeSection: React.FC<QRCodeSectionProps> = ({
  * @param props 组件属性
  * @returns JSX元素
  */
-const VideoInfoHeader: React.FC<Omit<DouyinCommentProps['data'], 'CommentsData'> & { qrCodeDataUrl: string }> = (props) => {
+const VideoInfoHeader: React.FC<Omit<DouyinCommentProps['data'], 'CommentsData'> & QRCodeSectionProps> = (props) => {
   return (
     <div className='max-w-350 mx-auto px-10 pt-14' data-page-avoid-split>
       <div className='flex items-start justify-between gap-10'>
@@ -120,7 +128,7 @@ const VideoInfoHeader: React.FC<Omit<DouyinCommentProps['data'], 'CommentsData'>
               {/* 作者头像 */}
               <div className='w-35 h-35 shrink-0 rounded-full overflow-hidden bg-surface-secondary ring-2 ring-border/40'>
                 <img
-                  src={props.AuthorAvatar}
+                  src={props.AuthorAvatar || undefined}
                   className='w-full h-full object-cover'
                   alt={props.Author}
                 />
@@ -199,7 +207,7 @@ const VideoInfoHeader: React.FC<Omit<DouyinCommentProps['data'], 'CommentsData'>
 
         {/* 右侧二维码 */}
         <div className='shrink-0'>
-          <QRCodeSection qrCodeDataUrl={props.qrCodeDataUrl} />
+          <QRCodeSection qrCodeDataUrl={props.qrCodeDataUrl} qrAvatarDataUrl={props.qrAvatarDataUrl} />
         </div>
       </div>
     </div>
@@ -436,12 +444,13 @@ const ReplyItemComponent: React.FC<{ reply: ReplyNode; depth?: number; isLast?: 
                 
                 {reply.image_list && reply.image_list.length > 0 &&
                   reply.image_list.filter(Boolean).map((img, idx) => (
-                    <div key={idx} className='my-4 overflow-hidden shadow-sm rounded-xl max-w-150' data-page-avoid-split>
+                    <div key={idx} className='relative my-4 overflow-hidden shadow-sm rounded-xl max-w-150' data-page-avoid-split>
                       <img
                         className='object-contain w-full h-auto rounded-xl'
                         src={img}
                         alt='评论图片'
                       />
+                      {idx === 0 && reply.isLivePhoto && <LivePhotoBadge />}
                     </div>
                   ))}
               </div>
@@ -551,12 +560,13 @@ const CommentItemComponent: React.FC<DouyinCommentProps['data']['CommentsData'][
 
             {/* 评论图片 */}
             {(props.commentimage || props.sticker) && (
-              <div className='my-6 overflow-hidden shadow-sm rounded-2xl max-w-200' data-page-avoid-split>
+              <div className='relative my-6 overflow-hidden shadow-sm rounded-2xl max-w-200' data-page-avoid-split>
                 <img
                   className='object-contain w-full h-auto rounded-2xl'
                   src={props.commentimage || props.sticker}
                   alt='评论图片'
                 />
+                {props.isLivePhoto && <LivePhotoBadge />}
               </div>
             )}
 
@@ -626,6 +636,7 @@ export const DouyinComment: React.FC<Omit<DouyinCommentProps, 'templateType' | '
         <VideoInfoHeader
           {...props.data}
           qrCodeDataUrl={props.qrCodeDataUrl}
+          qrAvatarDataUrl={props.qrAvatarDataUrl}
         />
 
         {/* 推荐搜索词 */}

@@ -136,6 +136,8 @@ const awemeColumns = 'aweme_id, sec_uid, groupId, pushType, createdAt, updatedAt
 const defaultPushType = '\'post\''
 const normalizedPushType = `COALESCE(legacy.pushType, ${defaultPushType})`
 
+export type DouyinSlidingCacheScope = { sec_uid: string, pushType: 'favorite' | 'recommend' }
+
 /** 数据库操作类 */
 export class DouyinDBBase {
   private db!: sqlite3Types['Database']
@@ -912,7 +914,11 @@ export class DouyinDBBase {
       过滤词：${filterWords}
       过滤标签：${filterTags}
       `)
-    const desc = PushItem.Detail_Data.desc ?? ''
+    const detail = PushItem.Detail_Data
+    const title = PushItem.pushType === 'live'
+      ? (detail.live_data?.data?.data?.data?.[0]?.title ?? detail.room_data?.title ?? '')
+      : (detail.desc ?? '')
+    const desc = typeof title === 'string' ? title : ''
 
     // 检查内容中是否包含过滤词
     const hasFilterWord = filterWords.some(word => desc.includes(word))
@@ -965,19 +971,31 @@ export class DouyinDBBase {
     }
   }
 
-  /**
-   * 清理旧的作品缓存记录
-   * @param days 保留最近几天的记录
-   * @returns 删除的记录数量
-   */
-  async cleanOldAwemeCache (days: number = 7): Promise<number> {
+  async touchAwemeCache (sec_uid: string, pushType: string, aweme_ids: string[]): Promise<void> {
+    if (aweme_ids.length === 0) return
+    await this.queries.runQuery(
+      `UPDATE AwemeCaches SET updatedAt = ? WHERE sec_uid = ? AND pushType = ? AND aweme_id IN (${aweme_ids.map(() => '?').join(', ')})`,
+      [new Date().toISOString(), sec_uid, pushType, ...aweme_ids]
+    )
+  }
+
+  /** 喜欢和推荐仅清理本轮成功同步的列表。 */
+  async cleanOldAwemeCache (days: number = 7, syncedLists: DouyinSlidingCacheScope[] = []): Promise<number> {
     const cutoffDateStr = new Date(Date.now() - days * 86400000).toISOString()
 
     const result = await this.queries.runQuery(
-      'DELETE FROM AwemeCaches WHERE createdAt < ?',
+      `DELETE FROM AwemeCaches WHERE COALESCE(pushType, ${defaultPushType}) IN ('post', 'live') AND createdAt < ?`,
       [cutoffDateStr]
     )
-    return result.changes ?? 0
+    let deletedCount = result.changes
+    for (const { sec_uid, pushType } of syncedLists) {
+      const deleted = await this.queries.runQuery(
+        'DELETE FROM AwemeCaches WHERE sec_uid = ? AND pushType = ? AND COALESCE(NULLIF(updatedAt, \'\'), createdAt) < ?',
+        [sec_uid, pushType, cutoffDateStr]
+      )
+      deletedCount += deleted.changes
+    }
+    return deletedCount
   }
 
   /** 为了向后兼容，保留groupRepository和awemeCacheRepository属性 */

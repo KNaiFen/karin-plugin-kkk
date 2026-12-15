@@ -36,7 +36,7 @@ export const BilibiliWeb = (all: ConfigType) => {
                 components.checkbox.create('sendContent:checkbox:1', {
                   label: '视频信息',
                   value: 'info',
-                  description: '仅解析视频时有效'
+                  description: '对视频稿件和直播间信息有效（番剧仅选视频文件时仍会发送选集卡）'
                 }),
                 components.checkbox.create('sendContent:checkbox:2', {
                   label: '评论列表',
@@ -48,6 +48,12 @@ export const BilibiliWeb = (all: ConfigType) => {
                   description: '对视频稿件和直播片段有效'
                 })
               ]
+            }),
+            components.switch.create('bilibili:sendDynamicInfoCard', {
+              label: '发送动态信息卡片',
+              description: '解析 B站 动态/专栏链接时，是否渲染并发送动态信息卡片（关闭后仍保留原图、纯链接补发标题与评论等其他输出，不影响定时推送）',
+              defaultSelected: all.bilibili.sendDynamicInfoCard ?? true,
+              isDisabled: !all.bilibili.switch
             }),
             components.divider.create('divider-bilibili-info', {
               description: '信息展示与图文布局',
@@ -500,7 +506,7 @@ export const BilibiliWeb = (all: ConfigType) => {
             }),
             components.input.string('push:cron', {
               label: '定时任务表达式',
-              description: '定时推送的时间，格式为cron表达式（默认为每十分钟执行一次）',
+              description: '定时推送的时间，格式为 cron 表达式（默认每十分钟执行一次）；修改后需重启',
               defaultValue: all.bilibili.push.cron,
               color: 'warning',
               isDisabled: !all.bilibili.push.switch
@@ -538,7 +544,7 @@ export const BilibiliWeb = (all: ConfigType) => {
             }),
             components.switch.create('bilibili:push:parsedynamic', {
               label: '作品解析',
-              description: '触发推送时是否一同解析该作品',
+              description: '触发推送时是否一同解析该作品，独立于普通聊天的「解析时发送的内容」设置',
               defaultSelected: all.bilibili.push.parsedynamic,
               color: 'warning',
               isDisabled: !all.bilibili.push.switch

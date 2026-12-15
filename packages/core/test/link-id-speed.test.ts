@@ -140,6 +140,7 @@ describe('direct link id parsing hot paths', () => {
 
   it('still resolves Douyin short links through redirects', async () => {
     state.axiosGet.mockResolvedValue({
+      status: 200,
       request: {
         res: {
           responseUrl: 'https://www.douyin.com/video/7578099589354425613'

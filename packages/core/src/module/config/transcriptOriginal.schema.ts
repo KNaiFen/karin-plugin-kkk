@@ -1,4 +1,4 @@
-import { createAiWorkflowFields } from './aiWorkflow.schema'
+import { aiWorkflowKeywordsDescription, createAiWorkflowFields } from './aiWorkflow.schema'
 import { $not, type SectionSchema } from './schema'
 
 export const transcriptOriginalConfigSchema: SectionSchema = {
@@ -18,7 +18,7 @@ export const transcriptOriginalConfigSchema: SectionSchema = {
       type: 'input',
       inputType: 'text',
       label: '触发关键词',
-      description: '前端保存时会作为关键词数组处理；使用方式：#关键词 待解析内容',
+      description: aiWorkflowKeywordsDescription,
       placeholder: '例如：转写原文'
     },
     {

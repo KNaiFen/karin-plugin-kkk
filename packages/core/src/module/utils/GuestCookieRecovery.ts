@@ -31,7 +31,7 @@ export type GuestCookieRecoveryStatus = {
   lastRefreshSucceeded?: boolean
 }
 
-const GENERIC_GUEST_COOKIE_ERROR_PATTERN = /cookie.*失效|ck可能已经失效|接口返回内容为空|未登录|需要登录|要求登录|当前未获取到可用|status code 401|status code 403|forbidden|unauthorized|更强登录态/i
+const GENERIC_GUEST_COOKIE_ERROR_PATTERN = /cookie.*失效|ck可能已经失效|接口返回内容为空|未登录|需要登录|要求登录|当前未获取到可用|(?:status code|HTTP) (?:401|403)|forbidden|unauthorized|更强登录态/i
 
 const PLATFORM_GUEST_COOKIE_ERROR_PATTERNS: Record<GuestCookiePlatform, RegExp> = {
   douyin: /抖音数据获取失败|无有效数据|反爬|风控限制|抖音ck|cookie.*失效/i,
@@ -207,12 +207,16 @@ export const shouldRefreshGuestCookieAfterError = (
   platform: GuestCookiePlatform,
   error: unknown
 ): boolean => {
+  const { code, rawError } = (error ?? {}) as { code?: unknown, rawError?: { amagiError?: { reason?: string } } }
+  const reason = rawError?.amagiError?.reason
+  if (platform === 'xiaohongshu' && (code === 461 || code === 471)) return false
+  if (platform === 'douyin' && (reason === 'signature_rejected' || reason === 'risk_control')) return false
+
   const text = stringifyGuestCookieRecoveryError(error)
 
   if (GENERIC_GUEST_COOKIE_ERROR_PATTERN.test(text)) return true
   if (PLATFORM_GUEST_COOKIE_ERROR_PATTERNS[platform].test(text)) return true
 
-  const code = (error as { code?: unknown })?.code
   return platform === 'douyin' && code === 500 && /抖音数据获取失败/.test(text)
 }
 

@@ -121,6 +121,14 @@ export const baseComponentConfigs: BasePlatformConfig[] = [
         exportName: 'DouyinMusicInfo'
       },
       {
+        id: 'mix',
+        name: '合集与短剧选集',
+        description: '抖音合集/短剧选集海报模板',
+        enabled: true,
+        componentPath: 'platforms/douyin/Mix',
+        exportName: 'DouyinMix'
+      },
+      {
         id: 'user_profile',
         name: '用户主页',
         description: '抖音用户主页信息模板',

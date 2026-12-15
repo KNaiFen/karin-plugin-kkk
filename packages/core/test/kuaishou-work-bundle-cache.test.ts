@@ -2,9 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   files: new Map<string, string>(),
+  kuaishou: { comment: true },
   fetchVideoWork: vi.fn(),
   fetchWorkComments: vi.fn(),
-  fetchEmojiList: vi.fn()
+  fetchEmojiList: vi.fn(),
+  downloadVideo: vi.fn(),
+  render: vi.fn()
 }))
 
 vi.mock('@/module/utils/Common', () => ({
@@ -24,7 +27,9 @@ vi.mock('@/module/utils/Common', () => ({
 
 vi.mock('@/module/utils/Config', () => ({
   Config: {
+    kuaishou: state.kuaishou,
     app: {
+      parseTip: false,
       sharedCacheTtlHours: 24
     }
   }
@@ -62,12 +67,41 @@ vi.mock('@/module/utils/amagiClient', () => ({
   }
 }))
 
+vi.mock('@/module/utils/Base', () => ({
+  Base: class { headers = {} },
+  downloadVideo: state.downloadVideo
+}))
+
+vi.mock('@/module/utils/Network/Network', () => ({
+  Network: class {
+    async getHeaders () { return { 'content-length': '1024' } }
+  }
+}))
+
+vi.mock('@/module/utils/Render', () => ({
+  Render: state.render,
+  replyRenderedImages: (e: { reply: (images: unknown[]) => unknown }, images: unknown[]) => e.reply(images)
+}))
+
+vi.mock('@/platform/kuaishou/getID', () => ({
+  getKuaishouID: vi.fn(async () => ({ type: 'one_work', photoId: 'handler-test' }))
+}))
+
+vi.mock('@/module/summaryParse/parsedPostCache', () => ({
+  resolveParsedPostWithCache: async ({ url }: { url: string }) => {
+    const { resolveKuaishouParsedPost } = await import('../src/platform/resolveParsedPost/resolvers/kuaishou')
+    return { parsedPost: await resolveKuaishouParsedPost(url) }
+  }
+}))
+
 const { fetchKuaishouData } = await import('../src/platform/kuaishou/getdata')
+const { Kuaishou } = await import('../src/platform/kuaishou/kuaishou')
 
 describe('fetchKuaishouData shared bundle cache', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     state.files = new Map()
+    state.kuaishou.comment = true
     state.fetchVideoWork.mockResolvedValue({ success: true, data: { data: { visionVideoDetail: { status: 1, photo: { photoUrl: 'https://example.com/video.mp4' } } } } })
     state.fetchWorkComments.mockResolvedValue({ success: true, data: { data: { visionCommentList: { rootComments: [] } } } })
     state.fetchEmojiList.mockResolvedValue({ success: true, data: { data: { visionBaseEmoticons: { iconUrls: { '[smile]': '//example.com/smile.png' } } } } })
@@ -81,6 +115,58 @@ describe('fetchKuaishouData shared bundle cache', () => {
     expect(state.fetchVideoWork).toHaveBeenCalledTimes(1)
     expect(state.fetchWorkComments).toHaveBeenCalledTimes(1)
     expect(state.fetchEmojiList).toHaveBeenCalledTimes(1)
+  })
+
+  it('caches video-only and full bundles separately and retries invalid video-only results', async () => {
+    state.kuaishou.comment = false
+    const id = { photoId: 'toggle-comment' }
+    state.fetchVideoWork.mockResolvedValueOnce({ success: false, code: 401 })
+    const failure = await fetchKuaishouData('one_work', id)
+    expect(failure).toMatchObject({ VideoData: { success: false } })
+    expect(state.files.size).toBe(0)
+    const videoOnly = await fetchKuaishouData('one_work', id)
+    expect(videoOnly).toMatchObject({ VideoData: { success: true } })
+    expect(videoOnly).not.toHaveProperty('CommentsData')
+    expect(await fetchKuaishouData('one_work', id)).toEqual(videoOnly)
+    expect(state.fetchVideoWork).toHaveBeenCalledTimes(2)
+    expect(state.fetchWorkComments).not.toHaveBeenCalled()
+    expect(state.fetchEmojiList).not.toHaveBeenCalled()
+
+    state.kuaishou.comment = true
+    const complete = await fetchKuaishouData('one_work', id)
+    expect(complete).toHaveProperty('CommentsData')
+    expect(complete).toHaveProperty('EmojiData')
+    expect(await fetchKuaishouData('one_work', id)).toEqual(complete)
+    state.kuaishou.comment = false
+    expect(await fetchKuaishouData('one_work', id)).toEqual(videoOnly)
+    expect(state.fetchVideoWork).toHaveBeenCalledTimes(3)
+    expect(state.fetchWorkComments).toHaveBeenCalledOnce()
+    expect(state.fetchEmojiList).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])('sends the video and respects the comment switch during a cold parse (%s)', async comment => {
+    state.kuaishou.comment = comment
+    state.render.mockResolvedValue(['comment-card'])
+    const id = { type: 'one_work', photoId: 'handler-test' } as const
+    const result = await fetchKuaishouData('one_work', id)
+    const reply = vi.fn()
+    const event = { reply } as unknown as ConstructorParameters<typeof Kuaishou>[0]
+    await new Kuaishou(event, id).KuaishouHandler(result, 'https://v.kuaishou.com/example')
+
+    expect(state.fetchVideoWork).toHaveBeenCalledOnce()
+    expect(state.fetchWorkComments).toHaveBeenCalledTimes(Number(comment))
+    expect(state.fetchEmojiList).toHaveBeenCalledTimes(Number(comment))
+    expect(state.downloadVideo).toHaveBeenCalledExactlyOnceWith(event, expect.objectContaining({
+      video_url: 'https://example.com/video.mp4',
+      knownFileSizeBytes: 1024
+    }))
+    if (comment) {
+      expect(state.render).toHaveBeenCalledWith(event, 'kuaishou/comment', expect.anything())
+      expect(reply).toHaveBeenCalledExactlyOnceWith(['comment-card'])
+    } else {
+      expect(state.render).not.toHaveBeenCalled()
+      expect(reply).not.toHaveBeenCalled()
+    }
   })
 
   it('does not cache a temporary strict API failure and retries after recovery', async () => {

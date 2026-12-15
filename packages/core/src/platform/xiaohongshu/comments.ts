@@ -1,4 +1,4 @@
-import type { NoteComments } from '@ikenxuan/amagi'
+import type { NoteComments, Result, SubComments, XiaohongshuSubCommentsOptions } from '@ikenxuan/amagi'
 import {
   createEmojiNode,
   createLineBreakNode,
@@ -13,27 +13,88 @@ import type {
   XiaohongshuCommentItem,
   XiaohongshuSubComment
 } from '@kkk/template-contracts'
+import { logger } from 'node-karin'
 
 import { Config } from '@/module/utils/Config'
+
+type SubCommentSource = Pick<XiaohongshuSubCommentsOptions, 'note_id' | 'xsec_token'> & {
+  fetchSubComments: (options: XiaohongshuSubCommentsOptions & { typeMode: 'strict' }) => Promise<Result<SubComments>>
+}
+
+const SUB_COMMENT_REQUEST_BUDGET = 20
 
 /**
  * 处理小红书评论数据。
  *
  * 这里直接输出结构化评论 JSON，正文部分使用 richtext 文档，避免后端拼接 HTML。
  */
-export const xiaohongshuComments = (
+export const xiaohongshuComments = async (
   data: NoteComments,
-  emojiData: RichTextEmojiDefinition[]
-): XiaohongshuCommentItem[] => {
+  emojiData: RichTextEmojiDefinition[],
+  source: SubCommentSource
+): Promise<XiaohongshuCommentItem[]> => {
   const rawComments = data?.data?.comments
   if (!Array.isArray(rawComments) || rawComments.length === 0) {
     return []
   }
 
-  const comments = rawComments.map(comment => {
-    const showTags = normalizeTagNames(comment.show_tags)
+  const { numcomment, subCommentCount } = Config.xiaohongshu
+  const rendered = rawComments
+    .map(comment => ({ comment, showTags: normalizeTagNames(comment.show_tags) }))
+    .sort((a, b) => Number(b.showTags.includes('user_top')) - Number(a.showTags.includes('user_top')))
+    .slice(0, numcomment)
+  const topLevelIds = subCommentCount > 0 ? new Set(rawComments.map(comment => comment.id)) : undefined
+  const comments: XiaohongshuCommentItem[] = []
+  let remainingRequests = SUB_COMMENT_REQUEST_BUDGET
+  let rateLimited = false
 
-    return {
+  for (const { comment, showTags } of rendered) {
+    const preview = Array.isArray(comment.sub_comments) ? comment.sub_comments : []
+    let subComments = preview
+    if (subCommentCount > 0) {
+      subComments = []
+      const ids = new Set<string>()
+      const append = (items: typeof preview) => {
+        for (const item of items) {
+          if (subComments.length >= subCommentCount) break
+          if (topLevelIds?.has(item.id) || ids.has(item.id)) continue
+          ids.add(item.id)
+          subComments.push(item)
+        }
+      }
+      append(preview)
+
+      let cursor = comment.sub_comment_cursor || ''
+      let hasMore = Number(comment.sub_comment_count) > preview.length && (comment.sub_comment_has_more || Boolean(cursor))
+      const requestedCursors = new Set<string>()
+      const pageLimit = Math.ceil(subCommentCount / 10)
+      for (let page = 0; page < pageLimit && hasMore && subComments.length < subCommentCount &&
+        remainingRequests > 0 && !rateLimited && !requestedCursors.has(cursor); page++) {
+        requestedCursors.add(cursor)
+        remainingRequests--
+        try {
+          const result = await source.fetchSubComments({
+            note_id: source.note_id,
+            xsec_token: source.xsec_token,
+            root_comment_id: comment.id,
+            cursor,
+            typeMode: 'strict'
+          })
+          if (!result.success) throw result
+          const next = result.data.data
+          append(next.comments)
+          cursor = next.cursor
+          hasMore = next.has_more && Boolean(cursor)
+        } catch (error) {
+          const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+          rateLimited = code === 461 || code === 471
+          logger.warn(rateLimited ? '[小红书] 子评论请求受限，停止本次补拉' : '[小红书] 子评论补拉失败，保留已获取的评论')
+          break
+        }
+      }
+    }
+
+    comments.push({
       id: comment.id,
       note_id: comment.note_id,
       content: buildXiaohongshuRichText(comment.content, emojiData, comment.at_users),
@@ -44,16 +105,14 @@ export const xiaohongshuComments = (
       liked: comment.liked,
       pictures: Array.isArray(comment.pictures) ? comment.pictures : [],
       sub_comment_count: comment.sub_comment_count,
-      sub_comments: buildXiaohongshuSubComments(comment.sub_comments, emojiData),
+      sub_comments: buildXiaohongshuSubComments(subComments, emojiData),
       show_tags: showTags,
       at_users: normalizeAtUsers(comment.at_users).map(item => item.text),
       status: comment.status
-    }
-  })
+    })
+  }
 
   return comments
-    .sort((a, b) => Number(b.show_tags.includes('user_top')) - Number(a.show_tags.includes('user_top')))
-    .slice(0, Config.xiaohongshu.numcomment)
 }
 
 const buildXiaohongshuSubComments = (

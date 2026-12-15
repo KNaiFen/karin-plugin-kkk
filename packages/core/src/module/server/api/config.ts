@@ -6,6 +6,7 @@ import type { Request, Response } from 'node-karin/express'
 
 import { Config } from '@/module/utils/Config'
 import { mergeConfigObjects, normalizeDottedConfigObject } from '@/module/utils/configPath'
+import { publicConfig, updatePublicCookies } from '@/module/utils/publicCookieConfig'
 import type { ConfigType } from '@/types'
 
 import {
@@ -56,7 +57,7 @@ export const getAllConfig = async (_req: Request, res: Response) => {
     res.json({
       success: true,
       message: '获取配置成功',
-      data: config
+      data: publicConfig(config)
     })
   } catch (error: any) {
     res.status(500).json({
@@ -95,7 +96,7 @@ export const getConfigModule = async (req: Request, res: Response) => {
     res.json({
       success: true,
       message: '获取配置成功',
-      data: allConfig[module]
+      data: publicConfig(allConfig)[module]
     })
   } catch (error: any) {
     res.status(500).json({
@@ -146,7 +147,9 @@ export const updateConfigModule = async (req: Request, res: Response) => {
     const normalizedConfig = validation.normalized
     const success = isAppAliasModule(module)
       ? await Config.ModifyPro('app', mergeAppAliasIntoAppConfig(allConfig.app, module, normalizedConfig))
-      : await Config.ModifyPro(module, normalizedConfig as ConfigType[typeof module])
+      : module === 'cookies'
+        ? await updatePublicCookies(normalizedConfig as Partial<ConfigType['cookies']>)
+        : await Config.ModifyPro(module, normalizedConfig as ConfigType[typeof module])
 
     if (success) {
       // 如果是 pushlist，同步到数据库
@@ -167,7 +170,7 @@ export const updateConfigModule = async (req: Request, res: Response) => {
       res.json({
         success: true,
         message: '配置更新成功',
-        data: isAppAliasModule(module) ? getAppAliasConfig(updatedConfig.app, module) : updatedConfig[module]
+        data: isAppAliasModule(module) ? getAppAliasConfig(updatedConfig.app, module) : publicConfig(updatedConfig)[module]
       })
     } else {
       res.status(500).json({
@@ -268,6 +271,14 @@ export const patchConfigItem = async (req: Request, res: Response) => {
             data: null
           })
         }
+      } else if (module === 'cookies') {
+        if (!await updatePublicCookies(validation.normalized as Partial<ConfigType['cookies']>)) {
+          return res.status(500).json({
+            success: false,
+            message: '配置更新失败',
+            data: null
+          })
+        }
       } else {
         Config.Modify(module, String(key), value)
       }
@@ -278,7 +289,7 @@ export const patchConfigItem = async (req: Request, res: Response) => {
     res.json({
       success: true,
       message: '配置项更新成功',
-      data: isAppAliasModule(module) ? getAppAliasConfig(updatedConfig.app, module) : updatedConfig[module]
+      data: isAppAliasModule(module) ? getAppAliasConfig(updatedConfig.app, module) : publicConfig(updatedConfig)[module]
     })
   } catch (error: any) {
     res.status(500).json({
@@ -362,7 +373,9 @@ export const updateAllConfig = async (req: Request, res: Response) => {
     const results: { module: string; success: boolean; error?: string }[] = []
     for (const [module, config] of Object.entries(normalizedModules) as Array<[keyof ConfigType, unknown]>) {
       try {
-        const success = await Config.ModifyPro(module, config as ConfigType[keyof ConfigType])
+        const success = module === 'cookies'
+          ? await updatePublicCookies(config as Partial<ConfigType['cookies']>)
+          : await Config.ModifyPro(module, config as ConfigType[typeof module])
         results.push({ module, success })
       } catch (error: any) {
         results.push({ module, success: false, error: error.message })
@@ -386,7 +399,7 @@ export const updateAllConfig = async (req: Request, res: Response) => {
       success: allSuccess,
       message: allSuccess ? '所有配置更新成功' : '部分配置更新失败',
       data: {
-        config: updatedConfig,
+        config: publicConfig(updatedConfig),
         results
       }
     })

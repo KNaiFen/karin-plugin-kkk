@@ -14,6 +14,8 @@ import { destroyUnusedResponseStream, executeSafeAxiosRequest, type OutboundRequ
 import {
   calculateBackoffDelay,
   formatBytes,
+  isDownloadDiskError,
+  isDownloadHttpRefusal,
   isRecoverableNetworkError,
   isThrottlingError
 } from './helpers'
@@ -207,35 +209,18 @@ export class Downloader {
       clearTimeout(timeoutId)
       responseBody = response.data
 
-      // 检查 HTTP 状态码
-      // 416 Range Not Satisfiable
-      if (response.status === 416) {
-        destroyUnusedResponseStream(responseBody)
-        responseBody = undefined
-        logger.warn('服务器返回 416，文件可能已下载完成，验证文件大小...')
-
-        if (fs.existsSync(this.filepath)) {
-          const stats = fs.statSync(this.filepath)
-          logger.debug(`当前文件大小: ${formatBytes(stats.size)}`)
-
-          // 如果文件大小合理（大于 1KB），认为下载完成
-          if (stats.size > 1024) {
-            logger.debug('文件大小合理，认为下载已完成')
-            return {
-              filepath: this.filepath,
-              totalBytes: stats.size
-            }
-          } else {
-            // 文件太小，删除并重新下载
-            logger.warn('文件太小，删除并重新下载')
-            fs.unlinkSync(this.filepath)
-            return this.download(progressCallback, retryCount + 1)
-          }
-        }
+      if (response.status === 416 && startByte > 0) {
+        fs.unlinkSync(this.filepath)
       }
 
       if (response.status !== 200 && response.status !== 206) {
         logger.error(`下载失败: HTTP ${response.status}, URL 摘要: ${summarizeDownloadUrl(this.url)}`)
+        const httpError = Object.assign(new DownloadDiagnosticError(`HTTP ${response.status}`), { response: { status: response.status } })
+        if (isDownloadHttpRefusal(response.status)) {
+          const length = Number(response.headers['content-length'])
+          if (Number.isSafeInteger(length) && length >= 0) logger.error(`拒绝响应声明长度: length=${length}`)
+          throw httpError
+        }
 
         // 如果响应体很小，可能是错误信息，尝试读取
         if (responseBody && response.headers['content-length'] && parseInt(response.headers['content-length']) < 10240) {
@@ -259,9 +244,7 @@ export class Downloader {
           logger.error(`响应内容摘要: ${formatContentSummary(errorBody)}`)
         }
 
-        throw new DownloadDiagnosticError(
-          `HTTP ${response.status}`
-        )
+        throw httpError
       }
 
       // 检查服务器是否支持断点续传
@@ -274,19 +257,14 @@ export class Downloader {
         startByte = 0
       }
 
-      // 验证 206 响应的 Content-Range 起始位置，防止 CDN 返回错误范围导致文件损坏
-      if (supportsRange && response.headers['content-range']) {
-        const contentRange = String(response.headers['content-range'])
-        const rangeMatch = contentRange.match(/bytes\s*(\d+)-\d+\/\d+/)
-        if (rangeMatch) {
-          const responseStartByte = Number.parseInt(rangeMatch[1], 10)
-          if (responseStartByte !== startByte) {
-            logger.warn(`Content-Range 起始位置不匹配: 请求 ${startByte}, 实际 ${responseStartByte}，将重新下载`)
-            if (fs.existsSync(this.filepath)) {
-              fs.unlinkSync(this.filepath)
-            }
-            startByte = 0
-          }
+      let rangeTotal = 0
+      if (supportsRange) {
+        const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(String(response.headers['content-range']))
+        rangeTotal = Number(range?.[3])
+        if (!Number.isSafeInteger(rangeTotal) || Number(range?.[1]) !== startByte ||
+          Number(range?.[2]) !== rangeTotal - 1 || rangeTotal <= startByte) {
+          if (startByte > 0) fs.unlinkSync(this.filepath)
+          throw new DownloadDiagnosticError('Content-Range 与请求不匹配')
         }
       }
 
@@ -299,7 +277,7 @@ export class Downloader {
         )
       }
 
-      const totalBytes = supportsRange ? startByte + contentLength : contentLength
+      const totalBytes = supportsRange ? rangeTotal : contentLength
       let downloadedBytes = startByte
       let lastPrintedPercentage = -1
 
@@ -370,14 +348,8 @@ export class Downloader {
           throw new DownloadDiagnosticError(`下载的文件异常小: ${formatBytes(actualSize)}，可能是错误响应或链接失效`)
         }
 
-        if (actualSize < expectedSize) {
-          logger.warn(`文件大小不匹配: 实际 ${formatBytes(actualSize)}, 预期 ${formatBytes(expectedSize)}`)
-          logger.warn(`差异: ${formatBytes(expectedSize - actualSize)} (${((expectedSize - actualSize) / expectedSize * 100).toFixed(2)}%)`)
-
-          // 如果差异大于 10KB，认为下载不完整
-          if (expectedSize - actualSize > 10 * 1024) {
-            throw new DownloadDiagnosticError(`文件下载不完整: 实际 ${formatBytes(actualSize)}, 预期 ${formatBytes(expectedSize)}`)
-          }
+        if (actualSize !== expectedSize || downloadedBytes !== expectedSize) {
+          throw new DownloadDiagnosticError(`文件下载不完整: 实际 ${formatBytes(actualSize)}, 预期 ${formatBytes(expectedSize)}`)
         } else {
           logger.debug(`文件大小验证通过: ${formatBytes(actualSize)}`)
         }
@@ -395,6 +367,7 @@ export class Downloader {
       clearInterval(intervalId)
       destroyUnusedResponseStream(responseBody)
       destroyUnusedResponseStream((error as { response?: { data?: unknown } } | null)?.response?.data)
+      if (isDownloadDiskError(error) || isDownloadHttpRefusal(getSafeHttpStatus(error) ?? 0)) throw error
 
       const isRecoverable = isRecoverableNetworkError(error)
       const isThrottling = isThrottlingError(error)
@@ -469,6 +442,7 @@ export class Downloader {
               fs.unlinkSync(this.filepath)
               logger.debug('已清理部分下载的文件')
             } catch (cleanupError) {
+              if (isDownloadDiskError(cleanupError)) throw cleanupError
               logger.warn(`清理部分下载文件失败: ${getSafeDownloadErrorDescription(cleanupError)}`)
             }
           }
