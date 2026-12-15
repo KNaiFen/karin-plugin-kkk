@@ -59,6 +59,7 @@ export type OutboundSecurityOptions = {
   maxRedirects?: number
   maxBytes?: number
   requester?: SafeAxiosRequester
+  onResponse?: (response: AxiosResponse) => void
 }
 
 type SafeAxiosRequestConfig = Pick<
@@ -385,7 +386,7 @@ const isHostAllowed = (hostname: string, profile: ProfileDefinition): boolean =>
   return profile.hostMatchers.some(matcher => matchHost(hostname, matcher))
 }
 
-const validateParsedUrl = async (url: URL, profile: ProfileDefinition): Promise<void> => {
+const validateUrlTarget = (url: URL, profile: ProfileDefinition): void => {
   const protocol = url.protocol.toLowerCase()
   if (protocol === 'http:' && !profile.allowHttp) {
     throw new OutboundPolicyError(`出站请求已拒绝：不允许使用 HTTP 协议 (${url.href})`)
@@ -404,9 +405,13 @@ const validateParsedUrl = async (url: URL, profile: ProfileDefinition): Promise<
   if (!isHostAllowed(hostname, profile)) {
     throw new OutboundPolicyError(`出站请求已拒绝：目标主机不在白名单内 (${hostname})`)
   }
+}
 
+const validateParsedUrl = async (url: URL, profile: ProfileDefinition): Promise<void> => {
+  validateUrlTarget(url, profile)
   if (profile.allowPrivateAddress) return
 
+  const hostname = url.hostname.toLowerCase()
   if (net.isIP(hostname)) {
     if (isPrivateOrLoopbackAddress(hostname)) {
       throw new OutboundPolicyError(`出站请求已拒绝：目标地址不是公网地址 (${hostname})`)
@@ -426,6 +431,13 @@ const parseOutboundUrl = (input: string, base?: string): URL => {
   } catch {
     throw new OutboundPolicyError(`无效 URL: ${input || '(empty)'}`)
   }
+}
+
+/** 校验链接本身的协议和域名，供无需发起请求的解析路径使用。 */
+export const assertOutboundRequestUrlTarget = (input: string, profile: OutboundRequestProfile): URL => {
+  const parsed = parseOutboundUrl(input)
+  validateUrlTarget(parsed, resolveProfile(profile))
+  return parsed
 }
 
 const parseAndValidateUrl = async (
@@ -559,6 +571,7 @@ export const executeSafeAxiosRequest = async <T = any> (
       if (redirectResponse) return redirectResponse
       throw error
     })
+    security.onResponse?.(response)
 
     if (response.status >= 300 && response.status < 400) {
       const location = getRedirectLocation(response)

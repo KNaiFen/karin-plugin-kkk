@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 
-import type { DyEmojiList, DyVideoWork } from '@ikenxuan/amagi'
-import type { UserVideoListData } from '@kkk/template-contracts'
+import type { DyEmojiList, DyUserInfo, DyVideoWork } from '@ikenxuan/amagi'
+import type { DouyinMusicInfoProps, UserVideoListData } from '@kkk/template-contracts'
 import { format } from 'date-fns'
 import karin, { type Elements, Message } from 'node-karin'
 import { common, logger, mkdirSync, segment } from 'node-karin'
@@ -29,15 +29,18 @@ import {
   uploadFile } from '@/module/utils'
 import { Config } from '@/module/utils/Config'
 import { EmojiReactionManager, getEmojiId } from '@/module/utils/EmojiReaction'
+import { startPaginatedEpisodeSelection } from '@/module/utils/EpisodeSelection'
+import { wrapWithErrorHandler } from '@/module/utils/ErrorHandler'
 import {
   replyAndRecordLongTaskCompletionAnchor,
   sendForwardAndRecordLongTaskCompletionAnchor
 } from '@/module/utils/LongTaskCompletionNotify'
-import { type DouyinNormalizedArticleContent, normalizeDouyinArticleContent } from '@/platform/douyin/articleContent'
+import { type DouyinNormalizedArticleContent, normalizeDouyinArticleContent, resolveDouyinArticleForRender } from '@/platform/douyin/articleContent'
 import { douyinComments } from '@/platform/douyin/comments'
 import { burnDouyinDanmaku, type DouyinDanmakuElem } from '@/platform/douyin/danmaku'
 import { resolveDouyinDownloadUrlCandidates } from '@/platform/douyin/downloadUrls'
 import { buildDouyinGraphicReplyPlan, type DouyinGraphicLiveItem, type DouyinGraphicReplyPlan, resolveDouyinMusicUrl } from '@/platform/douyin/graphicReply'
+import { getDouyinAvatarCandidates, resolveDouyinImageForRender, toDouyinOneBotImage } from '@/platform/douyin/image'
 import {
   buildDouyinLiveInfoHeaders,
   buildDouyinLiveRecordHeaders,
@@ -53,17 +56,29 @@ import {
   selectDouyinLiveStream
 } from '@/platform/douyin/liveRecorder'
 import {
-  buildDouyinLongTextWorkData,
+  resolveDouyinLongTextWorkData,
   resolveDouyinWorkDisplayText,
   shouldUseDouyinLongTextCard
 } from '@/platform/douyin/longTextCard'
+import { buildDouyinMixPosterPage, DOUYIN_MIX_MAX_EPISODES, DOUYIN_MIX_PAGE_SIZE, normalizeDouyinMix } from '@/platform/douyin/mix'
 import { fetchDouyinOneWork } from '@/platform/douyin/oneWork'
-import { getDouyinShareableVideoUrl } from '@/platform/douyin/workType'
+import { getDouyinShareableVideoUrl, getWorkCoverCandidates, getWorkCoverUrl, getWorkTypeInfo, isDouyinHevcSource, isDouyinVideoWorkType, normalizeDouyinVideoUri } from '@/platform/douyin/workType'
 import { buildParsedPostTextModeReply } from '@/platform/parsedPostAdapters'
 import { resolveDouyinParsedPostFromWorkData } from '@/platform/resolveParsedPost'
 import { DouyinDataTypes, DouyinIdData } from '@/types'
 
 const douyinCdnNetworkOptions = { proxy: false as const }
+
+const readCoverColorHsv = (value: unknown): DouyinMusicInfoProps['data']['cover_color_hsv'] => {
+  if (value === null || typeof value !== 'object') return
+  const { h, s, v } = value as Record<string, unknown>
+  if (typeof h === 'number' && h >= 0 && h <= 360 &&
+      typeof s === 'number' && s >= 0 && s <= 1 &&
+      typeof v === 'number' && v >= 0 && v <= 1) return { h, s, v }
+}
+
+const nonnegativeMusicNumber = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 
 const buildDouyinMediaCacheIdentity = (key: string) => ({
   scope: 'media' as const,
@@ -147,16 +162,22 @@ export class DouYin extends Base {
     const imageElements: Elements[] = []
 
     for (const item of plan.baseImages) {
-      const imageUrl = await processImageUrl(item.url, title, item.index)
-      imageElements.push(segment.image(imageUrl))
+      const imageUrl = await resolveDouyinImageForRender([item.url, ...item.backupUrls ?? []], { output: 'onebot' })
+      if (!imageUrl) continue
+      imageElements.push(segment.image(imageUrl.startsWith('base64://') ? imageUrl : await processImageUrl(imageUrl, title, item.index)))
 
       if (Config.app.removeCache === false) {
         mkdirSync(`${Common.tempDri.images}${title}`)
-        const path = `${Common.tempDri.images}${title}/${item.index + 1}.png`
-        await new Networks({ url: item.url, type: 'arraybuffer' }).getData().then((data) => fs.promises.writeFile(path, Buffer.from(data)))
+        const converted = imageUrl.startsWith('base64://')
+        const path = `${Common.tempDri.images}${title}/${item.index + 1}.${converted ? 'jpg' : 'png'}`
+        const bytes = converted
+          ? Buffer.from(imageUrl.slice('base64://'.length), 'base64')
+          : Buffer.from(await new Networks({ url: imageUrl, type: 'arraybuffer' }).getData())
+        await fs.promises.writeFile(path, bytes)
       }
     }
 
+    if (!imageElements.length) return 0
     if (imageElements.length === 1) {
       await replyAndRecordLongTaskCompletionAnchor(this.e, imageElements[0])
       return imageElements.length
@@ -263,18 +284,21 @@ export class DouYin extends Base {
           const loopCount = item.clipType === 4 ? 1 : 3
           let staticImgPath = ''
 
-          if (item.imageUrl) {
-            const staticImg = await downloadFile(item.imageUrl, {
-              title: `Douyin_static_${Date.now()}_${item.index}.jpg`,
+          const imageUrl = await resolveDouyinImageForRender([item.imageUrl, ...item.backupUrls ?? []], { output: 'onebot' })
+          const imageName = `Douyin_static_${Date.now()}_${item.index}.jpg`
+          if (imageUrl?.startsWith('base64://')) {
+            staticImgPath = Common.tempDri.images + imageName
+            await fs.promises.writeFile(staticImgPath, Buffer.from(imageUrl.slice('base64://'.length), 'base64'))
+          } else if (imageUrl) {
+            const staticImg = await downloadFile(imageUrl, {
+              title: imageName,
               headers: this.headers,
-              filepath: Common.tempDri.images + `Douyin_static_${Date.now()}_${item.index}.jpg`,
+              filepath: Common.tempDri.images + imageName,
               cacheIdentity: buildDouyinMediaCacheIdentity(`${buildDouyinWorkImageMediaBaseKey(awemeId, item.index)}:static-image`)
             })
-            if (staticImg.filepath) {
-              temp.push({ filepath: staticImg.filepath, totalBytes: 0 })
-            }
             staticImgPath = staticImg.filepath ?? ''
           }
+          if (staticImgPath) temp.push({ filepath: staticImgPath, totalBytes: 0 })
 
           if (shouldGenerateVideo) {
             const transitionEnabled = loopCount > 1 && Boolean(staticImgPath)
@@ -328,7 +352,7 @@ export class DouYin extends Base {
         }
       }
 
-      if (hasGeneratedLivePhoto) {
+      if (hasGeneratedLivePhoto && Config.app.livePhotoTip !== false) {
         const tipImg = await Render(this.e, 'other/live-photo-tip', {
           title: '实况照片已生成',
           description: '保存原图到相册即可识别为实况图'
@@ -395,10 +419,12 @@ export class DouYin extends Base {
     )
 
     if (Config.douyin.videoInfoMode === 'text') {
+      if (Config.douyin.displayContent?.length === 0) return article
       const displayContent = Array.from(new Set([...(Config.douyin.displayContent ?? []), 'desc']))
-      const coverUrl = displayContent.includes('cover') && article.coverUrl
-        ? await processImageUrl(article.coverUrl, article.title)
+      const cover = displayContent.includes('cover')
+        ? await resolveDouyinImageForRender([article.coverUrl, article.images[0]?.origin_image_url], { output: 'onebot' })
         : undefined
+      const coverUrl = cover && !cover.startsWith('base64://') ? await processImageUrl(cover, article.title) : cover
       const replyContent = buildParsedPostTextModeReply(parsedPost as any, displayContent, {
         coverUrl,
         statsText,
@@ -414,17 +440,19 @@ export class DouYin extends Base {
     }
 
     const author = aweme.author ?? {}
+    const renderArticle = await resolveDouyinArticleForRender(article)
     const articleCard = await Render(this.e, 'douyin/article-work', {
       title: article.title,
-      markdown: article.markdownOrText,
-      images: article.images,
+      markdown: renderArticle.markdownOrText,
+      images: renderArticle.images,
+      cover_url: renderArticle.coverUrl || undefined,
       read_time: article.readTime,
       dianzan: Count(Number(aweme.statistics?.digg_count ?? 0)),
       pinglun: Count(Number(aweme.statistics?.comment_count ?? 0)),
       shouchang: Count(Number(aweme.statistics?.collect_count ?? 0)),
       share: Count(Number(aweme.statistics?.share_count ?? 0)),
       create_time: this.formatDouyinWorkCreateTime(aweme.create_time),
-      avater_url: author.avatar_thumb?.url_list?.[0] ?? '',
+      avater_url: await resolveDouyinImageForRender(getDouyinAvatarCandidates(author.avatar_thumb)) ?? '',
       username: author.nickname ?? '',
       抖音号: author.unique_id === '' ? (author.short_id ?? '') : (author.unique_id ?? author.short_id ?? ''),
       获赞: Count(Number(author.total_favorited ?? 0)),
@@ -459,6 +487,7 @@ export class DouYin extends Base {
 
   async DouyinHandler (data: DouyinIdData) {
     const sendContent = this.getSendContentForCurrentRun()
+    if (this.type === 'mix_work' && !sendContent.includes('info') && !sendContent.includes('video')) return
     this.shouldSendParseTip() && this.e.reply('检测到抖音链接，开始解析')
     recordFailureTraceStep('douyin.handler.start', {
       type: this.type,
@@ -467,6 +496,40 @@ export class DouYin extends Base {
       forceBurnDanmaku: this.forceBurnDanmaku
     })
     switch (this.type) {
+      case 'mix_work': {
+        const result = await this.amagi.douyin.fetcher.fetchMixAweme({
+          mix_id: data.mix_id, number: DOUYIN_MIX_MAX_EPISODES, typeMode: 'strict'
+        })
+        const mix = normalizeDouyinMix(result.data)
+        if (!mix) {
+          await this.e.reply('未找到可解析的合集或短剧剧集，可能已下架或设为私密')
+          return
+        }
+        const renderPage = async (page: number) =>
+          Render(this.e, 'douyin/mix', await buildDouyinMixPosterPage(mix, page), { multiPage: false })
+        if (!sendContent.includes('video') || this.getDiagnosticReplyOptions()) {
+          await replyRenderedImages(this.e, await renderPage(1))
+          return
+        }
+
+        await startPaginatedEpisodeSelection(this.e, {
+          episodes: mix.episodes.map(item => item.episode),
+          pageCount: Math.ceil(mix.episodes.length / DOUYIN_MIX_PAGE_SIZE),
+          renderPage,
+          sendPage: replyRenderedImages,
+          onSelect: async (episode, event) => {
+            const target = mix.episodes.find(item => item.episode === episode)!
+            const title = mix.data.kind === 'playlet' ? mix.data.mix_name : target.title || mix.data.mix_name
+            await event.reply('收到请求，第' + episode + '集\n' + title + '\n正在解析中')
+            const work = { type: 'one_work', aweme_id: target.aweme_id } as const
+            await wrapWithErrorHandler(selectedEvent =>
+              new DouYin(selectedEvent, work, { forceBurnDanmaku: this.forceBurnDanmaku }).DouyinHandler(work),
+            { businessName: '抖音合集选集', showProgress: false })(event)
+          }
+        })
+        break
+      }
+
       case 'one_work': {
         recordFailureTraceStep('douyin.work.fetch.start', {
           awemeId: data.aweme_id
@@ -501,10 +564,9 @@ export class DouYin extends Base {
           subtype: parsedPost.subtype
         })
         // 根据 API 返回的数据判断作品类型，而不是依赖 URL
-        // aweme_type: 0=视频, 68=图集, 163=文章
         const aweme_type = VideoData.data.aweme_detail.aweme_type
         const isArticle = aweme_type === 163
-        const isVideo = aweme_type === 0 || aweme_type === 55
+        const isVideo = isDouyinVideoWorkType(aweme_type)
         const plainTitleType = isArticle ? 'article' : isVideo ? 'video' : 'image'
         await replyPlainVideoTitle(
           this.e,
@@ -525,14 +587,11 @@ export class DouYin extends Base {
         let g_video_url = ''
         let g_video_backup_urls: string[] = []
         let g_title
-        let mp4size = ''
         let imagenum = 0
         if (isArticle) {
-          const article = await this.replyDouyinArticlePrimary(
-            VideoData.data.aweme_detail as Record<string, any>,
-            parsedPost
-          )
-          imagenum = article.images.length
+          imagenum = sendContent.includes('info')
+            ? (await this.replyDouyinArticlePrimary(VideoData.data.aweme_detail, parsedPost)).images.length
+            : parsedPost.images.length
         } else if (!isVideo) {
           const graphicPlan = buildDouyinGraphicReplyPlan(VideoData.data.aweme_detail as Record<string, any>, parsedPost)
           g_title = this.sanitizeGraphicTitle(
@@ -561,31 +620,56 @@ export class DouYin extends Base {
         const sendvideofile = true
         type VideoType = DyVideoWork['aweme_detail']['video']
         let video: VideoType | null = null
+        let selectedVideo: dyVideo | undefined
+        let videoSource: string[] = []
         if (isVideo) {
           // 视频地址特殊判断：play_addr_h264、play_addr、
           video = VideoData.data.aweme_detail.video as VideoType
-          FPS = video.bit_rate[0]?.FPS // FPS
+          const bitrates = video.bit_rate?.filter(item => item?.play_addr?.url_list?.length || item?.play_addr?.uri) ?? []
 
           logger.debug(`开始排除不符合条件的视频分辨率；\n
-              共拥有${logger.yellow(video.bit_rate.length)}个视频源\n
+              共拥有${logger.yellow(bitrates.length)}个视频源\n
               视频ID：${logger.green(VideoData.data.aweme_detail.aweme_id)}\n
               分享链接：${logger.green(VideoData.data.aweme_detail.share_url)}
               `)
-          video.bit_rate = douyinProcessVideos(
-            video.bit_rate,
+          selectedVideo = douyinProcessVideos(
+            bitrates,
             Config.douyin.videoQuality,
             Config.douyin.maxAutoVideoSize
-          )
+          )[0]
+          FPS = selectedVideo?.FPS
+          const selectedAddress = selectedVideo?.play_addr
+          const h264Address = video.play_addr_h264
+          const matchesSelected = (address?: { uri?: string, url_list?: string[] }) => Boolean(selectedAddress && address && (
+            (selectedAddress.uri && selectedAddress.uri === address.uri) ||
+            address.url_list?.some(url => selectedAddress.url_list?.includes(url))
+          ))
+          const source = selectedVideo
+            ? {
+              bit_rate: [selectedVideo],
+              play_addr: matchesSelected(video.play_addr) ? video.play_addr : undefined,
+              play_addr_h264: !isDouyinHevcSource(selectedVideo) && matchesSelected(h264Address) ? h264Address : undefined
+            }
+            : h264Address?.uri || h264Address?.url_list?.length ? { play_addr_h264: h264Address } : { play_addr: video.play_addr }
           const downloadCandidates = await this.resolveDownloadCandidates(
-            video,
+            source,
             `作品 ${data.aweme_id} 主视频`
           )
           g_video_url = downloadCandidates.videoUrl
           g_video_backup_urls = downloadCandidates.backupUrls
-          const title = VideoData.data.aweme_detail.preview_title.substring(0, 80).replace(/[\\/:*?"<>|\r\n]/g, ' ') // video title
+          videoSource = [
+            selectedVideo?.gear_name ?? 'default',
+            selectedVideo ? (isDouyinHevcSource(selectedVideo) ? 'hevc' : 'h264') : 'auto',
+            String(selectedVideo?.bit_rate ?? 0),
+            String(selectedAddress?.data_size ?? 0),
+            selectedAddress?.file_hash || normalizeDouyinVideoUri(selectedAddress?.uri ?? source.play_addr_h264?.uri ?? source.play_addr?.uri)
+          ]
+          const title = (VideoData.data.aweme_detail.preview_title || parsedPost.title).substring(0, 80).replace(/[\\/:*?"<>|\r\n]/g, ' ') // video title
           g_title = title
-          mp4size = (video.bit_rate[0].play_addr.data_size / (1024 * 1024)).toFixed(2)
         }
+        const selectedVideoAddr = selectedVideo?.play_addr
+        const videoIdentity = buildDouyinMediaCacheIdentity(buildDouyinWorkMediaBaseKey(data.aweme_id, `video:${videoSource.join(':')}`))
+        const mp4size = selectedVideoAddr?.data_size === undefined ? '' : (selectedVideoAddr.data_size / (1024 * 1024)).toFixed(2)
 
         const awemeDetail = VideoData.data.aweme_detail as Record<string, any>
         const longTitleText = resolveDouyinWorkDisplayText(awemeDetail, parsedPost.title)
@@ -600,7 +684,7 @@ export class DouYin extends Base {
           if (Config.douyin.videoInfoMode === 'text') {
             await this.e.reply(longTitleText)
           } else {
-            const longTextCard = await Render(this.e, 'douyin/long-text-work', buildDouyinLongTextWorkData(
+            const longTextCard = await Render(this.e, 'douyin/long-text-work', await resolveDouyinLongTextWorkData(
               awemeDetail,
               {
                 title: longTitleText,
@@ -612,14 +696,10 @@ export class DouYin extends Base {
           }
         } else if (sendContent.includes('info') && !isArticle) {
           if (Config.douyin.videoInfoMode === 'text') {
-            const coverImageUrl = isArticle
-              ? VideoData.data.aweme_detail.video.origin_cover.url_list[0]
-              : isVideo
-                ? VideoData.data.aweme_detail.video.animated_cover?.url_list[0] ?? VideoData.data.aweme_detail.video.cover.url_list[0]
-                : VideoData.data.aweme_detail.images![0].url_list[0]
-            const coverUrl = Config.douyin.displayContent.includes('cover')
-              ? await processImageUrl(coverImageUrl, VideoData.data.aweme_detail.desc)
+            const cover = Config.douyin.displayContent.includes('cover')
+              ? await resolveDouyinImageForRender(getWorkCoverCandidates(getWorkTypeInfo(awemeDetail), awemeDetail), { output: 'onebot' })
               : undefined
+            const coverUrl = cover && !cover.startsWith('base64://') ? await processImageUrl(cover, VideoData.data.aweme_detail.desc) : cover
             const { digg_count, share_count, collect_count, comment_count, recommend_count } = VideoData.data.aweme_detail.statistics
             const replyContent = buildParsedPostTextModeReply(parsedPost, Config.douyin.displayContent, {
               coverUrl,
@@ -643,7 +723,7 @@ export class DouYin extends Base {
                 aweme_id: VideoData.data.aweme_detail.aweme_id,
                 author: {
                   name: VideoData.data.aweme_detail.author.nickname,
-                  avatar: VideoData.data.aweme_detail.author.avatar_thumb.url_list[0],
+                  avatar: await resolveDouyinImageForRender(getDouyinAvatarCandidates(VideoData.data.aweme_detail.author.avatar_thumb)) ?? '',
                   short_id: VideoData.data.aweme_detail.author.unique_id === '' ? VideoData.data.aweme_detail.author.short_id : VideoData.data.aweme_detail.author.unique_id
                 },
                 user_profile: userProfile.success ? {
@@ -654,18 +734,14 @@ export class DouYin extends Base {
                   gender: userProfile.data.user.gender ?? 0,
                   user_age: userProfile.data.user.user_age ?? 0
                 } : undefined,
-                image_url: isArticle
-                  ? VideoData.data.aweme_detail.video.origin_cover.url_list[0]
-                  : isVideo
-                    ? VideoData.data.aweme_detail.video.animated_cover?.url_list[0] ?? VideoData.data.aweme_detail.video.dynamic_cover?.url_list[0] ?? VideoData.data.aweme_detail.video.cover_original_scale?.url_list[0] ?? VideoData.data.aweme_detail.video.cover.url_list[0]
-                    : VideoData.data.aweme_detail.images![0].url_list![0],
+                image_url: await getWorkCoverUrl(getWorkTypeInfo(awemeDetail), awemeDetail),
                 cover_size: isArticle
                   ? (VideoData.data.aweme_detail.video.origin_cover ? {
                     width: VideoData.data.aweme_detail.video.origin_cover.width,
                     height: VideoData.data.aweme_detail.video.origin_cover.height
                   } : undefined)
                   : isVideo
-                    ? (VideoData.data.aweme_detail.video.cover ? {
+                    ? (VideoData.data.aweme_detail.video.cover_original_scale ? {
                       width: VideoData.data.aweme_detail.video.cover_original_scale.width,
                       height: VideoData.data.aweme_detail.video.cover_original_scale.height
                     } : undefined)
@@ -677,7 +753,9 @@ export class DouYin extends Base {
                 music: VideoData.data.aweme_detail.music ? {
                   author: VideoData.data.aweme_detail.music.author,
                   title: VideoData.data.aweme_detail.music.title,
-                  cover: VideoData.data.aweme_detail.music.cover_hd?.url_list[0] ?? VideoData.data.aweme_detail.music.cover_large?.url_list[0]
+                  cover: await resolveDouyinImageForRender(getDouyinAvatarCandidates(
+                    VideoData.data.aweme_detail.music.cover_hd, VideoData.data.aweme_detail.music.cover_large
+                  )) ?? ''
                 } : undefined,
                 video: isVideo ? {
                   duration: VideoData.data.aweme_detail.video.duration,
@@ -720,16 +798,16 @@ export class DouYin extends Base {
                 CommentLength: douyinCommentsRes.CommentsData.length ?? 0,
                 share_url: isVideo
                   ? getDouyinShareableVideoUrl(aweme.video)
-                  : aweme.share_url,
+                  : `https://www.douyin.com/${isArticle ? 'article' : 'note'}/${aweme.aweme_id}`,
                 VideoSize: mp4size,
                 VideoFPS: FPS,
                 ImageLength: imagenum,
                 Region: aweme.region,
                 suggestWrod: suggest,
-                Resolution: isVideo && video ? `${video.bit_rate[0].play_addr.width} x ${video.bit_rate[0].play_addr.height}` : null,
+                Resolution: selectedVideoAddr ? `${selectedVideoAddr.width} x ${selectedVideoAddr.height}` : null,
                 maxDepth: 6,
                 Author: aweme.author.nickname,
-                AuthorAvatar: aweme.author.avatar_thumb.url_list[0],
+                AuthorAvatar: await resolveDouyinImageForRender(getDouyinAvatarCandidates(aweme.author.avatar_thumb)) ?? '',
                 Statistics: {
                   digg_count: aweme.statistics.digg_count,
                   comment_count: aweme.statistics.comment_count,
@@ -742,7 +820,8 @@ export class DouYin extends Base {
             const messageElements = []
             if (Config.douyin.commentImageCollection && douyinCommentsRes.image_url.length > 0) {
               for (const [index, v] of douyinCommentsRes.image_url.entries()) {
-                const imageUrl = await processImageUrl(v, VideoData.data.aweme_detail.desc, index)
+                const url = toDouyinOneBotImage(v)
+                const imageUrl = url.startsWith('base64://') ? url : await processImageUrl(url, VideoData.data.aweme_detail.desc, index)
                 messageElements.push(segment.image(imageUrl))
               }
               const res = common.makeForward(
@@ -790,7 +869,7 @@ export class DouYin extends Base {
               headers: { ...baseHeaders, Referer: 'https://www.douyin.com' },
               backupUrls: g_video_backup_urls,
               networkOptions: douyinCdnNetworkOptions,
-              cacheIdentity: buildDouyinMediaCacheIdentity(buildDouyinWorkMediaBaseKey(data.aweme_id, 'video:0'))
+              cacheIdentity: videoIdentity
             })
             if (videoFile.filepath) {
               const resultPath = Common.tempDri.video + `Douyin_Result_${Date.now()}.mp4`
@@ -810,11 +889,10 @@ export class DouYin extends Base {
                 await Common.removeFile(videoFile.filepath, true)
                 const stats = fs.statSync(filePath)
                 const fileSizeInMB = Number((stats.size / (1024 * 1024)).toFixed(2))
-                if (fileSizeInMB > Config.upload.groupfilevalue) {
-                  await uploadFile(this.e, { filepath: filePath, totalBytes: fileSizeInMB, originTitle: g_title || '' }, '', { useGroupFile: true })
-                } else {
-                  await uploadFile(this.e, { filepath: filePath, totalBytes: fileSizeInMB, originTitle: g_title || '' }, '')
-                }
+                await uploadFile(this.e, { filepath: filePath, totalBytes: fileSizeInMB, originTitle: g_title || '' }, '', {
+                  forceH264: true,
+                  sourceIsByteVC1: Config.douyin.videoCodec === 'h265'
+                })
               } else {
                 await Common.removeFile(videoFile.filepath, true)
               }
@@ -826,7 +904,7 @@ export class DouYin extends Base {
               {
                 video_url: g_video_url,
                 backupUrls: g_video_backup_urls,
-                knownFileSizeBytes: video?.bit_rate[0]?.play_addr.data_size,
+                knownFileSizeBytes: selectedVideoAddr?.data_size,
                 title: {
                   timestampTitle: `tmp_${Date.now()}.mp4`,
                   originTitle: `${g_title}.mp4`
@@ -836,10 +914,12 @@ export class DouYin extends Base {
                   Referer: 'https://www.douyin.com'
                 },
                 networkOptions: douyinCdnNetworkOptions,
-                cacheIdentity: buildDouyinMediaCacheIdentity(buildDouyinWorkMediaBaseKey(data.aweme_id, 'video:0'))
+                cacheIdentity: videoIdentity
               },
               {
-                message_id: this.e.messageId
+                message_id: this.e.messageId,
+                forceH264: true,
+                sourceIsByteVC1: isDouyinHevcSource(selectedVideo)
               }
             )
           }
@@ -849,6 +929,8 @@ export class DouYin extends Base {
       }
 
       case 'user_dynamic': {
+        if (!sendContent.includes('info')) return true
+
         const rawData = await this.amagi.douyin.fetcher.fetchUserVideoList({
           sec_uid: data.sec_uid,
           typeMode: 'strict'
@@ -861,14 +943,14 @@ export class DouYin extends Base {
         const user = userProfileData.data.user
 
         // 转换视频列表数据
-        const videos: UserVideoListData['videos'] = rawData.data.aweme_list.map((aweme, index) => {
-          const isVideo = aweme.aweme_type === 0 || aweme.media_type === 0
+        const displayVideos: UserVideoListData['videos'] = await Promise.all(rawData.data.aweme_list.slice(0, 16).map(async (aweme, index) => {
+          const isVideo = isDouyinVideoWorkType(aweme.aweme_type) || aweme.media_type === 0
 
           return {
             aweme_id: aweme.aweme_id,
             is_top: aweme.is_top === 1,
             title: aweme.desc || aweme.item_title || '无标题',
-            cover: aweme.video.cover.url_list[0],
+            cover: await getWorkCoverUrl(getWorkTypeInfo(aweme), aweme),
             duration: aweme.video?.duration || 0,
             create_time: aweme.create_time,
             statistics: {
@@ -886,18 +968,17 @@ export class DouYin extends Base {
               }
               : undefined
           }
-        })
+        }))
 
-        const displayVideos = videos.slice(0, 16)
         const timeoutSeconds = 120
 
         // 渲染视频列表页面
         const img = await Render(this.e, 'douyin/user_profile', {
           user: {
-            head_image: user.cover_and_head_image_info.profile_cover_list.length > 0 ? user.cover_and_head_image_info.profile_cover_list[0].cover_url?.url_list[0] || null : null,
+            head_image: await resolveDouyinImageForRender(user.cover_and_head_image_info.profile_cover_list[0]?.cover_url?.url_list ?? []) ?? null,
             nickname: user.nickname,
             short_id: user.unique_id === '' ? user.short_id : user.unique_id,
-            avatar: user.avatar_larger?.url_list?.[0] || user.avatar_thumb?.url_list?.[0] || '',
+            avatar: await resolveDouyinImageForRender(getDouyinAvatarCandidates(user.avatar_larger, user.avatar_thumb)) ?? '',
             signature: user.signature,
             follower_count: user.follower_count,
             following_count: user.following_count,
@@ -960,48 +1041,63 @@ export class DouYin extends Base {
         return true
       }
       case 'music_work': {
+        const needsInfo = sendContent.includes('info')
+        const needsVideo = sendContent.includes('video')
+        if (!needsInfo && !needsVideo) return true
+
         const MusicData = await this.amagi.douyin.fetcher.fetchMusicInfo({
           music_id: data.music_id,
           typeMode: 'strict'
         })
-        const sec_uid = MusicData.data.music_info.sec_uid
-        const UserData = await this.amagi.douyin.fetcher.fetchUserProfile({ sec_uid, typeMode: 'strict' })
-        // if (UserData.data.status_code === 2) {
-        //   const new_UserData.data = await getDouyinData('搜索数据', Config.cookies.douyin, { query: data.music_info.author })
-        //   if (new_UserData.data.data[0].type === 4 && new_UserData.data.data[0].card_unique_name === 'user') {
-        //     UserData.data = { user: new_UserData.data.data[0].user_list[0].user_info }
-        //   }
-        //   const search_data = new_UserData.data
-        // }
-        if (!MusicData.data.music_info.play_url) {
+        const music = MusicData.data.music_info
+        const musicUrl = music.play_url?.uri
+        if (needsInfo) {
+          let user: DyUserInfo['user'] | undefined
+          const secUid = music.sec_uid?.trim()
+          if (secUid) {
+            try {
+              const profile = await this.amagi.douyin.fetcher.fetchUserProfile({ sec_uid: secUid, typeMode: 'strict' })
+              user = profile.success ? profile.data?.user : undefined
+              if (!user) logger.warn('[Douyin] 音乐人主页未返回账号资料')
+            } catch (error) {
+              logger.warn(`[Douyin] 获取音乐人账号资料失败：${error instanceof Error ? error.message : String(error)}`)
+            }
+          }
+          const author = [music.original_musician_display_name, music.owner_nickname, music.author, user?.nickname]
+            .map(name => name?.trim()).find(Boolean) ?? '未知音乐人'
+          const fans = nonnegativeMusicNumber(user?.mplatform_followers_count ?? user?.follower_count)
+          const followingCount = nonnegativeMusicNumber(user?.following_count)
+          const totalFavorited = nonnegativeMusicNumber(user?.total_favorited)
+          const userShortId = user?.unique_id?.trim() || user?.short_id?.trim()
+          const img = await Render(this.e, 'douyin/musicinfo', {
+            image_url: await resolveDouyinImageForRender(getDouyinAvatarCandidates(music.cover_hd, music.cover_large, music.cover_medium)) ?? '',
+            desc: music.title,
+            music_id: music.id.toString(),
+            create_time: Time(0),
+            user_count: Count(music.user_count),
+            duration: nonnegativeMusicNumber(music.duration),
+            is_pgc: typeof music.is_pgc === 'boolean' ? music.is_pgc : undefined,
+            material_use_count: nonnegativeMusicNumber(music.material_use_count),
+            cover_color_hsv: readCoverColorHsv(music.cover_color_hsv),
+            has_author_profile: Boolean(user?.uid || user?.sec_uid || user?.nickname || userShortId ||
+              fans !== undefined || followingCount !== undefined || totalFavorited !== undefined),
+            avater_url: await resolveDouyinImageForRender(getDouyinAvatarCandidates(music.avatar_large, user?.avatar_larger, user?.avatar_thumb)) ?? '',
+            fans,
+            following_count: followingCount,
+            total_favorited: totalFavorited,
+            user_shortid: userShortId,
+            share_url: musicUrl ?? '',
+            username: author
+          })
+          await replyRenderedImages(this.e, img)
+        }
+        if (!needsVideo) return true
+        if (!musicUrl) {
           await this.e.reply('解析错误！该音乐抖音未提供下载链接，无法下载', { reply: true })
           return true
         }
-        const img = await Render(this.e, 'douyin/musicinfo',
-          {
-            image_url: MusicData.data.music_info.cover_hd.url_list[0],
-            desc: MusicData.data.music_info.title,
-            music_id: MusicData.data.music_info.id.toString(),
-            create_time: Time(0),
-            user_count: Count(MusicData.data.music_info.user_count),
-            avater_url: MusicData.data.music_info.avatar_large?.url_list[0] || UserData.data.user.avatar_larger.url_list[0],
-            fans: UserData.data.user.mplatform_followers_count || UserData.data.user.follower_count,
-            following_count: UserData.data.user.following_count,
-            total_favorited: UserData.data.user.total_favorited,
-            user_shortid: UserData.data.user.unique_id === '' ? UserData.data.user.short_id : UserData.data.user.unique_id,
-            share_url: MusicData.data.music_info.play_url.uri,
-            username: MusicData.data.music_info?.original_musician_display_name || MusicData.data.music_info.owner_nickname === '' ? MusicData.data.music_info.author : MusicData.data.music_info.owner_nickname
-          }
-        )
-        await this.e.reply(
-          [
-            ...img,
-            `\n正在上传 ${MusicData.data.music_info.title}\n`,
-            `作曲: ${MusicData.data.music_info.original_musician_display_name || MusicData.data.music_info.owner_nickname === '' ? MusicData.data.music_info.author : MusicData.data.music_info.owner_nickname}\n`,
-            `music_id: ${MusicData.data.music_info.id}`
-          ]
-        )
-        const musicFile = await downloadFile(MusicData.data.music_info.play_url.uri, {
+        if (this.shouldSendParseTip()) await this.e.reply(`正在上传 ${music.title}`)
+        const musicFile = await downloadFile(musicUrl, {
           title: `Douyin_Music_${Date.now()}.mp3`,
           headers: this.headers
         })
@@ -1013,15 +1109,9 @@ export class DouYin extends Base {
         return true
       }
       case 'live_room_detail': {
-        const getFirstUrl = (value: any) => value?.url_list?.[0] || ''
-        const getAvatarUrl = (user: any, owner: any) => {
-          return getFirstUrl(user?.avatar_larger) ||
-            getFirstUrl(user?.avatar_large) ||
-            getFirstUrl(user?.avatar_thumb) ||
-            getFirstUrl(owner?.avatar_larger) ||
-            getFirstUrl(owner?.avatar_large) ||
-            getFirstUrl(owner?.avatar_thumb)
-        }
+        const needsInfoContent = sendContent.includes('info')
+        const needsVideoContent = sendContent.includes('video')
+        if (!needsInfoContent && !needsVideoContent) return true
 
         const directRoomId = typeof data.room_id === 'string' ? data.room_id.trim() : ''
         const isWebcastReflow = data.source === 'webcast_reflow'
@@ -1113,6 +1203,8 @@ export class DouYin extends Base {
           return true
         }
 
+        await replyPlainVideoTitle(this.e, this.plainVideoTitle, liveItem.title, user?.nickname || owner?.nickname, 'live')
+
         //@ts-ignore
         const streamExtra = liveItem.stream_url?.extra
         const resolution = streamExtra
@@ -1125,16 +1217,19 @@ export class DouYin extends Base {
           ? roomViewerDisplay
           : Count(Number(roomViewerDisplay))
 
-        if (sendContent.includes('info')) {
+        if (needsInfoContent) {
           const img = await Render(this.e, 'douyin/live', {
-            image_url: liveItem.cover?.url_list[0],
+            image_url: await resolveDouyinImageForRender(liveItem.cover?.url_list ?? []) ?? '',
             text: liveItem.title,
             partition_title: (liveContainer as any)?.partition_road_map?.partition?.title || '未知分区',
             room_id: displayRoomId,
             online_viewers: onlineViewers,
             total_viewers: liveItem.stats?.total_user_str || '刚开播无法获取',
             username: user?.nickname || owner?.nickname || '未知用户',
-            avater_url: getAvatarUrl(user, owner),
+            avater_url: await resolveDouyinImageForRender(getDouyinAvatarCandidates(
+              user?.avatar_larger, user?.avatar_large, user?.avatar_thumb,
+              owner?.avatar_larger, owner?.avatar_large, owner?.avatar_thumb
+            )) ?? '',
             fans: Count(Number(user?.follower_count ?? user?.follow_info?.follower_count ?? owner?.follow_info?.follower_count ?? 0)),
             share_url: 'https://live.douyin.com/' + displayRoomId,
             dynamicTYPE: '直播间信息',
@@ -1158,7 +1253,7 @@ export class DouYin extends Base {
           })
           await replyRenderedImages(this.e, img)
         }
-        if (sendContent.includes('video')) {
+        if (needsVideoContent) {
           const durationSeconds = normalizeDouyinLiveRecordSeconds(Config.douyin.liveRecordSeconds)
           const liveQuality = normalizeDouyinLiveQuality(Config.douyin.liveQuality)
           const recordHeaders = buildDouyinLiveRecordHeaders({
@@ -1166,6 +1261,9 @@ export class DouYin extends Base {
             cookie: Config.cookies.douyin
           })
 
+          const safeTitle = String(liveItem.title ?? '').substring(0, 50).replace(/[\\/:*?"<>|\r\n\s]/g, ' ')
+          const outputPath = Common.tempDri.video + `Douyin_Live_${displayRoomId}_${Date.now()}.mp4`
+          let stats: fs.Stats
           try {
             const stream = selectDouyinLiveStream(liveItem, liveQuality) ?? selectDouyinLiveStream(live_data, liveQuality)
             if (!stream) {
@@ -1173,9 +1271,6 @@ export class DouYin extends Base {
               return true
             }
 
-            await replyPlainVideoTitle(this.e, this.plainVideoTitle, liveItem.title, user?.nickname || owner?.nickname, 'live')
-            const safeTitle = String(liveItem.title ?? '').substring(0, 50).replace(/[\\/:*?"<>|\r\n\s]/g, ' ')
-            const outputPath = Common.tempDri.video + `Douyin_Live_${displayRoomId}_${Date.now()}.mp4`
             await this.e.reply(`开始录制抖音直播片段，时长 ${durationSeconds} 秒，清晰度 ${stream.quality}。`)
             const success = await recordDouyinLiveStream({
               streamUrl: stream.url,
@@ -1188,18 +1283,24 @@ export class DouYin extends Base {
               await this.e.reply('抖音直播片段录制失败，请稍后再试。')
               return true
             }
-
-            const stats = fs.statSync(outputPath)
-            const fileSizeInMB = Number((stats.size / (1024 * 1024)).toFixed(2))
-            await uploadFile(this.e, {
-              filepath: outputPath,
-              totalBytes: fileSizeInMB,
-              originTitle: `抖音直播_${safeTitle || displayRoomId}`
-            }, '')
+            stats = fs.statSync(outputPath)
           } catch (error) {
             logger.warn(`[Douyin] 直播片段录制失败: ${error instanceof Error ? error.message : String(error)}`)
             await this.e.reply('抖音直播片段录制失败，请稍后再试。')
+            return true
           }
+
+          const fileSizeInMB = Number((stats.size / (1024 * 1024)).toFixed(2))
+          if (Config.upload.usefilelimit && !Config.upload.compress && stats.size > Number(Config.upload.filelimit) * 1024 * 1024) {
+            await Common.removeFile(outputPath, true)
+            await this.e.reply(`直播片段大小为 ${fileSizeInMB} MB，超过上传上限 ${Config.upload.filelimit} MB，已跳过上传。`)
+            return true
+          }
+          await uploadFile(this.e, {
+            filepath: outputPath,
+            totalBytes: fileSizeInMB,
+            originTitle: `抖音直播_${safeTitle || displayRoomId}`
+          }, '')
         }
         return true
       }
@@ -1240,7 +1341,7 @@ export const douyinProcessVideos = (videos: dyVideo[], videoQuality: string, max
   const videosByQuality = new Map<string, dyVideo[]>()
 
   mp4Videos.forEach(video => {
-    const quality = getQualityLevel(video.gear_name)
+    const quality = getQualityLevel(video.gear_name ?? '')
     if (!videosByQuality.has(quality)) {
       videosByQuality.set(quality, [])
     }
@@ -1249,7 +1350,8 @@ export const douyinProcessVideos = (videos: dyVideo[], videoQuality: string, max
 
   // 对每个画质组内的视频按文件大小排序（大的在前）
   videosByQuality.forEach((videos) => {
-    videos.sort((a, b) => b.play_addr.data_size - a.play_addr.data_size)
+    videos.sort((a, b) => Number(isDouyinHevcSource(a)) - Number(isDouyinHevcSource(b)) ||
+      b.play_addr.data_size - a.play_addr.data_size)
   })
 
   // 如果是自动模式

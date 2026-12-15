@@ -4,8 +4,32 @@ const { appConfigSchema } = await import('../src/module/config/app.schema')
 const { summaryParseConfigSchema } = await import('../src/module/config/summaryParse.schema')
 const { detailedSummaryParseConfigSchema } = await import('../src/module/config/detailedSummaryParse.schema')
 const { transcriptOriginalConfigSchema } = await import('../src/module/config/transcriptOriginal.schema')
+const { $eq } = await import('../src/module/config/schema')
 
 describe('app render settings schema', () => {
+  it('disables Live Photo settings only in video-only mode', () => {
+    for (const key of ['livePhotoSystem', 'livePhotoTip']) {
+      expect(appConfigSchema.fields.find(field => 'key' in field && field.key === key)).toMatchObject({
+        type: key === 'livePhotoTip' ? 'switch' : 'radio',
+        disabled: $eq('livePhotoMode', 'video_only')
+      })
+    }
+  })
+
+  it('marks AI keywords and push schedules as requiring restart', async () => {
+    for (const schema of [summaryParseConfigSchema, detailedSummaryParseConfigSchema, transcriptOriginalConfigSchema]) {
+      expect(schema.fields.find(field => 'key' in field && field.key === 'keywords')).toMatchObject({
+        description: expect.stringContaining('修改后需重启')
+      })
+    }
+    const { bilibiliConfigSchema } = await import('../src/module/config/bilibili.schema')
+    const { douyinConfigSchema } = await import('../src/module/config/douyin.schema')
+    for (const schema of [bilibiliConfigSchema, douyinConfigSchema]) {
+      expect(schema.fields.find(field => 'key' in field && field.key === 'push.cron')).toMatchObject({
+        description: expect.stringContaining('修改后需重启')
+      })
+    }
+  })
   it('keeps smart pagination controls in app schema and removes summary parse fields from that module', () => {
     const appKeys = appConfigSchema.fields.map(field => 'key' in field ? field.key : '')
 
@@ -27,6 +51,7 @@ describe('app render settings schema', () => {
     const { bilibiliConfigSchema } = await import('../src/module/config/bilibili.schema')
     const bilibiliKeys = bilibiliConfigSchema.fields.map(field => 'key' in field ? field.key : '')
 
+    expect(bilibiliKeys).toContain('sendDynamicInfoCard')
     expect(bilibiliKeys).toContain('push.riskCooldownEnabled')
     expect(bilibiliKeys).toContain('push.riskCooldownMs')
   })

@@ -24,11 +24,13 @@ export interface KuaishouCommentProps extends BaseComponentProps {
     ImageLength?: number
     /** 分享链接 */
     share_url: string
+    AuthorAvatar?: string
     /** 评论数据 */
     CommentsData: KuaishouCommentItem[]
   }
   /** 预生成的二维码数据URL */
   qrCodeDataUrl: string
+  qrAvatarDataUrl?: string
 }
 
 /**
@@ -65,6 +67,7 @@ export interface KuaishouCommentItem {
 export interface KuaishouQRCodeSectionProps {
   /** 二维码数据URL */
   qrCodeDataUrl: string
+  qrAvatarDataUrl?: string
   /** 作品类型 */
   type: string
   /** 图片数量 */

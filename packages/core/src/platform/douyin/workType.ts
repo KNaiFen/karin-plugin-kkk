@@ -7,6 +7,7 @@
  * 抖音作品主类型
  */
 import { normalizeDouyinArticleContent } from './articleContent'
+import { resolveDouyinImageForRender } from './image'
 
 export enum DouyinWorkMainType {
   /** 视频作品 */
@@ -96,6 +97,9 @@ export function getWorkTypeFromUrl(url: string): DouyinWorkMainType {
   return DouyinWorkMainType.UNKNOWN
 }
 
+export const isDouyinVideoWorkType = (awemeType?: number): boolean =>
+  awemeType === 0 || awemeType === 4 || awemeType === 55 || awemeType === 61
+
 /**
  * 从作品数据判断详细类型信息
  */
@@ -137,7 +141,7 @@ export function getWorkTypeInfo(data: {
   }
 
   // 图文类型（有 images 数组）
-  if (data.images && data.images.length > 0) {
+  if (!isDouyinVideoWorkType(data.aweme_type) && data.images && data.images.length > 0) {
     const subType = data.is_slides === true 
       ? DouyinImageSubType.COLLECTION 
       : DouyinImageSubType.GALLERY
@@ -171,42 +175,52 @@ export function getWorkTypeInfo(data: {
 /**
  * 获取作品封面 URL
  */
-export function getWorkCoverUrl(
+export function getWorkCoverCandidates(
   workTypeInfo: DouyinWorkTypeInfo,
-  data: {
+  data: Record<string, unknown> & {
     video?: {
       animated_cover?: { url_list: string[] }
+      dynamic_cover?: { url_list: string[] }
+      origin_cover?: { url_list: string[] }
       cover_original_scale?: { url_list: string[] }
       cover?: { url_list: string[] }
     }
-    images?: Array<{ url_list: string[] }>
+    images?: Array<{ url_list: string[] }> | null
     article_info?: {
       article_content?: string
     }
   }
-): string {
+): string[] {
   // 视频封面
   if (workTypeInfo.isVideo && data.video) {
-    return (
-      data.video.animated_cover?.url_list[0] ??
-      data.video.cover_original_scale?.url_list[0] ??
-      data.video.cover?.url_list[0] ??
-      ''
-    )
+    return [
+      ...data.video.animated_cover?.url_list ?? [],
+      ...data.video.dynamic_cover?.url_list ?? [],
+      ...data.video.cover_original_scale?.url_list ?? [],
+      ...data.video.cover?.url_list ?? [],
+      ...data.video.origin_cover?.url_list ?? []
+    ]
   }
 
   // 图文封面
   if (workTypeInfo.isImage && data.images && data.images.length > 0) {
-    return data.images[0].url_list[0] ?? ''
+    return data.images[0].url_list
   }
 
   // 文章封面
   if (workTypeInfo.isArticle) {
-    return normalizeDouyinArticleContent(data as Record<string, any>).coverUrl
+    const article = normalizeDouyinArticleContent(data)
+    return [article.coverUrl, article.images[0]?.origin_image_url, ...data.video?.origin_cover?.url_list ?? []].filter(Boolean)
   }
 
-  return ''
+  return []
 }
+
+export const getWorkCoverUrl = async (...args: Parameters<typeof getWorkCoverCandidates>): Promise<string> =>
+  (await resolveDouyinImageForRender(getWorkCoverCandidates(...args))) ?? ''
+
+export const isDouyinHevcSource = (source?: { is_bytevc1?: number, is_h265?: number }): boolean =>
+  source?.is_bytevc1 === 1 || source?.is_h265 === 1
 
 /**
  * 获取作品类型的显示名称
@@ -235,6 +249,19 @@ export function needsSpecialImageProcessing(
 
 const ABSOLUTE_URL_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//i
 const DOUYIN_WRAPPED_VIDEO_PATH_PATTERN = /^\/aweme\/v1\/play(?:wm)?\/?$/i
+
+export const parseDouyinPlayUrl = (message: string): URL | null => {
+  for (const candidate of message.match(/https?:\/\/[^\s]+/ig) ?? []) {
+    if (!URL.canParse(candidate)) continue
+    const url = new URL(candidate)
+    if ((url.protocol === 'http:' || url.protocol === 'https:') &&
+      url.hostname === 'aweme.snssdk.com' && DOUYIN_WRAPPED_VIDEO_PATH_PATTERN.test(url.pathname)) {
+      return url
+    }
+  }
+
+  return null
+}
 
 const toTrimmedString = (value: unknown): string => {
   return typeof value === 'string' ? value.trim() : ''

@@ -1,5 +1,6 @@
 import { components } from 'node-karin'
 
+import { XIAOHONGSHU_SUB_COMMENT_RANGE } from '@/module/config/xiaohongshu.schema'
 import { normalizePlainTitleReplyConfig } from '@/module/utils/PlainTitleReply'
 import { type ConfigType } from '@/types'
 
@@ -127,6 +128,13 @@ export const XiaohongshuWeb = (all: ConfigType) => {
               defaultValue: all.xiaohongshu.numcomment.toString(),
               rules: [{ min: 1 }],
               isDisabled: !all.xiaohongshu.sendContent.some(content => content === 'comment') || !all.xiaohongshu.switch
+            }),
+            components.input.number('subCommentCount', {
+              label: '每条评论的子评论数量',
+              description: '0 仅展示原有预览，不额外请求；1–50 按需补拉。',
+              defaultValue: String(all.xiaohongshu.subCommentCount ?? 0),
+              rules: [{ ...XIAOHONGSHU_SUB_COMMENT_RANGE, regex: '^(?:[0-9]|[1-4][0-9]|50)$', error: '请输入 0 到 50 的整数' }],
+              isDisabled: !all.xiaohongshu.sendContent.includes('comment') || !all.xiaohongshu.switch
             })
           ]
         })

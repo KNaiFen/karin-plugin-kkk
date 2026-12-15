@@ -8,3 +8,4 @@
 export * from './parse'
 export * from './react'
 export * from './types'
+export * from './unicodeEmoji'

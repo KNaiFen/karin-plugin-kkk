@@ -4,7 +4,7 @@
 import os from 'node:os'
 
 import type { SectionSchema } from './schema'
-import { $ne, $not, $var } from './schema'
+import { $eq, $ne, $not, $var } from './schema'
 
 export const appConfigSchema: SectionSchema = {
   key: 'app',
@@ -63,6 +63,7 @@ export const appConfigSchema: SectionSchema = {
       key: 'Theme',
       type: 'radio',
       label: '渲染图片的主题色',
+      description: '注：外链通用卡片固定使用浅色主题',
       orientation: 'horizontal',
       options: [
         { label: '自动', value: 0, description: '06:00-18:00为浅色，18:00-06:00为深色' },
@@ -157,12 +158,19 @@ export const appConfigSchema: SectionSchema = {
       ]
     },
     {
+      key: 'livePhotoTip',
+      type: 'switch',
+      label: '发送实况图保存提示',
+      description: '生成实况图时，是否在合集中附带保存提示图',
+      disabled: $eq('livePhotoMode', 'video_only')
+    },
+    {
       key: 'livePhotoSystem',
       type: 'radio',
       label: 'Live Photo 静态图兼容系统',
       description: '当解析到作品/动态包含 Live Photo 时，合并转发里发送的 Live Photo 静态图按所选系统生成。推荐 OPPO，兼容性最广',
       orientation: 'horizontal',
-      disabled: $ne('livePhotoMode', 'livephoto_only'),
+      disabled: $eq('livePhotoMode', 'video_only'),
       options: [
         { label: 'Google', value: 'google', description: 'Google Motion Photo 格式' },
         { label: '小米（HyperOS）', value: 'xiaomi', description: '兼容小米（任何版本）和 Google，但无法被 OPPO 识别' },

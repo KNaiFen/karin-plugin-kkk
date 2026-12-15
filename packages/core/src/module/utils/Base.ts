@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -10,17 +11,23 @@ import {
   buildSharedCachePath,
   type CacheIdentity,
   normalizeSharedCacheExtension } from '@/module/utils/sharedCache'
+import { orderBilibiliCdnCandidates } from '@/platform/bilibili/cdn'
+import { downloadBilibiliCdnSegments } from '@/platform/bilibili/cdn-transfer'
 import type { pushlistConfig } from '@/types/config/pushlist'
 
 import { amagiClient, reloadAmagiConfig } from './amagiClient'
 import { Common } from './Common'
-import { compressVideo, getMediaDuration } from './FFmpeg'
+import { formatDeliveryError, isAmbiguousDeliveryTimeoutError, isConfirmedDeliveryRejection } from './DeliveryError'
+import { compressVideo, getMediaDuration, getVideoCodecName, transcodeVideoToH264 } from './FFmpeg'
 import { recordLongTaskCompletionAnchor } from './LongTaskCompletionNotify'
 import { BASE_HEADERS as baseHeaders } from './Network/constants'
-import { extractTotalBytesFromHeaders } from './Network/helpers'
+import { extractTotalBytesFromHeaders, isDownloadDiskError } from './Network/helpers'
 import { Network as Networks } from './Network/Network'
+import { normalizeAxiosProxy } from './RequestConfig'
 
 type uploadFileOptions = {
+  forceH264?: boolean
+  sourceIsByteVC1?: boolean
   /** 是否使用群文件上传 */
   useGroupFile?: boolean
   /** 消息ID，如果有，则将使用该消息ID制作回复元素 */
@@ -63,6 +70,7 @@ type downloadFileOptions = {
   networkOptions?: Pick<AxiosRequestConfig, 'httpAgent' | 'httpsAgent' | 'proxy'>
   /** 稳定共享缓存身份 */
   cacheIdentity?: CacheIdentity
+  bilibiliCdn?: boolean
 }
 
 type SharedDownloadResult = {
@@ -135,6 +143,7 @@ export type downLoadFileOptions = {
   networkOptions?: Pick<AxiosRequestConfig, 'httpAgent' | 'httpsAgent' | 'proxy'>
   /** 稳定共享缓存身份 */
   cacheIdentity?: CacheIdentity
+  bilibiliCdn?: boolean
 }
 
 /**
@@ -167,47 +176,9 @@ const QQNT_VIDEO_SEND_TIMEOUT_SIGNATURES = [
   'NodeIKernelMsgListener/onMsgInfoListUpdate',
   'Timeout: NTEvent'
 ] as const
-const QQNT_VIDEO_SEND_TIMEOUT_RETCODE_PATTERN = /\bretcode["']?\s*:\s*1200\b/
-
-const collectErrorMessageChain = (error: unknown): string[] => {
-  const messages: string[] = []
-  const seen = new Set<unknown>()
-  let current: unknown = error
-
-  while (current && !seen.has(current)) {
-    seen.add(current)
-
-    if (current instanceof Error) {
-      if (current.message) {
-        messages.push(current.message)
-      }
-      current = (current as Error & { cause?: unknown }).cause
-      continue
-    }
-
-    if (typeof current === 'object') {
-      const candidate = current as { message?: unknown, cause?: unknown, retcode?: unknown }
-      if (typeof candidate.message === 'string' && candidate.message) {
-        messages.push(candidate.message)
-      }
-      if (candidate.retcode === 1200 || candidate.retcode === '1200') {
-        messages.push('retcode: 1200')
-      }
-      current = candidate.cause
-      continue
-    }
-
-    messages.push(String(current))
-    break
-  }
-
-  return messages
-}
-
 const isQqNtVideoSendTimeoutError = (error: unknown): boolean => {
-  const message = collectErrorMessageChain(error).join('\n')
-  return message.length > 0 &&
-    QQNT_VIDEO_SEND_TIMEOUT_RETCODE_PATTERN.test(message) &&
+  const message = formatDeliveryError(error)
+  return /\bretcode["']?\s*[:=]\s*1200\b/.test(message) &&
     QQNT_VIDEO_SEND_TIMEOUT_SIGNATURES.every(signature => message.includes(signature))
 }
 
@@ -338,8 +309,8 @@ export const Count = (count: number): string => {
  * @returns
  */
 export const uploadFile = async (event: Message, file: fileInfo, videoUrl: string, options?: uploadFileOptions): Promise<boolean> => {
-  let sendStatus: boolean = true
-  let File: string
+  const originalFilepath = file.filepath
+  let filePath = originalFilepath
   let newFileSize = file.totalBytes
   let selfId: string
   let contact: Contact
@@ -354,22 +325,30 @@ export const uploadFile = async (event: Message, file: fileInfo, videoUrl: strin
 
   // 判断是否需要压缩后再上传
   if (Config.upload.compress && (file.totalBytes > Config.upload.compresstrigger)) {
-    const originalFilepath = file.filepath
     const Duration = await getMediaDuration(file.filepath)
-    logger.warn(logger.yellow(`视频大小 (${file.totalBytes} MB) 触发压缩条件（设定值：${Config.upload.compresstrigger} MB），正在进行压缩至${Config.upload.compressvalue} MB...`))
-    const message = [
-      segment.text(`视频大小 (${file.totalBytes} MB) 触发压缩条件（设定值：${Config.upload.compresstrigger} MB），正在进行压缩至${Config.upload.compressvalue} MB...`),
-      options?.message_id ? segment.reply(options.message_id) : segment.text('')
-    ]
-
-    const msg1 = await karin.sendMsg(selfId, contact, message)
+    const startTip = `视频大小 (${file.totalBytes} MB) 触发压缩条件（设定值：${Config.upload.compresstrigger} MB），正在进行压缩至${Config.upload.compressvalue} MB...`
+    logger.warn(logger.yellow(startTip))
+    const showCompressionTips = !options?.active && Config.app.parseTip &&
+      !(event as Message & { __kkkSuppressUploadTips?: boolean })?.__kkkSuppressUploadTips
+    const sendCompressionTip = async (text: string, replyId?: string) => {
+      if (!showCompressionTips) return
+      try {
+        return await karin.sendMsg(selfId, contact, [
+          segment.text(text),
+          ...(replyId ? [segment.reply(replyId)] : [])
+        ])
+      } catch (error) {
+        logger.warn(`发送视频压缩提示失败: ${String(error)}`)
+      }
+    }
+    const startMessage = await sendCompressionTip(startTip, options?.message_id)
     // 计算目标视频码率：总预算来自压缩后的目标大小，预留音频和封装开销。
     const targetTotalBitrate = Common.calculateBitrate(Config.upload.compressvalue, Duration)
     const audioBitrate = Math.min(96, Math.max(32, Math.floor(targetTotalBitrate * 0.1)))
     const targetBitrate = Math.max(32, Math.floor((targetTotalBitrate - audioBitrate) * 0.92))
     // 执行压缩
     const startTime = Date.now()
-    const outputPath = `${Common.tempDri.video}tmp_${Date.now()}.mp4`
+    const outputPath = `${Common.tempDri.video}tmp_${randomUUID()}.mp4`
     let compressed = false
     let compressError: unknown
     try {
@@ -379,7 +358,8 @@ export const uploadFile = async (event: Message, file: fileInfo, videoUrl: strin
         targetBitrate,
         audioBitrate,
         encodePreset: Config.upload.compressPreset,
-        customEncodeArgs: Config.upload.compressCustomArgs
+        customEncodeArgs: Config.upload.compressCustomArgs,
+        ...(options?.forceH264 && { removeSource: false, compatibleOutput: true })
       })
     } catch (error) {
       compressError = error
@@ -388,96 +368,84 @@ export const uploadFile = async (event: Message, file: fileInfo, videoUrl: strin
 
     if (compressed && fs.existsSync(outputPath)) {
       try {
-        file.filepath = outputPath
-        const endTime = Date.now()
         // 再次检查大小
-        newFileSize = await Common.getVideoFileSize(file.filepath)
+        newFileSize = await Common.getVideoFileSize(outputPath)
+        filePath = outputPath
         logger.debug(`原始视频大小为: ${file.totalBytes.toFixed(1)} MB, ${logger.green(`经 FFmpeg 压缩后最终视频大小为: ${newFileSize.toFixed(1)} MB`)}`)
-
-        const message2 = [
-          segment.text(`压缩后最终视频大小为: ${newFileSize.toFixed(1)} MB，压缩耗时：${((endTime - startTime) / 1000).toFixed(1)} 秒`),
-          segment.reply(msg1.messageId)
-        ]
-        await karin.sendMsg(selfId, contact, message2)
       } catch (error) {
         compressError = error
-        file.filepath = originalFilepath
         newFileSize = file.totalBytes
         logger.error(`视频压缩结果不可用，已回退上传原文件: ${error instanceof Error ? error.message : String(error)}`)
       }
     } else {
-      file.filepath = originalFilepath
       newFileSize = file.totalBytes
       logger.error(`视频压缩失败，已回退上传原文件: ${compressError instanceof Error ? compressError.message : String(compressError ?? 'FFmpeg 未生成输出文件')}`)
     }
 
-    if (file.filepath === originalFilepath) {
+    if (filePath === originalFilepath) {
       if (outputPath !== originalFilepath && fs.existsSync(outputPath)) {
         await Common.removeFile(outputPath, true)
       }
-      const fallbackMessage: any[] = [
-        segment.text('视频压缩失败，已回退上传原文件。')
-      ]
-      if (msg1.messageId) {
-        fallbackMessage.push(segment.reply(msg1.messageId))
-      }
-      try {
-        await karin.sendMsg(selfId, contact, fallbackMessage)
-      } catch (error) {
-        logger.warn(`发送压缩失败回退提示失败: ${error instanceof Error ? error.message : String(error)}`)
+      await sendCompressionTip('视频压缩失败，已回退上传原文件。', startMessage?.messageId)
+    } else {
+      await sendCompressionTip(
+        `压缩后最终视频大小为: ${newFileSize.toFixed(1)} MB，压缩耗时：${((Date.now() - startTime) / 1000).toFixed(1)} 秒`,
+        startMessage?.messageId
+      )
+    }
+  } else if (options?.forceH264) {
+    const codec = await getVideoCodecName(originalFilepath)
+    if (codec ? codec !== 'h264' : options.sourceIsByteVC1) {
+      const outputPath = `${Common.tempDri.video}tmp_${randomUUID()}.mp4`
+      if (await transcodeVideoToH264({ inputPath: originalFilepath, outputPath })) {
+        newFileSize = await Common.getVideoFileSize(outputPath)
+        filePath = outputPath
       }
     }
   }
 
-  // 判断是否使用群文件上传
-  if (options) {
-    options.useGroupFile = Config.upload.usegroupfile && (newFileSize > Config.upload.groupfilevalue)
-  }
-
-  if (Config.upload.videoSendMode === 'base64' && !options?.useGroupFile) {
-    const videoBuffer = fs.readFileSync(file.filepath)
-    File = `base64://${videoBuffer.toString('base64')}`
-    logger.mark(`已开启视频文件 base64转换 正在进行${logger.yellow('base64转换中')}...`)
-  } else File = options?.useGroupFile ? file.filepath : `file://${file.filepath}`
-
-  try {
-    // 是主动消息
-    if (options?.active) {
-      if (options.useGroupFile) { // 是群文件
-        const bot = karin.getBot(String(options.activeOption?.uin))!
-        logger.mark(`${logger.blue('主动消息:')} 视频大小: ${newFileSize.toFixed(1)}MB 正在通过${logger.yellow('bot.uploadFile')}回复...`)
-        await bot.uploadFile(contact, File, file.originTitle ? `${file.originTitle}.mp4` : `${File.split('/').pop()}`)
-      } else { // 不是群文件
-        logger.mark(`${logger.blue('主动消息:')} 视频大小: ${newFileSize.toFixed(1)}MB 正在通过${logger.yellow('karin.sendMsg')}回复...`)
-        const status = await karin.sendMsg(selfId, contact, [segment.video(File)])
-        status.messageId ? sendStatus = true : sendStatus = false
-      }
-    } else { // 不是主动消息
-      if (options?.useGroupFile) { // 是文件
-        logger.mark(`${logger.blue('被动消息:')} 视频大小: ${newFileSize.toFixed(1)}MB 正在通过${logger.yellow('e.bot.uploadFile')}回复...`)
-        await event.bot.uploadFile(event.contact, File, file.originTitle ? `${file.originTitle}.mp4` : `${File.split('/').pop()}`)
-      } else { // 不是文件
-        logger.mark(`${logger.blue('被动消息:')} 视频大小: ${newFileSize.toFixed(1)}MB 正在通过${logger.yellow('e.reply')}回复...`)
-        const status = await event.reply(segment.video(File) || videoUrl)
-        recordLongTaskCompletionAnchor(event, status)
-        status.messageId ? sendStatus = true : sendStatus = false
-      }
-    }
-    return sendStatus
-  } catch (error) {
-    if (isQqNtVideoSendTimeoutError(error)) {
-      logger.warn(`视频发送回执超时，按疑似已发送处理: ${error instanceof Error ? error.message : String(error)}`)
+  const send = async () => {
+    const useGroupFile = options && Config.upload.usegroupfile && newFileSize > Config.upload.groupfilevalue
+    const fileRef = useGroupFile
+      ? filePath
+      : Config.upload.videoSendMode === 'base64'
+        ? `base64://${fs.readFileSync(filePath).toString('base64')}`
+        : `file://${filePath}`
+    if (useGroupFile) {
+      const bot = options?.active ? karin.getBot(selfId)! : event.bot
+      logger.mark(`视频大小: ${newFileSize.toFixed(1)}MB，正在上传群文件`)
+      await bot.uploadFile(contact, fileRef, file.originTitle ? `${file.originTitle}.mp4` : path.basename(filePath))
       return true
     }
-    if (options && options.active === false) {
-      await event.reply('视频文件上传失败' + JSON.stringify(error, null, 2))
+    const status = options?.active
+      ? await karin.sendMsg(selfId, contact, [segment.video(fileRef)])
+      : await event.reply(segment.video(fileRef) || videoUrl)
+    if (!options?.active) recordLongTaskCompletionAnchor(event, status)
+    return Boolean(status?.messageId)
+  }
+
+  try {
+    try {
+      return await send()
+    } catch (error) {
+      if (!options?.forceH264 || filePath === originalFilepath || !isConfirmedDeliveryRejection(error)) throw error
+      logger.warn('适配器已拒绝兼容视频，改发原文件')
+      await Common.removeFile(filePath, true)
+      filePath = originalFilepath
+      newFileSize = file.totalBytes
+      return await send()
+    }
+  } catch (error) {
+    if (options?.forceH264 ? isAmbiguousDeliveryTimeoutError(error) : isQqNtVideoSendTimeoutError(error)) {
+      logger.warn(`视频发送回执超时，按疑似已发送处理: ${error instanceof Error ? error.message : String(error)}`)
+      return true
     }
     logger.error('视频文件上传错误,' + String(error))
     throw error // 重新抛出错误，让 wrapWithErrorHandler 能够捕获
   } finally {
-    const filePath = file.filepath
-    Common.registerVideoPreview(filePath, Config.app.removeCache, 30 * 60 * 1000)
-    logger.mark(`临时预览地址：http://localhost:${process.env.HTTP_PORT!}/api/kkk/video/${encodeURIComponent(filePath.split('/').pop() ?? '')}`)
+    if (options?.forceH264 && filePath !== originalFilepath) await Common.removeFile(originalFilepath)
+    const previewInfo = Common.registerVideoPreview(filePath, Config.app.removeCache, 30 * 60 * 1000)
+    logger.mark(`临时预览地址：http://localhost:${process.env.HTTP_PORT!}/api/kkk/video/${previewInfo.token}`)
     Config.app.removeCache && logger.info(`文件 ${filePath} 将在 30 分钟后删除`)
     setTimeout(async () => {
       const removed = await Common.removeFile(filePath)
@@ -534,11 +502,12 @@ export const downloadVideo = async (event: Message, downloadOpt: downloadFileOpt
           url,
           headers: downloadOpt.headers ?? baseHeaders,
           networkOptions: downloadOpt.networkOptions
-        }).getHeaders()
+        }).getHeaders(downloadOpt.bilibiliCdn)
         selectedVideoUrl = url
         selectedUrlIndex = index
         break
       } catch (error) {
+        if (isDownloadDiskError(error)) throw error
         if (index >= urlCandidates.length - 1) {
           if (isDouyinWrappedVideoDownloadUrl(url)) {
             skippedWrappedDouyinPreflight = true
@@ -583,7 +552,8 @@ export const downloadVideo = async (event: Message, downloadOpt: downloadFileOpt
     backupUrls: urlCandidates.slice(selectedUrlIndex + 1),
     maxRetries: downloadOpt.maxRetries,
     networkOptions: downloadOpt.networkOptions,
-    cacheIdentity: downloadOpt.cacheIdentity
+    cacheIdentity: downloadOpt.cacheIdentity,
+    bilibiliCdn: downloadOpt.bilibiliCdn
   })
   res = { ...res, ...downloadOpt.title }
   // 将下载的文件大小转换为MB并保留两位小数
@@ -655,6 +625,10 @@ export const downloadFile = async (videoUrl: string, opt: downLoadFileOptions): 
   // 从配置中读取限速设置
   const uploadConfig = Config.upload
   const downloadTargetPath = stableCachePath ?? filepath
+  const networkOptions = {
+    ...opt.networkOptions,
+    proxy: opt.networkOptions?.proxy ?? normalizeAxiosProxy(Config.request?.proxy)
+  }
   const throttleConfig = {
     enabled: uploadConfig.downloadThrottle ?? false,
     maxSpeed: (uploadConfig.downloadMaxSpeed ?? 10) * 1024 * 1024, // MB/s -> bytes/s
@@ -662,16 +636,16 @@ export const downloadFile = async (videoUrl: string, opt: downLoadFileOptions): 
     minSpeed: (uploadConfig.downloadMinSpeed ?? 1) * 1024 * 1024 // MB/s -> bytes/s
   }
 
-  const downloadSingleUrl = async (url: string) => {
+  const downloadSingleUrl = async (url: string, target: string) => {
     // 使用 networks 类进行文件下载，并通过回调函数实时更新下载进度
     const { filepath: savedFilepath, totalBytes } = await new Networks({
       url,
       headers: opt.headers ?? baseHeaders,
-      filepath: downloadTargetPath,
+      filepath: target,
       timeout: 60000, // 增加超时时间
       maxRetries: opt.maxRetries ?? 3, // 增加重试次数
       throttle: throttleConfig,
-      networkOptions: opt.networkOptions
+      networkOptions
     }).downloadStream((downloadedBytes, totalBytes) => {
       if (!process.stdout.isTTY) return
 
@@ -717,10 +691,36 @@ export const downloadFile = async (videoUrl: string, opt: downLoadFileOptions): 
   }
 
   const downloadTask = (async (): Promise<SharedDownloadResult> => {
-    for (const [index, url] of urlCandidates.entries()) {
+    const cdnOptions = { headers: opt.headers ?? baseHeaders, ...networkOptions }
+    const candidates = opt.bilibiliCdn
+      ? await orderBilibiliCdnCandidates(urlCandidates, cdnOptions, throttleConfig.enabled)
+      : urlCandidates.map(url => ({ url }))
+    for (const [index, candidate] of candidates.entries()) {
+      const temporaryPath = stableCachePath || opt.bilibiliCdn ? `${downloadTargetPath}.part-${randomUUID()}` : downloadTargetPath
       try {
-        return await downloadSingleUrl(url)
+        const segmentedBytes = opt.bilibiliCdn
+          ? await downloadBilibiliCdnSegments(candidate, temporaryPath, cdnOptions, throttleConfig.enabled)
+          : undefined
+        const result = segmentedBytes === undefined
+          ? await downloadSingleUrl(candidate.url, temporaryPath)
+          : { filepath: temporaryPath, totalBytes: segmentedBytes }
+        if (temporaryPath !== downloadTargetPath) {
+          const actual = (await fs.promises.stat(temporaryPath)).size
+          if (actual <= 0 || actual !== result.totalBytes) throw new Error('文件下载不完整，未发布缓存')
+          await fs.promises.rename(temporaryPath, downloadTargetPath)
+          return { filepath: downloadTargetPath, totalBytes: actual }
+        }
+        return result
       } catch (error) {
+        const diskError = isDownloadDiskError(error)
+        if (temporaryPath !== downloadTargetPath) {
+          try {
+            await removePartialDownloadFile(temporaryPath)
+          } catch (cleanupError) {
+            if (!diskError) throw cleanupError
+          }
+        }
+        if (diskError) throw error
         // 检查是否为网络环境变化或服务器风控导致的错误
         const errorMessage = error instanceof Error ? error.message : String(error)
         const isNetworkChangeError = /ECONNRESET|ETIMEDOUT|ECONNABORTED|aborted|timeout|network|连接被重置|连接超时|连接中止/i.test(errorMessage)
@@ -735,12 +735,12 @@ export const downloadFile = async (videoUrl: string, opt: downLoadFileOptions): 
           }
         }
 
-        if (index >= urlCandidates.length - 1) {
+        if (index >= candidates.length - 1) {
           throw error
         }
 
-        await removePartialDownloadFile(downloadTargetPath)
-        logger.warn(`下载地址失败，尝试备用下载地址 (${index + 1}/${urlCandidates.length - 1})`)
+        if (temporaryPath === downloadTargetPath) await removePartialDownloadFile(downloadTargetPath)
+        logger.warn(`下载地址失败，尝试备用下载地址 (${index + 1}/${candidates.length - 1})`)
       }
     }
 
@@ -835,12 +835,14 @@ const reuseDownloadedFile = async (
       await fs.promises.unlink(targetPath)
     }
   } catch (error) {
+    if (isDownloadDiskError(error)) throw error
     logger.warn('清理复用下载目标文件失败:', error)
   }
 
   try {
     await fs.promises.link(sourcePath, targetPath)
-  } catch {
+  } catch (error) {
+    if (isDownloadDiskError(error)) throw error
     await fs.promises.copyFile(sourcePath, targetPath)
   }
 
@@ -853,6 +855,7 @@ const removePartialDownloadFile = async (filepath: string): Promise<void> => {
   try {
     await fs.promises.unlink(filepath)
   } catch (error) {
+    if (isDownloadDiskError(error)) throw error
     logger.warn('清理备用下载前的部分文件失败:', error)
   }
 }

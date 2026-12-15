@@ -1,6 +1,5 @@
 export type PreviewParams = {
   filename: string
-  filePath: string
   videoUrl: string
   removeCache: boolean
   createdAt: number

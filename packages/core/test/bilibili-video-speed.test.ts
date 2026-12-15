@@ -1,3 +1,4 @@
+import type { Message } from 'node-karin'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const MB = 1024 * 1024
@@ -24,6 +25,7 @@ const state = vi.hoisted(() => {
     cookies: {
       bilibili: 'bili-cookie'
     },
+    request: { proxy: { switch: false, host: '127.0.0.1', port: 8888, protocol: 'http' } },
     upload: {
       compress: false,
       filelimit: 100,
@@ -38,6 +40,7 @@ const state = vi.hoisted(() => {
     bundleCalls: [] as Array<Record<string, unknown>>,
     dataCalls: [] as string[],
     headerCalls: [] as string[],
+    headerNetworkOptions: [] as unknown[],
     holdVideoHeaders: null as Promise<void> | null,
     playUrlDataKind: 'dash' as 'dash' | 'durl',
     sizeByUrl: {} as Record<string, number>
@@ -70,7 +73,7 @@ const videoInfo = {
 }
 
 const createDashData = () => ({
-  accept_description: ['8K 超高清', '高清 1080P'],
+  accept_description: ['8K 超高清', '高清 1080P', '高清 720P'],
   dash: {
     audio: [{
       backup_url: [],
@@ -91,6 +94,13 @@ const createDashData = () => ({
         height: 1080,
         id: 80,
         width: 1920
+      },
+      {
+        backup_url: [],
+        base_url: 'https://dash.example/video-64.m4s',
+        height: 720,
+        id: 64,
+        width: 1280
       }
     ]
   }
@@ -195,8 +205,11 @@ vi.mock('@/module/utils', () => ({
   Networks: class {
     private readonly url: string
 
-    constructor (data: { url: string }) {
+    private readonly networkOptions: unknown
+
+    constructor (data: { url: string, networkOptions?: unknown }) {
       this.url = data.url
+      this.networkOptions = data.networkOptions
     }
 
     async getData () {
@@ -214,6 +227,7 @@ vi.mock('@/module/utils', () => ({
 
     async getHeaders () {
       state.headerCalls.push(this.url)
+      state.headerNetworkOptions.push(this.networkOptions)
       if (this.url.includes('/video-')) await state.holdVideoHeaders
       return { url: this.url }
     }
@@ -315,6 +329,8 @@ describe('Bilibili video speed hot path', () => {
     state.config.bilibili.videoQuality = 127
     state.config.upload.compress = false
     state.config.upload.usefilelimit = false
+    state.config.request.proxy.switch = false
+    state.headerNetworkOptions = []
     state.biliLoginStatus = 'isLogin'
     state.bundleCalls = []
     state.playUrlDataKind = 'dash'
@@ -371,7 +387,25 @@ describe('Bilibili video speed hot path', () => {
     getvideoSpy.mockRestore()
   })
 
-  it('reuses durl returned by the primary playurl response instead of fetching nock data', async () => {
+  it('selects the 720P DASH stream at quality 64', async () => {
+    state.config.bilibili.videoQuality = 64
+    const getvideoSpy = vi.spyOn(Bilibili.prototype, 'getvideo').mockResolvedValue(true as never)
+    const event = { reply: vi.fn() } as unknown as ConstructorParameters<typeof Bilibili>[0]
+    try {
+      await new Bilibili(event, { type: 'one_video', USER: { STATUS: 'isLogin' } })
+        .BilibiliHandler({ bvid: 'BVspeed', p: 1 })
+
+      expect(getvideoSpy.mock.calls[0]?.[0].playUrlData).toMatchObject({
+        data: { dash: { video: [{ id: 64, base_url: 'https://dash.example/video-64.m4s' }] } }
+      })
+      expect(state.bundleCalls).not.toContainEqual(expect.objectContaining({ html5PlayUrlData: true }))
+    } finally {
+      getvideoSpy.mockRestore()
+    }
+  })
+
+  it.each([127, 64])('reuses durl returned by the primary playurl response instead of fetching nock data at quality %s', async quality => {
+    state.config.bilibili.videoQuality = quality
     state.biliLoginStatus = 'notLogin'
     state.playUrlDataKind = 'durl'
     const getvideoSpy = vi.spyOn(Bilibili.prototype, 'getvideo').mockResolvedValue(true as never)
@@ -395,8 +429,21 @@ describe('Bilibili video speed hot path', () => {
     await bilibili.getvideo({ playUrlData: createDurlData() as any })
 
     expect(moduleUtils.downloadVideo).toHaveBeenCalledWith(event, expect.objectContaining({
+      bilibiliCdn: true,
       networkOptions: { proxy: false }
     }))
+  })
+
+  it('使用项目代理进行 B 站 durl 下载和 DASH 大小预检', async () => {
+    state.config.request.proxy.switch = true
+    const event = { reply: vi.fn() } as unknown as Message
+    const bilibili = new Bilibili(event, { type: 'one_video', USER: { STATUS: 'notLogin' } })
+    bilibili.islogin = false
+    await bilibili.getvideo({ playUrlData: createDurlData() as NonNullable<Parameters<typeof bilibili.getvideo>[0]>['playUrlData'] })
+    await getvideosize('https://dash.example/video.m4s', 'https://dash.example/audio.m4s', 'BVspeed')
+    const options = { proxy: { protocol: 'http', host: '127.0.0.1', port: 8888 } }
+    expect(moduleUtils.downloadVideo).toHaveBeenCalledWith(event, expect.objectContaining({ bilibiliCdn: true, networkOptions: options }))
+    expect(state.headerNetworkOptions).toEqual([options, options])
   })
 
   it('loads the HTML5 bundle for fixed low quality durl parses without probing size', async () => {

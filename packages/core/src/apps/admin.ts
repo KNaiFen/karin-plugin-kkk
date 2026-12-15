@@ -7,11 +7,12 @@ import { Common } from '@/module'
 import { Config } from '@/module/utils/Config'
 import { wrapWithErrorHandler } from '@/module/utils/ErrorHandler'
 import { getSharedCacheTtlMs, removeExpiredFilesRecursively } from '@/module/utils/sharedCache'
-import { bilibiliLogin } from '@/platform'
+import { bilibiliLogin, bilibiliRefreshLogin } from '@/platform'
 import { douyinLogin } from '@/platform/douyin/login'
 
 // 包装缓存清理任务
 const handleTempCacheCleanup = wrapWithErrorHandler(async () => {
+  if (!Config.app.removeCache) return
   const twoHoursAgo = Date.now() - 2 * 60 * 60 * 1000 // 2小时前的时间戳
 
   // 清理视频缓存
@@ -45,9 +46,7 @@ const handleSharedCacheCleanup = wrapWithErrorHandler(async () => {
   businessName: '共享缓存自动删除'
 })
 
-export const task = Config.app.removeCache
-  ? karin.task('[kkk-缓存自动删除]', '*/30 * * * *', handleTempCacheCleanup, { log: false })
-  : null
+export const task = karin.task('[kkk-缓存自动删除]', '*/30 * * * *', handleTempCacheCleanup, { log: false })
 
 export const sharedCacheTask = karin.task('[kkk-共享缓存自动删除]', '17 */1 * * *', handleSharedCacheCleanup, { log: false })
 
@@ -86,6 +85,11 @@ const handlTestWrapWithErrorHandler = wrapWithErrorHandler(async (_e) => {
 })
 
 export const biLogin = karin.command(/^#?(kkk)?\s*B站\s*(扫码)?\s*登录$/i, handleBilibiliLogin, { perm: Config.bilibili.loginPerm, name: 'kkk-ck管理' })
+
+export const biRefresh = karin.command(/^#?(kkk)?\s*B站\s*(登录态)?\s*续期$/i, wrapWithErrorHandler(async (e) => {
+  await bilibiliRefreshLogin(e)
+  return true
+}, { businessName: 'B站登录态续期' }), { perm: Config.bilibili.loginPerm, name: 'kkk-ck管理' })
 
 export const dylogin = karin.command(/^#?(kkk)?抖音(扫码)?登录$/, handleDouyinLogin, { perm: Config.douyin.loginPerm, name: 'kkk-ck管理' })
 

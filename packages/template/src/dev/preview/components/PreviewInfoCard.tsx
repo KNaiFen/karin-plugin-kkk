@@ -17,11 +17,12 @@ export const PreviewInfoCard: React.FC<PreviewInfoCardProps> = ({ state }) => {
         <div className="mt-2 text-5xl font-semibold" id="preview-countdown">
           {status.countdownText}
         </div>
+        <p className="mt-2 break-all text-sm">{state.filename}</p>
       </div>
       <a
         className="inline-flex h-10 items-center justify-center rounded-full border border-white/50 px-4 text-sm font-medium text-white backdrop-blur"
         href={state.videoUrl}
-        download
+        download={state.filename}
       >
         下载视频
       </a>

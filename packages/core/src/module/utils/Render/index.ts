@@ -1,3 +1,5 @@
+import './appleEmoji'
+
 import { unlink } from 'node:fs/promises'
 import pathModule from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -16,6 +18,7 @@ import { Common, Root } from '@/module'
 import { getBrowserLaunchOptions } from '@/module/utils/BrowserRuntime'
 import { Config } from '@/module/utils/Config'
 
+import { formatDeliveryError, isAmbiguousDeliveryTimeoutError } from '../DeliveryError'
 import {
   recordLongTaskCompletionAnchor,
   replyAndRecordLongTaskCompletionAnchor
@@ -125,6 +128,11 @@ const DOM_PAGINATION_SNAPSHOT_SCRIPT = `(selector => {
       element.getAttribute('aria-hidden') === 'true' || style.display === 'none' || style.visibility === 'hidden' ||
       (positioned && (Number(style.zIndex) < 0 || (style.pointerEvents === 'none' && rect.height >= containerRect.height * 0.8)))) {
       ignored.add(element);
+      continue;
+    }
+
+    if (element.matches('[data-apple-emoji="true"]') && rect.width > 0 && rect.height > 0) {
+      lineBoxes.push({ top: rect.top - containerRect.top, bottom: rect.bottom - containerRect.top });
       continue;
     }
 
@@ -633,33 +641,7 @@ const getReplyForwardIdentity = (event: Message): { id: string | number, name: s
   }
 }
 
-export const formatDeliveryError = (error: unknown): string => {
-  const seen = new Set<object>()
-  const details: string[] = []
-  for (let depth = 0; depth < 5 && error != null; depth++) {
-    if (typeof error !== 'object') {
-      details.push(String(error))
-      break
-    }
-    if (seen.has(error)) break
-    seen.add(error)
-    const entry = error as Record<string, unknown>
-    const summary = ['name', 'message', 'code', 'retcode', 'wording']
-      .flatMap(key => typeof entry[key] === 'string' || typeof entry[key] === 'number'
-        ? [key === 'message' || key === 'name' ? String(entry[key]) : key + '=' + String(entry[key])]
-        : [])
-      .join(' ')
-    if (summary) details.push(summary)
-    error = entry.cause
-  }
-  return details.join('；原因：') || String(error)
-}
-
-export const isAmbiguousDeliveryTimeoutError = (error: unknown): boolean => {
-  const summary = formatDeliveryError(error)
-  return !/\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED)\b/i.test(summary) &&
-    /请求超时|Timeout:\s*NTEvent|\b(?:ETIMEDOUT|timed out|request timeout|action timeout|socket hang up)\b/i.test(summary)
-}
+export { formatDeliveryError, isAmbiguousDeliveryTimeoutError } from '../DeliveryError'
 
 type AmbiguousDelivery = { ambiguousDelivery: true }
 const ambiguousDelivery: AmbiguousDelivery = { ambiguousDelivery: true }

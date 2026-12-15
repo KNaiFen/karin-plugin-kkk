@@ -93,6 +93,7 @@ export async function processList (
     logger.debug(`发现新${listName}作品：${aweme.aweme_id}`)
   }
 
+  await douyinDB.touchAwemeCache(sec_uid, pushType, contentList.map(aweme => aweme.aweme_id))
   logger.info(`[DouYinPush] ${item.remark ?? sec_uid} ${listName}筛选汇总：接口返回 ${contentList.length} 条，最终待推送 ${result.length} 条，目标群已推送 ${skippedPushedTargetCount} 次，新订阅跳过旧作品 ${skippedNewSubscriberTargetCount} 次，无有效目标作品 ${noValidTargetItemCount} 条`)
 
   return result

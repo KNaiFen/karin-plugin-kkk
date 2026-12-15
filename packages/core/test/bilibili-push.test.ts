@@ -163,6 +163,7 @@ vi.mock('@/module/utils/ImageHelper', () => ({
 vi.mock('@/module/utils/Config', () => ({
   Config: {
     app: {
+      fakeForward: false,
       livePhotoMode: 'video_and_livephoto',
       removeCache: false
     },
@@ -233,6 +234,7 @@ vi.mock('@/platform/bilibili/dynamic-text', () => ({
 }))
 
 const { Bilibilipush } = await import('../src/platform/bilibili/push')
+const { Config } = await import('../src/module/utils/Config')
 const { extractArticleImages } = await import('../src/platform/bilibili/bilibili')
 
 const createArticlePushData = () => ({
@@ -289,6 +291,8 @@ const createPush = () => {
 describe('Bilibili push reliability', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    Config.app.fakeForward = false
+    Config.pushlist.bilibili = []
     state.dbGet.mockResolvedValue(null)
     state.dbSet.mockResolvedValue(undefined)
     state.dbDel.mockResolvedValue(undefined)
@@ -364,6 +368,35 @@ describe('Bilibili push reliability', () => {
       'group-1',
       'DYNAMIC_TYPE_ARTICLE'
     )
+  })
+
+  it('sends a scheduled push with fakeForward enabled and no sender', async () => {
+    Config.app.fakeForward = true
+    const sendMsg = vi.fn(async () => ({ messageId: 'article-image-message' }))
+    state.getBot.mockReturnValue({ account: { selfId: 'bot-1', name: 'bot' }, sendMsg })
+    const push = createPush()
+    expect(push.e.sender).toBeUndefined()
+
+    await push.getdata(createArticlePushData())
+
+    expect(state.karinSendMsg).toHaveBeenCalledOnce()
+    expect(sendMsg).toHaveBeenCalledOnce()
+    expect(state.addDynamicCache).toHaveBeenCalledExactlyOnceWith('dynamic-1', 123456, 'group-1', 'DYNAMIC_TYPE_ARTICLE')
+  })
+
+  it.each([true, false])('preserves explicit empty Bilibili push types and fills missing ones (explicit: %s)', async explicit => {
+    Config.pushlist.bilibili = [{
+      host_mid: 123456, remark: '测试UP', group_id: [], switch: true,
+      ...(explicit ? { pushTypes: [] } : {})
+    }]
+    await createPush().action()
+    if (explicit) {
+      expect(Config.pushlist.bilibili[0].pushTypes).toEqual([])
+      expect(Config.Modify).not.toHaveBeenCalled()
+    } else {
+      expect(Config.pushlist.bilibili[0].pushTypes).toHaveLength(6)
+      expect(Config.Modify).toHaveBeenCalledExactlyOnceWith('pushlist', 'bilibili', Config.pushlist.bilibili)
+    }
   })
 
   it('caches uncertain card delivery before a later polling round can resend it', async () => {

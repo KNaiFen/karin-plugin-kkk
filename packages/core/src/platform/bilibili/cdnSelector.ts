@@ -9,7 +9,11 @@ export type BilibiliCdnUrlCarrier = {
 const lowPriorityBilibiliCdnHosts = [
   'mcdn.bilivideo.cn',
   'pcdn.bilivideo.cn',
-  'szbdyd.com'
+  'szbdyd.com',
+  'mountaintoys.cn',
+  'h2.smtcdns.net',
+  'qrstuvwxyzab.com',
+  'zhenidc.cn'
 ]
 
 const lowPriorityBilibiliCdnSuffixes = lowPriorityBilibiliCdnHosts.map(host => `.${host}`)
@@ -20,6 +24,7 @@ export const isBilibiliLowPriorityCdnUrl = (url: string): boolean => {
     const hostname = parsed.hostname.toLowerCase()
     return lowPriorityBilibiliCdnHosts.includes(hostname) ||
       lowPriorityBilibiliCdnSuffixes.some(suffix => hostname.endsWith(suffix)) ||
+      /(?:^|\.)(?:mcdn|pcdn)\.bilivideo\./.test(hostname) ||
       hostname.includes('.mcdn.') ||
       hostname.includes('.pcdn.') ||
       [...parsed.searchParams.keys()].some(key => key.toLowerCase() === 'mcdnid') ||

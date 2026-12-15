@@ -203,6 +203,13 @@ export class Bilibilipush extends Base {
     )
   }
 
+  private getForwardIdentity () {
+    const sender = this.e?.sender
+    return Config.app.fakeForward && sender?.userId && sender?.nick
+      ? { id: sender.userId, name: sender.nick }
+      : undefined
+  }
+
   /**
    * 检查并补全配置文件中缺失的字段
    * @param pushList 推送配置列表
@@ -214,7 +221,7 @@ export class Bilibilipush extends Base {
 
     for (const item of pushList) {
       // 检查并补全 pushTypes 字段
-      if (!item.pushTypes?.length) {
+      if (!Array.isArray(item.pushTypes)) {
         item.pushTypes = [...allBilibiliPushTypes]
         hasChanges = true
         logger.info(`[karin-plugin-kkk][v2.28.0] 为UP主 ${item.remark ?? item.host_mid} 自动补全推送类型：投稿视频、图文动态、纯文动态、直播动态、转发动态、投稿专栏`)
@@ -787,12 +794,7 @@ export class Bilibilipush extends Base {
             contact: Contact
           }, [...watermarkedImg], {
             sendDirect: async (images) => await karin.sendMsg(botId, Contact, images),
-            forwardIdentity: Config.app.fakeForward
-              ? {
-                id: this.e.sender.userId,
-                name: this.e.sender.nick
-              }
-              : undefined,
+            forwardIdentity: this.getForwardIdentity(),
             source: '图片合集',
             summary: `查看${watermarkedImg.length}张图片消息`,
             prompt: 'B站动态推送',
@@ -880,7 +882,8 @@ export class Bilibilipush extends Base {
                       title: `Bil_V_${infoData.data.data.bvid}.mp4`,
                       headers: bilibiliBaseHeaders,
                       backupUrls: collectBilibiliCdnBackupUrls(selectedVideoStream),
-                      cacheIdentity: buildBilibiliPushMediaCacheIdentity(`${mediaBaseKey}:dash-video:0`)
+                      bilibiliCdn: true,
+                      cacheIdentity: buildBilibiliPushMediaCacheIdentity(`${mediaBaseKey}:dash-video:${selectedVideoStream.id}`)
                     }
                   )
                   const mp3File = await downloadFile(
@@ -889,7 +892,8 @@ export class Bilibilipush extends Base {
                       title: `Bil_A_${infoData.data.data.bvid}.mp3`,
                       headers: bilibiliBaseHeaders,
                       backupUrls: collectBilibiliCdnBackupUrls(selectedAudioStream),
-                      cacheIdentity: buildBilibiliPushMediaCacheIdentity(`${mediaBaseKey}:dash-audio:0`)
+                      bilibiliCdn: true,
+                      cacheIdentity: buildBilibiliPushMediaCacheIdentity(`${mediaBaseKey}:dash-audio:${selectedAudioStream.id}`)
                     }
                   )
 
@@ -1035,7 +1039,7 @@ export class Bilibilipush extends Base {
                 }
 
                 // 如果生成了实况图，添加提示文字
-                if (hasGeneratedLivePhoto) {
+                if (hasGeneratedLivePhoto && Config.app.livePhotoTip !== false) {
                   const tipImg = await Render(this.e, 'other/live-photo-tip', {
                     title: '实况照片已生成',
                     description: '保存原图到相册即可识别为实况图'
@@ -1043,7 +1047,8 @@ export class Bilibilipush extends Base {
                   imgArray.push(...tipImg)
                 }
 
-                const forwardMsg = common.makeForward(imgArray, botId, bot.account.name)
+                const identity = this.getForwardIdentity() ?? { id: botId, name: bot.account.name }
+                const forwardMsg = common.makeForward(imgArray, identity.id, identity.name)
                 try {
                   await bot.sendForwardMsg(Contact, forwardMsg, {
                     source: '图片合集',

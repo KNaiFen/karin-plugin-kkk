@@ -51,6 +51,14 @@ vi.mock('node:fs', () => ({
     existsSync: (value: string) => state.existingFiles.has(normalizeMockPath(value)),
     readFileSync: vi.fn(),
     promises: {
+      stat: async (value: string) => {
+        expect(state.existingFiles.has(normalizeMockPath(value))).toBe(true)
+        return { size: 2048 }
+      },
+      rename: async (source: string, target: string) => {
+        expect(state.existingFiles.delete(normalizeMockPath(source))).toBe(true)
+        state.existingFiles.add(normalizeMockPath(target))
+      },
       unlink: async (value: string) => {
         const normalized = normalizeMockPath(value)
         state.unlinkCalls.push(normalized)
@@ -139,7 +147,8 @@ vi.mock('@/module/utils/Network/constants', () => ({
   BASE_HEADERS: {}
 }))
 
-vi.mock('@/module/utils/Network/helpers', () => ({
+vi.mock('@/module/utils/Network/helpers', async importOriginal => ({
+  ...await importOriginal<typeof import('@/module/utils/Network/helpers')>(),
   extractTotalBytesFromHeaders: vi.fn()
 }))
 

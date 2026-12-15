@@ -8,6 +8,9 @@ export interface bilibiliConfig {
   /** 解析时发送的内容，可选值：'info'(视频信息)、'comment'(评论图片)、'video'(视频文件/直播片段) */
   sendContent: ('info' | 'comment' | 'video')[]
 
+  /** 解析 B站 动态/专栏链接时是否渲染并发送动态信息卡片，不影响定时推送 */
+  sendDynamicInfoCard: boolean
+
   /** 当消息只有链接/BV号/AV号时，解析成功后额外发送作者和标题文本 */
   plainTitleReply: plainTitleReplyConfigCompat
 

@@ -155,9 +155,6 @@ importers:
 
   packages/amagi/packages/core:
     dependencies:
-      '@ikenxuan/xhshow-ts':
-        specifier: ^1.0.6
-        version: 1.0.6
       axios:
         specifier: ^1.15.2
         version: 1.15.2
@@ -198,6 +195,9 @@ importers:
       '@types/react':
         specifier: '*'
         version: 19.2.15
+      emoji-datasource-apple:
+        specifier: 16.0.0
+        version: 16.0.0
       fingerprint-injector:
         specifier: ^2.1.82
         version: 2.1.82(playwright@1.60.0)
@@ -1132,9 +1132,6 @@ packages:
 
   '@ikenxuan/watermark@1.1.5':
     resolution: {integrity: sha512-kkYgN2CwYfGzz2ULDBCO12vKowSb6jk0+bzYaEJvdZOzM+dL3xp8Kj1zWSXfpajI5zzOb02VxkiDXPOKvx5KMw==}
-
-  '@ikenxuan/xhshow-ts@1.0.6':
-    resolution: {integrity: sha512-2Qo2tWzU6grC7bsTwohnp9KJA9wqDTAb2bbhaBOqBdAlM44zp9qlSAe2+UTYqDZaxrpne8SCT11biizVUJuosQ==}
 
   '@inquirer/ansi@2.0.5':
     resolution: {integrity: sha512-doc2sWgJpbFQ64UflSVd17ibMGDuxO1yKgOgLMwavzESnXjFWJqUeG8saYosqKpHp4kWiM5x1nXvEjbpx90gzw==}
@@ -4084,6 +4081,9 @@ packages:
 
   electron-to-chromium@1.5.343:
     resolution: {integrity: sha512-YHnQ3MXI08icvL9ZKnEBy05F2EQ8ob01UaMOuMbM8l+4UcAq6MPPbBTJBbsBUg3H8JeZNt+O4fjsoWth3p6IFg==}
+
+  emoji-datasource-apple@16.0.0:
+    resolution: {integrity: sha512-dVYjsK0FnCry9F+PBtnivhG2K0xdwlmqYaSgiUtztUdAGPYiHYhZcVKvNBqC791g2qyEcFNTBO6utg4eQ3uLTw==}
 
   emoji-regex@8.0.0:
     resolution: {integrity: sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A==}
@@ -7983,10 +7983,6 @@ snapshots:
       - tailwind-merge
       - tailwindcss
 
-  '@ikenxuan/xhshow-ts@1.0.6':
-    dependencies:
-      zod: 4.3.6
-
   '@inquirer/ansi@2.0.5':
     optional: true
 
@@ -11185,6 +11181,8 @@ snapshots:
     optional: true
 
   electron-to-chromium@1.5.343: {}
+
+  emoji-datasource-apple@16.0.0: {}
 
   emoji-regex@8.0.0: {}
 

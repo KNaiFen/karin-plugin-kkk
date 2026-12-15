@@ -45,6 +45,16 @@ export async function getMediaDuration (path: string): Promise<number> {
   return Number.parseFloat(stdout.trim())
 }
 
+export async function getVideoCodecName (inputPath: string): Promise<string | undefined> {
+  try {
+    const { status, stdout } = await ffprobe(`-v error -select_streams v:0 -show_entries stream=codec_name -of default=noprint_wrappers=1:nokey=1 "${inputPath}"`)
+    return status ? stdout.trim().toLowerCase() || undefined : undefined
+  } catch (error) {
+    logger.debug('无法探测视频编码', error)
+    return undefined
+  }
+}
+
 /**
  * 获取媒体帧率（fps）
  * @param path 媒体路径
@@ -326,6 +336,21 @@ export interface CompressVideoOptions {
   removeSource?: boolean
   encodePreset?: VideoEncodePreset | string
   customEncodeArgs?: string
+  compatibleOutput?: boolean
+}
+
+const COMPATIBLE_VIDEO_ARGS = '-map 0:v:0 -map "0:a?" -c:v libx264 -pix_fmt yuv420p -tag:v avc1 -c:a aac -profile:a aac_low'
+
+export async function transcodeVideoToH264 ({ inputPath, outputPath }: { inputPath: string, outputPath: string }): Promise<boolean> {
+  try {
+    const result = await ffmpeg(`-y -i "${inputPath}" ${COMPATIBLE_VIDEO_ARGS} -preset medium -crf 23 -b:a 128k -movflags +faststart "${outputPath}"`)
+    if (result.status) return true
+    logger.warn('视频兼容转码失败', result.stderr)
+  } catch (error) {
+    logger.warn('视频兼容转码失败', error)
+  }
+  await fs.promises.rm(outputPath, { force: true })
+  return false
 }
 
 /** 压缩视频 */
@@ -339,10 +364,11 @@ export async function compressVideo (options: CompressVideoOptions): Promise<boo
     audioBitrate = 96,
     removeSource = true,
     encodePreset = 'auto',
-    customEncodeArgs = ''
+    customEncodeArgs = '',
+    compatibleOutput = false
   } = options
 
-  const encodeArgs = await resolveVideoEncodeArgs({
+  const encodeArgs = compatibleOutput ? `${COMPATIBLE_VIDEO_ARGS} -preset medium` : await resolveVideoEncodeArgs({
     preset: encodePreset,
     customArgs: customEncodeArgs,
     codec: 'h265'
@@ -351,7 +377,7 @@ export async function compressVideo (options: CompressVideoOptions): Promise<boo
   const result = await ffmpeg(
     `-y -i "${inputPath}" ${bitrateArgs} ${encodeArgs} ` +
     '-vf "scale=\'if(gte(iw/ih,16/9),1280,-1)\':\'if(gte(iw/ih,16/9),-1,720)\',scale=ceil(iw/2)*2:ceil(ih/2)*2" ' +
-    `-c:a aac -b:a ${Math.round(audioBitrate)}k -movflags +faststart ` +
+    `${compatibleOutput ? '' : '-c:a aac '}-b:a ${Math.round(audioBitrate)}k -movflags +faststart ` +
     `"${outputPath}"`
   )
 

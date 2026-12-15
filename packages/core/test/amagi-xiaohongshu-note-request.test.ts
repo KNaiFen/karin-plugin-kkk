@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const state = vi.hoisted(() => ({ fetchData: vi.fn() }))
 
 vi.mock('amagi/model/networks', () => ({
-  fetchData: state.fetchData,
+  fetchResponse: async (...args: unknown[]) => ({ status: 200, data: await state.fetchData(...args) }),
   isNetworkErrorResult: () => false
 }))
 
@@ -12,7 +12,8 @@ vi.mock('../../amagi/packages/core/src/platform/xiaohongshu/sign', () => ({
     generateXSPost: () => 'test-sign',
     extractA1FromCookie: () => 'test-a1',
     generateXSCommon: () => 'test-common',
-    generateXT: () => '1'
+    generateXT: () => '1',
+    generateXrayTraceid: () => 'test-trace'
   }
 }))
 

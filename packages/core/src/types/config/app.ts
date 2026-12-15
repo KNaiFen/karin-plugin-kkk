@@ -230,6 +230,9 @@ export interface appConfig {
    */
   livePhotoMode: 'video_and_livephoto' | 'video_only' | 'livephoto_only'
 
+  /** 生成实况图时，是否在合集中附带保存提示图 */
+  livePhotoTip: boolean
+
   /** 解析总结配置 */
   summaryParse: summaryParseConfig
 

@@ -270,6 +270,21 @@ describe('diagnostic parse-by-url', () => {
     vi.clearAllMocks()
   })
 
+  it('preserves an explicitly empty diagnostic sendContent selection', async () => {
+    const { Config } = await import('@/module/utils/Config')
+    const original = Config.douyin.sendContent
+    Config.douyin.sendContent = []
+    try {
+      state.getDouyinID.mockResolvedValue({ type: 'one_work', aweme_id: '123' })
+      state.resolveParsedPostWithCache.mockResolvedValue({ cacheHit: false, parsedPost: createParsedPost() })
+      const result = await runDiagnosticParseByUrl('douyin', { input: 'https://v.douyin.com/Br9x2Q4WNfQ/' })
+      expect(result.replySummary.plannedOutputs).toEqual(['plain-title'])
+      expect(result.replySummary.fullHandlerDownloadsMedia).toBe(false)
+    } finally {
+      Config.douyin.sendContent = original
+    }
+  })
+
   it('builds douyin diagnostic responses with sanitized id data and reply summary', async () => {
     state.getDouyinID.mockResolvedValue({
       type: 'one_work',

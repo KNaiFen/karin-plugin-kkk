@@ -184,6 +184,8 @@ const state = vi.hoisted(() => ({
       bilibili: []
     },
     douyin: { switch: true },
+    cookies: { bilibili: 'bili-current', bilibiliRefreshToken: 'private-token', douyin: 'douyin-current' },
+    xiaohongshu: { subCommentCount: 0 },
     bilibili: {
       push: {
         riskCooldownEnabled: true,
@@ -230,7 +232,7 @@ vi.mock('@/module/utils/Config', () => ({
   }
 }))
 
-const { getConfigModule, patchConfigItem, updateAllConfig, updateConfigModule } = await import('../src/module/server/api/config')
+const { getAllConfig, getConfigModule, patchConfigItem, updateAllConfig, updateConfigModule } = await import('../src/module/server/api/config')
 
 const createResponse = () => {
   const response = {
@@ -252,8 +254,76 @@ const createResponse = () => {
 describe('config api update', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    state.modifyPro.mockResolvedValue(true)
+    Object.assign(state.allConfig.cookies, { bilibili: 'bili-current', bilibiliRefreshToken: 'private-token', douyin: 'douyin-current' })
+    state.modifyPro.mockReset().mockResolvedValue(true)
     state.syncConfigToDatabase.mockResolvedValue(undefined)
+  })
+
+  const configRequest = async (handler: typeof getAllConfig, module?: string, body?: unknown) => {
+    const response = createResponse()
+    await handler({ params: { module }, body } as unknown as Parameters<typeof handler>[0], response as unknown as Parameters<typeof handler>[1])
+    return response
+  }
+
+  const writeCookiePatch = () => {
+    state.modifyPro.mockImplementation(async (module: string, patch: (current: typeof state.allConfig.cookies) => Partial<typeof state.allConfig.cookies>) => {
+      expect(module).toBe('cookies')
+      Object.assign(state.allConfig.cookies, patch({ ...state.allConfig.cookies }))
+      return true
+    })
+  }
+
+  it('never includes the private token in GET, PUT, or PATCH config responses, and keeps it when the Bilibili Cookie is unchanged', async () => {
+    writeCookiePatch()
+    const responses = [
+      await configRequest(getAllConfig),
+      await configRequest(getConfigModule, 'cookies'),
+      await configRequest(updateAllConfig, undefined, { cookies: { douyin: 'douyin-next' } }),
+      await configRequest(updateConfigModule, 'cookies', { config: { bilibili: 'bili-current' } }),
+      await configRequest(patchConfigItem, 'cookies', { key: 'bilibili', value: 'bili-current' })
+    ]
+    for (const response of responses) {
+      expect(response.statusCode).toBe(200)
+      expect(response.payload.success).toBe(true)
+      expect(JSON.stringify(response.payload)).not.toMatch(/bilibiliRefreshToken|private-token/)
+    }
+    expect(state.allConfig.cookies).toEqual({ bilibili: 'bili-current', bilibiliRefreshToken: 'private-token', douyin: 'douyin-next' })
+  })
+
+  it.each(['replacement-cookie', ''])('invalidates the old token when the API sets the Bilibili Cookie to %j', async newCookie => {
+    writeCookiePatch()
+    const response = await configRequest(patchConfigItem, 'cookies', { key: 'bilibili', value: newCookie })
+    expect(response.statusCode).toBe(200)
+    expect(response.payload.data).toEqual({ bilibili: newCookie, douyin: 'douyin-current' })
+    expect(state.allConfig.cookies.bilibiliRefreshToken).toBe('')
+  })
+
+  it('rejects private token submissions through all three generic write shapes', async () => {
+    const responses = [
+      await configRequest(updateAllConfig, undefined, { cookies: { bilibiliRefreshToken: 'injected-token' } }),
+      await configRequest(updateConfigModule, 'cookies', { config: { bilibiliRefreshToken: 'injected-token' } }),
+      await configRequest(patchConfigItem, 'cookies', { key: 'bilibiliRefreshToken', value: 'injected-token' })
+    ]
+    for (const response of responses) {
+      expect(response.statusCode).toBe(400)
+      expect(JSON.stringify(response.payload)).not.toMatch(/bilibiliRefreshToken|private-token|injected-token/)
+    }
+    expect(state.modifyPro).not.toHaveBeenCalled()
+    expect(state.modify).not.toHaveBeenCalled()
+  })
+
+  it.each([-1, 51, 0.5, '1', null])('rejects Xiaohongshu sub-comment count %j on API update and patch', async subCommentCount => {
+    expect((await configRequest(updateConfigModule, 'xiaohongshu', { subCommentCount })).statusCode).toBe(400)
+    expect((await configRequest(patchConfigItem, 'xiaohongshu', { key: 'subCommentCount', value: subCommentCount })).statusCode).toBe(400)
+    expect(state.modifyPro).not.toHaveBeenCalled()
+    expect(state.modify).not.toHaveBeenCalled()
+  })
+
+  it.each([0, 50])('accepts boundary Xiaohongshu sub-comment count %d on API update and patch', async subCommentCount => {
+    expect((await configRequest(updateConfigModule, 'xiaohongshu', { subCommentCount })).statusCode).toBe(200)
+    expect((await configRequest(patchConfigItem, 'xiaohongshu', { key: 'subCommentCount', value: subCommentCount })).statusCode).toBe(200)
+    expect(state.modifyPro).toHaveBeenCalledExactlyOnceWith('xiaohongshu', { subCommentCount })
+    expect(state.modify).toHaveBeenCalledExactlyOnceWith('xiaohongshu', 'subCommentCount', subCommentCount)
   })
 
   it('returns an error and skips subscription sync when pushlist persistence fails', async () => {
@@ -1205,25 +1275,28 @@ describe('config api update', () => {
     expect(state.modifyPro).not.toHaveBeenCalled()
   })
 
-  it.each([false, true])('accepts sendGraphicBgm=%s in Douyin PUT and PATCH', async (value) => {
+  it.each([
+    ['sendGraphicBgm', false], ['sendGraphicBgm', true],
+    ['shareCommandParse', false], ['shareCommandParse', true]
+  ])('accepts %s=%s in Douyin PUT and PATCH', async (key, value) => {
     const putRes = createResponse()
     await updateConfigModule({
       params: { module: 'douyin' },
-      body: { sendGraphicBgm: value }
+      body: { [key]: value }
     } as Parameters<typeof updateConfigModule>[0], putRes as unknown as Parameters<typeof updateConfigModule>[1])
 
     expect(putRes.statusCode).toBe(200)
-    expect(state.modifyPro).toHaveBeenCalledWith('douyin', expect.objectContaining({ sendGraphicBgm: value }))
+    expect(state.modifyPro).toHaveBeenCalledWith('douyin', expect.objectContaining({ [key]: value }))
 
     const patchRes = createResponse()
     state.modify.mockResolvedValueOnce(true)
     await patchConfigItem({
       params: { module: 'douyin' },
-      body: { key: 'sendGraphicBgm', value }
+      body: { key, value }
     } as Parameters<typeof patchConfigItem>[0], patchRes as unknown as Parameters<typeof patchConfigItem>[1])
 
     expect(patchRes.statusCode).toBe(200)
-    expect(state.modify).toHaveBeenCalledWith('douyin', 'sendGraphicBgm', value)
+    expect(state.modify).toHaveBeenCalledWith('douyin', key, value)
   })
 
   it('rejects a string sendGraphicBgm in Douyin PUT and PATCH before persistence', async () => {
@@ -1241,6 +1314,88 @@ describe('config api update', () => {
     for (const res of [putRes, patchRes]) {
       expect(res.statusCode).toBe(400)
       expect(res.payload?.message).toContain('sendGraphicBgm')
+    }
+    expect(state.modify).not.toHaveBeenCalled()
+    expect(state.modifyPro).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('accepts livePhotoTip=%s in app PUT and PATCH', async (value) => {
+    const putRes = createResponse()
+    await updateConfigModule({
+      params: { module: 'app' },
+      body: { livePhotoTip: value }
+    } as Parameters<typeof updateConfigModule>[0], putRes as unknown as Parameters<typeof updateConfigModule>[1])
+
+    expect(putRes.statusCode).toBe(200)
+    expect(state.modifyPro).toHaveBeenCalledWith('app', expect.objectContaining({ livePhotoTip: value }))
+
+    const patchRes = createResponse()
+    state.modify.mockResolvedValueOnce(true)
+    await patchConfigItem({
+      params: { module: 'app' },
+      body: { key: 'livePhotoTip', value }
+    } as Parameters<typeof patchConfigItem>[0], patchRes as unknown as Parameters<typeof patchConfigItem>[1])
+
+    expect(patchRes.statusCode).toBe(200)
+    expect(state.modify).toHaveBeenCalledWith('app', 'livePhotoTip', value)
+  })
+
+  it('rejects a string livePhotoTip in app PUT and PATCH before persistence', async () => {
+    const putRes = createResponse()
+    await updateConfigModule({
+      params: { module: 'app' },
+      body: { livePhotoTip: 'false' }
+    } as Parameters<typeof updateConfigModule>[0], putRes as unknown as Parameters<typeof updateConfigModule>[1])
+    const patchRes = createResponse()
+    await patchConfigItem({
+      params: { module: 'app' },
+      body: { key: 'livePhotoTip', value: 'false' }
+    } as Parameters<typeof patchConfigItem>[0], patchRes as unknown as Parameters<typeof patchConfigItem>[1])
+
+    for (const res of [putRes, patchRes]) {
+      expect(res.statusCode).toBe(400)
+      expect(res.payload?.message).toContain('livePhotoTip')
+    }
+    expect(state.modify).not.toHaveBeenCalled()
+    expect(state.modifyPro).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('accepts sendDynamicInfoCard=%s in Bilibili PUT and PATCH', async (value) => {
+    const putRes = createResponse()
+    await updateConfigModule({
+      params: { module: 'bilibili' },
+      body: { sendDynamicInfoCard: value }
+    } as Parameters<typeof updateConfigModule>[0], putRes as unknown as Parameters<typeof updateConfigModule>[1])
+
+    expect(putRes.statusCode).toBe(200)
+    expect(state.modifyPro).toHaveBeenCalledWith('bilibili', expect.objectContaining({ sendDynamicInfoCard: value }))
+
+    const patchRes = createResponse()
+    state.modify.mockResolvedValueOnce(true)
+    await patchConfigItem({
+      params: { module: 'bilibili' },
+      body: { key: 'sendDynamicInfoCard', value }
+    } as Parameters<typeof patchConfigItem>[0], patchRes as unknown as Parameters<typeof patchConfigItem>[1])
+
+    expect(patchRes.statusCode).toBe(200)
+    expect(state.modify).toHaveBeenCalledWith('bilibili', 'sendDynamicInfoCard', value)
+  })
+
+  it('rejects a string sendDynamicInfoCard in Bilibili PUT and PATCH before persistence', async () => {
+    const putRes = createResponse()
+    await updateConfigModule({
+      params: { module: 'bilibili' },
+      body: { sendDynamicInfoCard: 'false' }
+    } as Parameters<typeof updateConfigModule>[0], putRes as unknown as Parameters<typeof updateConfigModule>[1])
+    const patchRes = createResponse()
+    await patchConfigItem({
+      params: { module: 'bilibili' },
+      body: { key: 'sendDynamicInfoCard', value: 'false' }
+    } as Parameters<typeof patchConfigItem>[0], patchRes as unknown as Parameters<typeof patchConfigItem>[1])
+
+    for (const res of [putRes, patchRes]) {
+      expect(res.statusCode).toBe(400)
+      expect(res.payload?.message).toContain('sendDynamicInfoCard')
     }
     expect(state.modify).not.toHaveBeenCalled()
     expect(state.modifyPro).not.toHaveBeenCalled()

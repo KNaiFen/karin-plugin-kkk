@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { douyinHeicDataUrl } from './fixtures/douyin-heic'
+
 type CapturedCommand = {
   pattern: RegExp
   handler: (event: { msg: string }) => Promise<unknown>
@@ -162,7 +164,7 @@ describe('Douyin test push long text card', () => {
           author: {
             nickname: '测试作者',
             sec_uid: 'test-author-sec',
-            avatar_thumb: { url_list: ['https://example.com/test-author.jpg'] }
+            avatar_thumb: { url_list: [douyinHeicDataUrl] }
           },
           statistics: {
             digg_count: 1,
@@ -175,7 +177,7 @@ describe('Douyin test push long text card', () => {
             width: 1080,
             height: 1920,
             ratio: '1080p',
-            cover: { url_list: ['https://example.com/test-cover.jpg'] }
+            cover: { url_list: [douyinHeicDataUrl] }
           }
         }
       }
@@ -193,12 +195,41 @@ describe('Douyin test push long text card', () => {
       expect.objectContaining({
         text: longText,
         work_type: '视频',
-        author: expect.objectContaining({ name: '测试作者' }),
+        author: expect.objectContaining({ name: '测试作者', avatar: expect.stringMatching(/^data:image\/jpeg;base64,/) }),
+        image_url: expect.stringMatching(/^data:image\/jpeg;base64,/),
         dynamicTYPE: '测试推送',
         share_url: 'https://www.douyin.com/video/test-push-long'
       })
     )
     expect(state.fetchUserProfile).toHaveBeenCalledTimes(1)
     expect(state.replyRenderedImages).toHaveBeenCalledWith(event, [{ file: 'long-card', type: 'image' }])
+  })
+
+  it('测试推送文章正文保留 Markdown 引用并传入 JPEG', async () => {
+    const key = 'https://example.test/original-image.heic'
+    const markdown = `正文 ![图片](${key})`
+    state.parseWork.mockResolvedValue({
+      data: {
+        aweme_detail: {
+          aweme_id: 'test-push-long',
+          aweme_type: 163,
+          author: { nickname: '测试作者', sec_uid: 'test-author-sec' },
+          statistics: { digg_count: 1, comment_count: 2, collect_count: 3, share_count: 4 },
+          create_time: 1784995200,
+          share_url: 'https://www.douyin.com/article/test-push-long',
+          article_info: {
+            article_content: JSON.stringify({ markdown }),
+            fe_data: JSON.stringify({ image_list: [{ markdown_url: key, high_image_url: douyinHeicDataUrl }] })
+          }
+        }
+      }
+    })
+    const event = { msg: '#测试抖音推送 https://v.douyin.com/test/', reply: vi.fn() }
+    await expect((await loadTestPushCommand()).handler(event)).resolves.toBe(true)
+    expect(state.render).toHaveBeenCalledWith(event, 'douyin/article-work', expect.objectContaining({
+      markdown,
+      cover_url: expect.stringMatching(/^data:image\/jpeg;base64,/),
+      images: [expect.objectContaining({ markdown_url: key, high_image_url: expect.stringMatching(/^data:image\/jpeg;base64,/) })]
+    }))
   })
 })

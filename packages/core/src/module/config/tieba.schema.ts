@@ -41,7 +41,7 @@ export const tiebaConfigSchema: SectionSchema = {
       key: 'renderCard.includeImages',
       type: 'switch',
       label: '原图并入渲染图合集',
-      description: '仅在渲染图发送模式下生效，开启后会把解析出的原图并入同一个图片合集',
+      description: '仅在同时勾选信息、图片并开启渲染图时生效；关闭后仅发已内嵌图片的渲染卡，不再单独发原图；开启后将原图并入同一合集',
       disabled: $or($not('switch'), $not($includes('sendContent', 'info')), $not('renderCard.enable'))
     },
     { type: 'divider', title: '补发标题与评论' },

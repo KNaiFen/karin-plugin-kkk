@@ -17,7 +17,7 @@ import {
 } from '../OutboundRequest'
 import { BASE_HEADERS } from './constants'
 import { Downloader } from './Downloader'
-import { extractTotalBytesFromHeaders, getErrorDescription, isRecoverableNetworkError, sanitizeHeaders } from './helpers'
+import { extractTotalBytesFromHeaders, getErrorDescription, isDownloadHttpRefusal, isRecoverableNetworkError, sanitizeHeaders } from './helpers'
 import type { CustomAxiosRequestConfig, DownloadResult, ProgressCallback, ThrottleConfig } from './types'
 
 /**
@@ -72,10 +72,9 @@ export class Network {
     this.filepath = data.filepath ?? ''
     this.maxRetries = data.maxRetries ?? 3
     this.throttleConfig = data.throttle
-    const defaultProxy = normalizeAxiosProxy(Config.request.proxy)
     this.networkOptions = {
-      proxy: defaultProxy,
-      ...(data.networkOptions ?? {})
+      ...data.networkOptions,
+      proxy: data.networkOptions?.proxy ?? normalizeAxiosProxy(Config.request?.proxy)
     }
     this.outboundProfile = data.outboundProfile
     this.maxContentLength = data.maxContentLength
@@ -298,7 +297,7 @@ export class Network {
    * 获取响应头信息（仅首个字节）
    * 适用于获取视频流的完整大小
    */
-  async getHeaders (): Promise<AxiosResponse['headers']> {
+  async getHeaders (stopOnHttpRefusal = false): Promise<AxiosResponse['headers']> {
     const tryRequest = async (
       method: 'HEAD' | 'GET',
       extraHeaders?: Record<string, string>
@@ -307,6 +306,7 @@ export class Network {
         ...(this.config as AxiosRequestConfig),
         url: this.url,
         method,
+        timeout: this.timeout,
         responseType: 'stream',
         headers: {
           ...(this.config.headers as Record<string, string>),
@@ -330,6 +330,9 @@ export class Network {
 
       if (response.status >= 200 && response.status < 400) {
         return response
+      }
+      if (stopOnHttpRefusal && isDownloadHttpRefusal(response.status)) {
+        throw Object.assign(new Error(`获取响应头失败: HTTP ${response.status}`), { response: { status: response.status } })
       }
 
       logger.debug(`获取响应头时 ${method} 探测返回 HTTP ${response.status}，继续尝试其他策略`)

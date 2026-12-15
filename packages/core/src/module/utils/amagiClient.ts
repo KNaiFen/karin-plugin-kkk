@@ -187,6 +187,17 @@ export class AmagiBase {
 
           // 如果是函数，包装它以检查返回值
           if (typeof value === 'function') {
+            if (currentPath.join('.') === 'douyin.fetcher' && (prop === 'fetchShareSettings' || prop === 'fetchShareCarrierParse')) {
+              return value
+            }
+            // 登录凭证调用的参数、响应和异常都不进入通用请求诊断。
+            if (currentPath.join('.') === 'bilibili.fetcher' && (prop === 'refreshCredential' || prop === 'checkQrcodeStatus')) {
+              return async (...args: unknown[]) => {
+                const result: unknown = await value(...args)
+                if (isResultType(result) && !result.success) throw new Error('B站扫码状态查询失败')
+                return result
+              }
+            }
             return async (...args: any[]) => {
               recordFailureTraceStep('amagi.invoke.start', {
                 path: nextPath.join('.'),

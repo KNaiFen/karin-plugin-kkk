@@ -10,8 +10,9 @@ import { waitForPushJitter } from '@/module/utils/PushTaskJitter'
 import { Bilibilipush, DouYinpush, getBilibiliID, getDouyinID } from '@/platform'
 import { getBilibiliDynamicItem } from '@/platform/bilibili/dynamicDetail'
 import { formatBilibiliPushRiskCooldownRemaining, getBilibiliPushRiskCooldownState } from '@/platform/bilibili/pushRiskCooldown'
-import { normalizeDouyinArticleContent } from '@/platform/douyin/articleContent'
-import { buildDouyinLongTextWorkData, shouldUseDouyinLongTextCard } from '@/platform/douyin/longTextCard'
+import { normalizeDouyinArticleContent, resolveDouyinArticleForRender } from '@/platform/douyin/articleContent'
+import { getDouyinAvatarCandidates, resolveDouyinImageForRender } from '@/platform/douyin/image'
+import { resolveDouyinLongTextWorkData, shouldUseDouyinLongTextCard } from '@/platform/douyin/longTextCard'
 import { getDouyinShareableVideoUrl, getWorkCoverUrl, getWorkTypeInfo } from '@/platform/douyin/workType'
 
 let douyinPushRunning = false
@@ -91,9 +92,12 @@ const handleForcePush = wrapWithErrorHandler(async (e) => {
   businessName: '强制推送'
 })
 
+const douyinPushPrefix = /^#(?:设置|订阅)抖音推送/
+const bilibiliPushPrefix = /^#(?:设置|订阅)[bB]站推送/
+
 // 包装设置抖音推送命令
 const handleSetDouyinPush = wrapWithErrorHandler(async (e) => {
-  const query = e.msg.replace(/^#设置抖音推送/, '').trim()
+  const query = e.msg.replace(douyinPushPrefix, '').trim()
 
   // 检查是否是开启/关闭命令
   if (query === '开启' || query === '关闭') {
@@ -110,7 +114,7 @@ const handleSetDouyinPush = wrapWithErrorHandler(async (e) => {
     type: 'user',
     typeMode: 'strict'
   })
-  await new DouYinpush(e).setting(data.data)
+  await new DouYinpush(e).setting(data.data, query)
   return true
 }, {
   businessName: '设置抖音推送'
@@ -118,7 +122,7 @@ const handleSetDouyinPush = wrapWithErrorHandler(async (e) => {
 
 // 包装设置B站推送命令
 const handleSetBilibiliPush = wrapWithErrorHandler(async (e) => {
-  const query = e.msg.replace(/^#设置[bB]站推送/, '').replace(/^(?:[Uu][Ii][Dd]:)?/, '').trim()
+  const query = e.msg.replace(bilibiliPushPrefix, '').trim().replace(/^UID:\s*/i, '')
 
   // 检查是否是开启/关闭命令
   if (query === '开启' || query === '关闭') {
@@ -227,18 +231,16 @@ const handleTestDouyinPush = wrapWithErrorHandler(async (e) => {
   // 获取作品类型信息
   const workTypeInfo = getWorkTypeInfo(workInfo.data.aweme_detail)
 
-  // 获取封面 URL
-  const coverUrl = getWorkCoverUrl(workTypeInfo, workInfo.data.aweme_detail as any)
-
   // 如果是文章类型，使用文章模板
   if (workTypeInfo.isArticle) {
     const userProfile = await douyinFetcher.fetchUserProfile({ sec_uid: workInfo.data.aweme_detail.author.sec_uid, typeMode: 'strict' })
-    const article = normalizeDouyinArticleContent(workInfo.data.aweme_detail as Record<string, any>)
+    const article = await resolveDouyinArticleForRender(normalizeDouyinArticleContent(workInfo.data.aweme_detail))
 
     const img = await Render(e, 'douyin/article-work', {
       title: article.title,
       markdown: article.markdownOrText,
       images: article.images,
+      cover_url: article.coverUrl || undefined,
       read_time: article.readTime,
 
       // 互动数据
@@ -251,7 +253,7 @@ const handleTestDouyinPush = wrapWithErrorHandler(async (e) => {
       create_time: format(fromUnixTime(workInfo.data.aweme_detail.create_time), 'yyyy-MM-dd HH:mm'),
 
       // 用户信息
-      avater_url: 'https://p3-pc.douyinpic.com/aweme/1080x1080/' + userProfile.data.user.avatar_larger.uri,
+      avater_url: await resolveDouyinImageForRender(getDouyinAvatarCandidates(userProfile.data.user.avatar_larger)) ?? '',
       username: workInfo.data.aweme_detail.author.nickname,
       抖音号: userProfile.data.user.unique_id === '' ? userProfile.data.user.short_id : userProfile.data.user.unique_id,
       获赞: Common.count(userProfile.data.user.total_favorited),
@@ -281,7 +283,7 @@ const handleTestDouyinPush = wrapWithErrorHandler(async (e) => {
     const shareUrl = Config.douyin.push.shareType === 'web'
       ? (typeof realUrl === 'string' ? realUrl : workInfo.data.aweme_detail.share_url)
       : getDouyinShareableVideoUrl(workInfo.data.aweme_detail.video)
-    const img = await Render(e, 'douyin/long-text-work', buildDouyinLongTextWorkData(
+    const img = await Render(e, 'douyin/long-text-work', await resolveDouyinLongTextWorkData(
       workInfo.data.aweme_detail as Record<string, any>,
       {
         profile,
@@ -297,21 +299,21 @@ const handleTestDouyinPush = wrapWithErrorHandler(async (e) => {
 
   const userProfile = await douyinFetcher.fetchUserProfile({ sec_uid: workInfo.data.aweme_detail.author.sec_uid, typeMode: 'strict' })
   const img = await Render(e, workTypeInfo.templatePath, {
-    image_url: coverUrl,
+    image_url: await getWorkCoverUrl(workTypeInfo, workInfo.data.aweme_detail),
     desc: workInfo.data.aweme_detail.desc,
     dianzan: Common.count(workInfo.data.aweme_detail.statistics.digg_count),
     pinglun: Common.count(workInfo.data.aweme_detail.statistics.comment_count),
     share: Common.count(workInfo.data.aweme_detail.statistics.share_count),
     shouchang: Common.count(workInfo.data.aweme_detail.statistics.collect_count),
     create_time: format(fromUnixTime(workInfo.data.aweme_detail.create_time), 'yyyy-MM-dd HH:mm'),
-    avater_url: 'https://p3-pc.douyinpic.com/aweme/1080x1080/' + userProfile.data.user.avatar_larger.uri,
+    avater_url: await resolveDouyinImageForRender(getDouyinAvatarCandidates(userProfile.data.user.avatar_larger)) ?? '',
     share_url: Config.douyin.push.shareType === 'web' ? realUrl : getDouyinShareableVideoUrl(workInfo.data.aweme_detail.video),
     username: workInfo.data.aweme_detail.author.nickname,
     抖音号: userProfile.data.user.unique_id === '' ? userProfile.data.user.short_id : userProfile.data.user.unique_id,
     粉丝: Common.count(userProfile.data.user.follower_count),
     获赞: Common.count(userProfile.data.user.total_favorited),
     关注: Common.count(userProfile.data.user.following_count),
-    cooperation_info: (() => {
+    cooperation_info: await (async () => {
       const raw = workInfo.data.aweme_detail.cooperation_info
       if (!raw) return undefined
 
@@ -330,17 +332,15 @@ const handleTestDouyinPush = wrapWithErrorHandler(async (e) => {
       )
 
       // 只保留：头像链接一条、名字、职位（使用 avatar_url 字段）
-      const co_creators = rawCreators.map((c: { avatar_thumb: { url_list: (string | undefined)[]; uri: any }; nickname: any; role_title: any }) => {
-        const firstUrl =
-          c.avatar_thumb?.url_list?.[0] ??
-          (c.avatar_thumb?.uri ? `https://p3.douyinpic.com/${c.avatar_thumb.uri}` : undefined)
+      const co_creators = await Promise.all(rawCreators.map(async (c: { avatar_thumb: { url_list: (string | undefined)[]; uri: string }; nickname: string; role_title: string }) => {
+        const firstUrl = await resolveDouyinImageForRender(getDouyinAvatarCandidates(c.avatar_thumb))
 
         return {
           avatar_url: firstUrl,
           nickname: c.nickname,
           role_title: c.role_title
         }
-      })
+      }))
 
       // 基础人数取接口给的 co_creator_nums 与列表长度的较大值
       const baseCount = Math.max(Number(raw.co_creator_nums || 0), co_creators.length)
@@ -463,9 +463,9 @@ export const bilibiliPush = Config.bilibili.push.switch && karin.task('B站推�
 
 export const forcePush = karin.command(/#(抖音|B站)(全部)?强制推送/, handleForcePush, { name: '𝑪𝒊𝒂𝒍𝒍𝒐～(∠・ω< )⌒★', perm: 'master', event: 'message.group' })
 
-export const setdyPush = karin.command(/^#设置抖音推送/, handleSetDouyinPush, { name: 'kkk-推送功能-设置', event: 'message.group', perm: Config.douyin.push.permission })
+export const setdyPush = karin.command(douyinPushPrefix, handleSetDouyinPush, { name: 'kkk-推送功能-设置', event: 'message.group', perm: Config.douyin.push.permission })
 
-export const setbiliPush = karin.command(/^#设置[bB]站推送/, handleSetBilibiliPush, { name: 'kkk-推送功能-设置', event: 'message.group', perm: Config.bilibili.push.permission })
+export const setbiliPush = karin.command(bilibiliPushPrefix, handleSetBilibiliPush, { name: 'kkk-推送功能-设置', event: 'message.group', perm: Config.bilibili.push.permission })
 
 export const bilibiliPushList = karin.command(/^#?[bB]站推送列表$/, handleBilibiliPushList, { name: 'kkk-推送功能-列表', event: 'message.group' })
 

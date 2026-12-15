@@ -1,4 +1,6 @@
-import { createRichTextDocument } from '@kkk/richtext'
+import '../src/module/utils/Render/appleEmoji'
+
+import { createRichTextDocument, renderRichTextToReact, splitUnicodeEmoji } from '@kkk/richtext'
 import { Window } from 'happy-dom'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -50,6 +52,50 @@ describe('Platform template pagination', () => {
     expect(figure.textContent).toBe('测试图注')
     expect(paragraph.textContent).toBe('图片前 测试图注 图片后')
     expect(paragraph.querySelector('div')).toBeNull()
+  })
+
+  it('在原有链接和字体样式内嵌入离线 Apple Emoji，并保留文本呈现和平台表情', () => {
+    const bare = '™ © ® ❤\uFE0E ⚠\uFE0E'
+    const expected = ['❤', '👩‍💻', '👍🏽', '🇨🇳']
+    expect(splitUnicodeEmoji(bare)).toEqual([{ type: 'text', text: bare }])
+    const { document } = new Window()
+    document.body.innerHTML = renderToStaticMarkup(renderRichTextToReact(createRichTextDocument([
+      { type: 'text', text: bare + ' ' + expected.join(' '), style: { link: 'https://example.com', color: 'red', fontSize: '24px' } },
+      { type: 'emoji', name: '平台表情', src: photo, scale: 3 }
+    ])))
+    const anchor = document.querySelector('a')!
+    const emojis = [...anchor.querySelectorAll('img[data-apple-emoji="true"]')]
+    expect(anchor.getAttribute('href')).toBe('https://example.com')
+    expect(anchor.style.color).toBe('red')
+    expect(anchor.style.fontSize).toBe('24px')
+    expect(anchor.textContent).toContain(bare)
+    expect(emojis.map(emoji => emoji.alt)).toEqual(expected)
+    expect(emojis.every(emoji => emoji.getAttribute('src')?.startsWith('data:image/png;base64,iVBOR'))).toBe(true)
+    expect(document.querySelector('img[alt="平台表情"]')?.style.height).toBe('4.5em')
+  })
+
+  it('Markdown 只转普通文字中的 Emoji，并把封面、正文映射图片和图注分开', () => {
+    const { document } = new Window()
+    document.body.innerHTML = renderToStaticMarkup(createElement(DouyinArticleWork, {
+      qrCodeDataUrl: '',
+      data: {
+        title: '测试文章', cover_url: photo, read_time: 2,
+        markdown: '普通 **❤** 与 `👩‍💻`\n\n```txt\n👍🏽\n```\n\n![图片图注](https://example.com/small.png)',
+        images: [{ markdown_url: 'https://example.com/small.png', high_image_url: photo, ai_high_image_url: photo, origin_image_url: photo }],
+        dianzan: '0', pinglun: '0', shouchang: '0', share: '0', create_time: '2026-12-15',
+        avater_url: photo, username: '作者', 抖音号: '123', 获赞: '0', 关注: '0', 粉丝: '0', share_url: ''
+      }
+    }))
+    const emojis = [...document.querySelectorAll('img[data-apple-emoji="true"]')]
+    expect(emojis).toHaveLength(1)
+    expect(emojis[0].closest('strong')).not.toBeNull()
+    expect(emojis[0].getAttribute('src')).toMatch(/^data:image\/png;base64,iVBOR/)
+    expect([...document.querySelectorAll('code')].map(el => el.textContent.trim())).toEqual(['👩‍💻', '👍🏽'])
+    const cover = document.querySelector('img[alt="文章封面"]')
+    expect(cover?.parentElement?.hasAttribute('data-page-avoid-split')).toBe(true)
+    const figure = document.querySelector('img[alt="图片图注"]')
+    expect(figure?.getAttribute('src')).toBe(photo)
+    expect(figure?.parentElement?.textContent).toBe('图片图注')
   })
 
   it('uses a themed Xiaohongshu QR surface and reports hidden comment images', () => {

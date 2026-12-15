@@ -3,6 +3,8 @@ douyin:
 
 # B站ck
 bilibili:
+# B站登录态续期令牌（扫码登录写入）
+bilibiliRefreshToken: ''
 
 # 快手ck
 kuaishou: 

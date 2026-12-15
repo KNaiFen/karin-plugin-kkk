@@ -1,5 +1,7 @@
 import { logger } from 'node-karin'
 
+import { pickChromiumImageUrl, resolveDouyinImageForRender } from './image'
+
 export type DouyinArticleImage = {
   ai_high_image_url: string
   high_image_url: string
@@ -27,6 +29,12 @@ const pickFirstString = (...values: unknown[]): string => {
     if (trimmed) return trimmed
   }
   return ''
+}
+
+const pickHeadPoster = (content: Record<string, unknown>): string => {
+  const links = (content.head_poster_list as { url_list?: unknown } | undefined)?.url_list
+  const candidates = [...Array.isArray(links) ? links : [], content.pre_cover].filter((value): value is string => typeof value === 'string')
+  return pickChromiumImageUrl(...candidates) ?? pickFirstString(...candidates)
 }
 
 const safeParseJson = <T> (value: unknown, fieldName?: string): T | null => {
@@ -129,10 +137,7 @@ export const parseDouyinArticleContentValue = (value: unknown): {
   if (parsed && typeof parsed === 'object') {
     return {
       markdownOrText: pickFirstString(parsed.markdown, parsed.text, parsed.content, parsed.desc),
-      headPosterUrl: pickFirstString(
-        (parsed.head_poster_list as { url_list?: unknown[] } | undefined)?.url_list?.[0],
-        parsed.pre_cover
-      ),
+      headPosterUrl: pickHeadPoster(parsed),
       readTime: toNumber(parsed.read_time)
     }
   }
@@ -174,10 +179,7 @@ export const normalizeDouyinArticleContent = (
       .filter((item): item is DouyinArticleImage => Boolean(item))
   )
 
-  const feHeadPosterUrl = pickFirstString(
-    (feData.head_poster_list as { url_list?: unknown[] } | undefined)?.url_list?.[0],
-    feData.pre_cover
-  )
+  const feHeadPosterUrl = pickHeadPoster(feData)
   const awemeImageList = dedupeByUrl(
     (Array.isArray(aweme?.images) ? aweme.images : [])
       .map((item) => normalizeArticleImage({ url: pickGraphicImageUrl(item ?? {}) }))
@@ -212,6 +214,27 @@ export const normalizeDouyinArticleContent = (
     ),
     images,
     readTime: Math.max(0, toNumber(feData.read_time) || parsedArticleContent.readTime),
-    coverUrl: pickFirstString(images[0]?.high_image_url, images[0]?.origin_image_url, coverUrl)
+    coverUrl: pickFirstString(feHeadPosterUrl, parsedArticleContent.headPosterUrl, coverUrl, images[0]?.high_image_url)
+  }
+}
+
+export const resolveDouyinArticleForRender = async (article: DouyinNormalizedArticleContent): Promise<DouyinNormalizedArticleContent> => {
+  const resolved = await Promise.all(article.images.map(async image => ({
+    ...image,
+    high_image_url: await resolveDouyinImageForRender([image.high_image_url, image.origin_image_url]) ?? ''
+  })))
+  const failed = new Set(resolved.filter(image => !image.high_image_url).map(image => image.markdown_url))
+  const images = resolved.filter(image => image.high_image_url)
+  const coverIndex = article.images.findIndex(image => image.high_image_url === article.coverUrl || image.origin_image_url === article.coverUrl)
+  const cover = coverIndex >= 0
+    ? resolved[coverIndex].high_image_url
+    : await resolveDouyinImageForRender([article.coverUrl])
+  return {
+    ...article,
+    images,
+    coverUrl: cover || images[0]?.high_image_url || '',
+    markdownOrText: failed.size
+      ? article.markdownOrText.replace(/!\[[^\]]*\]\(<?([^>\s)]+)>?[^)]*\)/g, (reference, url: string) => failed.has(url) ? '' : reference)
+      : article.markdownOrText
   }
 }

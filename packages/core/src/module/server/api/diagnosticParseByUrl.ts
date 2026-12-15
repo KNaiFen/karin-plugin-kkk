@@ -371,7 +371,7 @@ const buildReplySummary = (
     }
   }
 
-  const sendContent = Array.isArray(platformConfig.sendContent) && platformConfig.sendContent.length > 0
+  const sendContent = Array.isArray(platformConfig.sendContent)
     ? platformConfig.sendContent
     : (defaultSendContent[platform] ?? [])
 

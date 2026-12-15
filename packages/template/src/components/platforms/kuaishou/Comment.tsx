@@ -10,6 +10,7 @@ import { zhCN } from 'date-fns/locale'
 import { Heart, MessageCircle, QrCode } from 'lucide-react'
 import React from 'react'
 
+import { QRCodeWithAvatar } from '../../common/QRCodeWithAvatar'
 import { DefaultLayout } from '../../layouts/DefaultLayout'
 
 const kuaishouMentionClassName = 'text-[#03488d] dark:text-[#c7daef]'
@@ -57,6 +58,7 @@ const formatKuaishouLikeCount = (count: number): string => {
  */
 const KuaishouQRCodeSection: React.FC<KuaishouQRCodeSectionProps> = ({
   qrCodeDataUrl,
+  qrAvatarDataUrl,
   type,
   imageLength
 }) => {
@@ -65,7 +67,7 @@ const KuaishouQRCodeSection: React.FC<KuaishouQRCodeSectionProps> = ({
       <div className='mt-20 flex items-center justify-center w-150 h-150 bg-surface rounded-lg shadow-medium'>
         {qrCodeDataUrl
           ? (
-            <img src={qrCodeDataUrl} alt='二维码' className='object-contain w-full h-full' />
+            <QRCodeWithAvatar qrCodeDataUrl={qrCodeDataUrl} avatarUrl={qrAvatarDataUrl} />
           )
           : (
             <div className='flex flex-col justify-center items-center text-muted'>
@@ -239,6 +241,7 @@ export const KuaishouComment: React.FC<Omit<KuaishouCommentProps, 'templateType'
           />
           <KuaishouQRCodeSection
             qrCodeDataUrl={props.qrCodeDataUrl || ''}
+            qrAvatarDataUrl={props.qrAvatarDataUrl}
             type={props.data?.Type || '视频'}
             imageLength={props.data?.ImageLength}
             useDarkTheme={props.data?.useDarkTheme}

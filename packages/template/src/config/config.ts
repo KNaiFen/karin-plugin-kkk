@@ -24,6 +24,7 @@ import { DouyinFavoriteList } from '../components/platforms/douyin/FavoriteList'
 import { DouyinImageWork } from '../components/platforms/douyin/ImageWork'
 import { DouyinLive } from '../components/platforms/douyin/Live'
 import { DouyinLongTextWork } from '../components/platforms/douyin/LongTextWork'
+import { DouyinMix } from '../components/platforms/douyin/Mix'
 import { DouyinMusicInfo } from '../components/platforms/douyin/MusicInfo'
 import { DouyinQrcodeImg } from '../components/platforms/douyin/qrcodeImg'
 import { DouyinRecommendList } from '../components/platforms/douyin/RecommendList'
@@ -158,6 +159,11 @@ export const componentConfigs: ExtendedPlatformConfig[] = baseComponentConfigs.m
             return createComponentConfig(baseComponent, {
               validateData: data => hasStringProperty(data, 'share_url'),
               component: DouyinMusicInfo
+            })
+          case 'mix':
+            return createComponentConfig(baseComponent, {
+              validateData: data => isObject(data) && typeof data.mix_name === 'string' && Array.isArray(data.episodes),
+              component: DouyinMix
             })
           case 'user_profile':
             return createComponentConfig(baseComponent, {

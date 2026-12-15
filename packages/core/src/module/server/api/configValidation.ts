@@ -21,7 +21,7 @@ import { uploadConfigSchema } from '@/module/config/upload.schema'
 import { wechatConfigSchema } from '@/module/config/wechat.schema'
 import { weiboConfigSchema } from '@/module/config/weibo.schema'
 import { xConfigSchema } from '@/module/config/x.schema'
-import { xiaohongshuConfigSchema } from '@/module/config/xiaohongshu.schema'
+import { isValidXiaohongshuSubCommentCount, xiaohongshuConfigSchema } from '@/module/config/xiaohongshu.schema'
 import { zhihuConfigSchema } from '@/module/config/zhihu.schema'
 import { isPlainObject, normalizeDottedConfigObject } from '@/module/utils/configPath'
 import { Root } from '@/root'
@@ -137,6 +137,7 @@ const getAllowedDottedKeys = (module: ConfigModuleKey): Set<string> => {
 
   const defaultKeys = readModuleDefaultShapeKeys(module as keyof ConfigType)
   for (const key of listFieldKeys(module)) defaultKeys.add(key)
+  if (module === 'cookies') defaultKeys.delete('bilibiliRefreshToken')
 
   if (module === 'app') {
     for (const aliasModule of appAliasModules) {
@@ -290,7 +291,7 @@ const validateAgainstAllowedKeys = <T>(
 
     for (const key of normalizedKeys) {
       if (!allowedKeys.has(key)) {
-        invalidKeys.add(key)
+        invalidKeys.add(module === 'cookies' && key.startsWith('bilibiliRefreshToken') ? '<内部配置项>' : key)
       }
     }
   }
@@ -302,11 +303,18 @@ const validateAgainstAllowedKeys = <T>(
   const normalized = normalizeDottedConfigObject(value) as T
   const fieldSchemas = getFieldSchemaMap(module)
   for (const key of collectLeafKeys(normalized)) {
+    const value = getPathValue(normalized, key)
     const field = fieldSchemas.get(key)
-    if (field && !isValidFieldValue(field, getPathValue(normalized, key))) {
+    if (field && !isValidFieldValue(field, value)) {
       invalidKeys.add(key)
     }
-    if (module === guestCookieModuleKey && !isValidGuestCookieValue(key, getPathValue(normalized, key))) {
+    if (module === guestCookieModuleKey && !isValidGuestCookieValue(key, value)) {
+      invalidKeys.add(key)
+    }
+    if (module === 'xiaohongshu' && key === 'subCommentCount' && !isValidXiaohongshuSubCommentCount(value)) {
+      invalidKeys.add(key)
+    }
+    if (module === 'cookies' && key === 'bilibili' && typeof value !== 'string') {
       invalidKeys.add(key)
     }
   }

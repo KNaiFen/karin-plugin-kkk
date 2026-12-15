@@ -2,7 +2,7 @@ import { format, fromUnixTime } from 'date-fns'
 import type { AdapterType, ImageElement, Message } from 'node-karin'
 import karin, { common, logger } from 'node-karin'
 
-import { cleanOldDynamicCache, douyinDB } from '@/module/db'
+import { cleanOldDynamicCache, douyinDB, type DouyinSlidingCacheScope } from '@/module/db'
 import { reloadAmagiConfig } from '@/module/utils/amagiClient'
 import type { downLoadFileOptions } from '@/module/utils/Base'
 import { Base } from '@/module/utils/Base'
@@ -15,13 +15,14 @@ import {
   Render,
   sendRenderedImagesToContact
 } from '@/module/utils/Render'
-import { normalizeDouyinArticleContent } from '@/platform/douyin/articleContent'
+import { normalizeDouyinArticleContent, resolveDouyinArticleForRender } from '@/platform/douyin/articleContent'
 import { DouYin } from '@/platform/douyin/douyin'
 import type { DouyinIdData } from '@/platform/douyin/getID'
 import { getDouyinID } from '@/platform/douyin/getID'
-import { buildDouyinLongTextWorkData, shouldUseDouyinLongTextCard } from '@/platform/douyin/longTextCard'
+import { getDouyinAvatarCandidates, resolveDouyinImageForRender } from '@/platform/douyin/image'
+import { resolveDouyinLongTextWorkData, shouldUseDouyinLongTextCard } from '@/platform/douyin/longTextCard'
 import { getDouyinShareableVideoUrl, getWorkCoverUrl, getWorkTypeDisplayName, getWorkTypeInfo } from '@/platform/douyin/workType'
-import type { douyinPushItem } from '@/types/config/pushlist'
+import type { douyinPushItem, DouyinPushType } from '@/types/config/pushlist'
 
 import {
   assertSuccessfulDouyinPushResult,
@@ -45,6 +46,7 @@ const douyinBaseHeaders: NonNullable<downLoadFileOptions['headers']> = {
 }
 
 const DOUYIN_PUSH_LIST_LOOKBACK_COUNT = 50
+const allDouyinPushTypes: readonly DouyinPushType[] = ['post', 'live', 'favorite', 'recommend']
 
 type DouyinAuthorDisplayInfo = {
   nickname: string
@@ -52,17 +54,8 @@ type DouyinAuthorDisplayInfo = {
   douyinId: string
 }
 
-const getDouyinAvatarUrl = (user: any): string => {
-  const avatars = [user?.avatar_larger, user?.avatar_medium, user?.avatar_thumb]
-  for (const avatar of avatars) {
-    const directUrl = avatar?.url_list?.find((value: unknown) => typeof value === 'string' && value)
-    if (directUrl) return directUrl
-
-    if (avatar?.uri) return `https://p3-pc.douyinpic.com/aweme/1080x1080/${avatar.uri}`
-  }
-
-  return ''
-}
+const getDouyinAvatarUrl = async (user: Record<string, any>): Promise<string> =>
+  await resolveDouyinImageForRender(getDouyinAvatarCandidates(user.avatar_larger, user.avatar_medium, user.avatar_thumb)) ?? ''
 
 const getDouyinUserId = (user: any): string => {
   const uniqueId = user?.unique_id
@@ -71,13 +64,13 @@ const getDouyinUserId = (user: any): string => {
   return typeof user?.short_id === 'string' ? user.short_id : ''
 }
 
-const getDouyinAuthorDisplayInfo = (detailData: Record<string, any>): DouyinAuthorDisplayInfo => {
+const getDouyinAuthorDisplayInfo = async (detailData: Record<string, any>): Promise<DouyinAuthorDisplayInfo> => {
   const authorProfile = detailData.author_user_info?.data?.user
   const author = authorProfile ?? detailData.author ?? {}
 
   return {
     nickname: typeof author.nickname === 'string' && author.nickname ? author.nickname : '未知作者',
-    avatar: getDouyinAvatarUrl(author),
+    avatar: await getDouyinAvatarUrl(author),
     douyinId: getDouyinUserId(author)
   }
 }
@@ -155,6 +148,8 @@ export class DouYinpush extends Base {
     let syntheticCounter = 0
     const event = {
       msg: iddata.resolvedUrl ?? '',
+      selfId: botId,
+      __kkkSuppressUploadTips: true,
       isGroup: true,
       userId: botId,
       messageId: `douyin-push-parse-${iddata.aweme_id ?? ++syntheticCounter}`,
@@ -317,32 +312,32 @@ export class DouYinpush extends Base {
 
     await this.syncConfigToDatabase()
 
-    // 清理旧的作品缓存记录
-    const deletedCount = await cleanOldDynamicCache('douyin', DOUYIN_CACHE_RETENTION_DAYS)
+    const syncedLists: DouyinSlidingCacheScope[] = []
+    let data: WillBePushList | undefined
+    if (await this.checkremark()) {
+      logger.warn('[DouYinPush] 推送列表为空，跳过本轮抖音推送')
+    } else {
+      // 检查并补全配置文件中缺失的字段
+      this.ensureConfigFields(Config.pushlist.douyin)
+
+      // 获取已注册的 bot 列表，过滤未注册的 bot
+      const registeredBotIds = karin.getAllBotID()
+      const filteredPushList = this.filterPushListByRegisteredBots(Config.pushlist.douyin, registeredBotIds)
+      logger.info(`[DouYinPush] Bot 过滤：已注册 ${registeredBotIds.length} 个，配置目标 ${countDouyinPushTargets(Config.pushlist.douyin)} 个，过滤后订阅 ${filteredPushList.length} 项，目标 ${countDouyinPushTargets(filteredPushList)} 个`)
+
+      if (filteredPushList.length === 0) {
+        logger.warn(`[DouYinPush] 没有已注册的 bot 可用于抖音推送，已注册Bot=[${registeredBotIds.join(', ') || '无'}]，配置Bot=[${getDouyinPushBotIds(Config.pushlist.douyin).join(', ') || '无'}]`)
+      } else {
+        data = await this.getDynamicList(filteredPushList, syncedLists)
+      }
+    }
+
+    const deletedCount = await cleanOldDynamicCache('douyin', DOUYIN_CACHE_RETENTION_DAYS, syncedLists)
     if (deletedCount > 0) {
       logger.info(`已清理 ${deletedCount} 条过期的抖音作品缓存记录`)
     }
+    if (!data) return true
 
-    // 检查备注信息
-    if (await this.checkremark()) {
-      logger.warn('[DouYinPush] 推送列表为空，跳过本轮抖音推送')
-      return true
-    }
-
-    // 检查并补全配置文件中缺失的字段
-    this.ensureConfigFields(Config.pushlist.douyin)
-
-    // 获取已注册的 bot 列表，过滤未注册的 bot
-    const registeredBotIds = karin.getAllBotID()
-    const filteredPushList = this.filterPushListByRegisteredBots(Config.pushlist.douyin, registeredBotIds)
-    logger.info(`[DouYinPush] Bot 过滤：已注册 ${registeredBotIds.length} 个，配置目标 ${countDouyinPushTargets(Config.pushlist.douyin)} 个，过滤后订阅 ${filteredPushList.length} 项，目标 ${countDouyinPushTargets(filteredPushList)} 个`)
-
-    if (filteredPushList.length === 0) {
-      logger.warn(`[DouYinPush] 没有已注册的 bot 可用于抖音推送，已注册Bot=[${registeredBotIds.join(', ') || '无'}]，配置Bot=[${getDouyinPushBotIds(Config.pushlist.douyin).join(', ') || '无'}]`)
-      return true
-    }
-
-    const data = await this.getDynamicList(filteredPushList)
     const pushCount = Object.keys(data).length
     logger.info(`[DouYinPush] 内容检查完成：待推送 ${pushCount} 项，耗时 ${Date.now() - actionStartTime}ms`)
 
@@ -366,8 +361,8 @@ export class DouYinpush extends Base {
 
     for (const item of pushList) {
       // 检查并补全 pushTypes 字段
-      if (!item.pushTypes || item.pushTypes.length === 0) {
-        item.pushTypes = ['post', 'live', 'favorite', 'recommend']
+      if (!Array.isArray(item.pushTypes)) {
+        item.pushTypes = [...allDouyinPushTypes]
         hasChanges = true
         logger.info(`为用户 ${item.remark ?? item.sec_uid} 自动补全推送类型：作品列表、直播、收藏、推荐`)
       }
@@ -517,7 +512,7 @@ export class DouYinpush extends Base {
 
             img = await Render(this.e, 'douyin/live', {
             //@ts-ignore
-              image_url: liveItem.cover.url_list[0],
+              image_url: await resolveDouyinImageForRender(liveItem.cover.url_list) ?? '',
               //@ts-ignore
               text: liveItem.title,
               partition_title: Detail_Data.live_data.data.data.partition_road_map?.partition?.title || '未知分区',
@@ -527,7 +522,7 @@ export class DouYinpush extends Base {
               //@ts-ignore
               total_viewers: liveItem.stats.total_user_str,
               username: Detail_Data.user_info.data.user.nickname,
-              avater_url: 'https://p3-pc.douyinpic.com/aweme/1080x1080/' + Detail_Data.user_info.data.user.avatar_larger.uri,
+              avater_url: await getDouyinAvatarUrl(Detail_Data.user_info.data.user),
               fans: this.count(Detail_Data.user_info.data.user.follower_count),
               share_url: 'https://live.douyin.com/' + Detail_Data.room_data.owner.web_rid,
               dynamicTYPE: '直播动态推送',
@@ -560,11 +555,11 @@ export class DouYinpush extends Base {
             // 根据推送类型选择不同的渲染模板和数据
             if (pushItem.pushType === 'favorite') {
             // 喜欢列表模板：需要显示"谁喜欢了谁的作品"
-              const author = getDouyinAuthorDisplayInfo(Detail_Data)
+              const author = await getDouyinAuthorDisplayInfo(Detail_Data)
 
               // 获取作品类型信息和封面
               const workTypeInfo = getWorkTypeInfo(Detail_Data as any)
-              const coverUrl = getWorkCoverUrl(workTypeInfo, Detail_Data as any)
+              const coverUrl = await getWorkCoverUrl(workTypeInfo, Detail_Data)
 
               img = await Render(this.e, 'douyin/favorite-list', {
                 image_url: coverUrl,
@@ -577,7 +572,7 @@ export class DouYinpush extends Base {
                 create_time: format(fromUnixTime(pushItem.create_time), 'yyyy-MM-dd HH:mm'),
                 // 点赞者信息（订阅者）
                 liker_username: pushItem.remark,
-                liker_avatar: 'https://p3-pc.douyinpic.com/aweme/1080x1080/' + Detail_Data.user_info.data.user.avatar_larger.uri,
+                liker_avatar: await getDouyinAvatarUrl(Detail_Data.user_info.data.user),
                 liker_douyin_id: Detail_Data.user_info.data.user.unique_id === '' ? Detail_Data.user_info.data.user.short_id : Detail_Data.user_info.data.user.unique_id,
                 // 作品作者信息
                 author_username: author.nickname,
@@ -587,11 +582,11 @@ export class DouYinpush extends Base {
               }, { skipWatermark: true })
             } else if (pushItem.pushType === 'recommend') {
             // 推荐列表模板
-              const author = getDouyinAuthorDisplayInfo(Detail_Data)
+              const author = await getDouyinAuthorDisplayInfo(Detail_Data)
 
               // 获取作品类型信息和封面
               const workTypeInfo = getWorkTypeInfo(Detail_Data as any)
-              const coverUrl = getWorkCoverUrl(workTypeInfo, Detail_Data as any)
+              const coverUrl = await getWorkCoverUrl(workTypeInfo, Detail_Data)
 
               img = await Render(this.e, 'douyin/recommend-list', {
                 image_url: coverUrl,
@@ -605,7 +600,7 @@ export class DouYinpush extends Base {
 
                 // 推荐者信息（订阅者）
                 recommender_username: pushItem.remark,
-                recommender_avatar: 'https://p3-pc.douyinpic.com/aweme/1080x1080/' + Detail_Data.user_info.data.user.avatar_larger.uri,
+                recommender_avatar: await getDouyinAvatarUrl(Detail_Data.user_info.data.user),
                 recommender_douyin_id: Detail_Data.user_info.data.user.unique_id === '' ? Detail_Data.user_info.data.user.short_id : Detail_Data.user_info.data.user.unique_id,
 
                 // 作品作者信息
@@ -621,18 +616,16 @@ export class DouYinpush extends Base {
               // 获取作品类型信息
               const workTypeInfo = getWorkTypeInfo(Detail_Data as any)
 
-              // 获取封面 URL
-              const coverUrl = getWorkCoverUrl(workTypeInfo, Detail_Data as any)
-
               // 如果是文章类型，使用文章模板
               if (workTypeInfo.isArticle) {
-                const article = normalizeDouyinArticleContent(Detail_Data as Record<string, any>)
+                const article = await resolveDouyinArticleForRender(normalizeDouyinArticleContent(Detail_Data))
 
                 // 渲染文章模板
                 img = await Render(this.e, 'douyin/article-work', {
                   title: article.title,
                   markdown: article.markdownOrText,
                   images: article.images,
+                  cover_url: article.coverUrl || undefined,
                   read_time: article.readTime,
 
                   // 互动数据
@@ -645,7 +638,7 @@ export class DouYinpush extends Base {
                   create_time: format(fromUnixTime(pushItem.create_time), 'yyyy-MM-dd HH:mm'),
 
                   // 用户信息
-                  avater_url: 'https://p3-pc.douyinpic.com/aweme/1080x1080/' + Detail_Data.user_info.data.user.avatar_larger.uri,
+                  avater_url: await getDouyinAvatarUrl(Detail_Data.user_info.data.user),
                   username: Detail_Data.author.nickname,
                   抖音号: Detail_Data.user_info.data.user.unique_id === '' ? Detail_Data.user_info.data.user.short_id : Detail_Data.user_info.data.user.unique_id,
                   获赞: this.count(Detail_Data.user_info.data.user.total_favorited),
@@ -663,7 +656,7 @@ export class DouYinpush extends Base {
                   ? (typeof realUrl === 'string' ? realUrl : Detail_Data.share_url)
                   : getDouyinShareableVideoUrl(Detail_Data.video)
 
-                img = await Render(this.e, 'douyin/long-text-work', buildDouyinLongTextWorkData(
+                img = await Render(this.e, 'douyin/long-text-work', await resolveDouyinLongTextWorkData(
                   Detail_Data as Record<string, any>,
                   {
                     profile: Detail_Data.user_info.data.user,
@@ -675,14 +668,14 @@ export class DouYinpush extends Base {
               } else {
                 // 视频或图文作品
                 img = await Render(this.e, workTypeInfo.templatePath, {
-                  image_url: coverUrl,
+                  image_url: await getWorkCoverUrl(workTypeInfo, Detail_Data),
                   desc: this.desc(Detail_Data, Detail_Data.desc),
                   dianzan: this.count(Detail_Data.statistics.digg_count),
                   pinglun: this.count(Detail_Data.statistics.comment_count),
                   share: this.count(Detail_Data.statistics.share_count),
                   shouchang: this.count(Detail_Data.statistics.collect_count),
                   create_time: format(fromUnixTime(pushItem.create_time), 'yyyy-MM-dd HH:mm'),
-                  avater_url: 'https://p3-pc.douyinpic.com/aweme/1080x1080/' + Detail_Data.user_info.data.user.avatar_larger.uri,
+                  avater_url: await getDouyinAvatarUrl(Detail_Data.user_info.data.user),
                   share_url: Config.douyin.push.shareType === 'web' ? realUrl : getDouyinShareableVideoUrl(Detail_Data.video),
                   username: Detail_Data.user_info.data.user.nickname,
                   抖音号: Detail_Data.user_info.data.user.unique_id === '' ? Detail_Data.user_info.data.user.short_id : Detail_Data.user_info.data.user.unique_id,
@@ -690,7 +683,7 @@ export class DouYinpush extends Base {
                   获赞: this.count(Detail_Data.user_info.data.user.total_favorited),
                   关注: this.count(Detail_Data.user_info.data.user.following_count),
                   dynamicTYPE: dynamicTypeLabel,
-                  cooperation_info: (() => {
+                  cooperation_info: await (async () => {
                     const raw = Detail_Data.cooperation_info
                     if (!raw) return undefined
 
@@ -707,20 +700,19 @@ export class DouYinpush extends Base {
                     )
 
                     // 简化共创者信息：只保留头像链接、名字、职位（使用 avatar_url）
-                    const co_creators = rawCreators.map((c: {
+                    const co_creators = await Promise.all(rawCreators.map(async (c: {
                       avatar_thumb: { url_list: (string | undefined)[]; uri: any }
                       nickname: any
                       role_title: any
                     }) => {
-                      const avatarUrl = c.avatar_thumb?.url_list?.[0] ??
-                      (c.avatar_thumb?.uri ? `https://p3.douyinpic.com/${c.avatar_thumb.uri}` : undefined)
+                      const avatarUrl = await resolveDouyinImageForRender(getDouyinAvatarCandidates(c.avatar_thumb))
 
                       return {
                         avatar_url: avatarUrl,
                         nickname: c.nickname,
                         role_title: c.role_title
                       }
-                    })
+                    }))
 
                     if (
                       Detail_Data.author &&
@@ -731,8 +723,7 @@ export class DouYinpush extends Base {
                     )
                     ) {
                       co_creators.unshift({
-                        avatar_url: Detail_Data.author.avatar_thumb?.url_list?.[0] ??
-                        (Detail_Data.author.avatar_thumb?.uri ? `https://p3.douyinpic.com/${Detail_Data.author.avatar_thumb.uri}` : undefined),
+                        avatar_url: await resolveDouyinImageForRender(getDouyinAvatarCandidates(Detail_Data.author.avatar_thumb)),
                         nickname: Detail_Data.author.nickname,
                         role_title: '作者'
                       })
@@ -846,7 +837,7 @@ export class DouYinpush extends Base {
    * 根据配置文件获取用户当天的作品列表。
    * @returns 将要推送的列表
    */
-  async getDynamicList (userList: douyinPushItem[]): Promise<WillBePushList> {
+  async getDynamicList (userList: douyinPushItem[], syncedLists?: DouyinSlidingCacheScope[]): Promise<WillBePushList> {
     const willbepushlist: WillBePushList = {}
 
     try {
@@ -947,6 +938,7 @@ export class DouYinpush extends Base {
                     () => this.amagi.douyin.fetcher.fetchUserFavoriteList({ sec_uid, number: DOUYIN_PUSH_LIST_LOOKBACK_COUNT, typeMode: 'strict' }),
                     `获取用户 ${item.remark ?? sec_uid} 喜欢列表`
                   )
+                  assertSuccessfulDouyinPushResult(favoritelist, listName)
                   if (favoritelist.data.aweme_list.length === 0) logger.warn(`${item.remark}(${item.short_id}) 获取到的喜欢列表数量为零！此博主可能未公开他/她的喜欢列表`)
                   contentList = favoritelist.data.aweme_list || []
                   break
@@ -960,9 +952,13 @@ export class DouYinpush extends Base {
                     () => this.amagi.douyin.fetcher.fetchUserRecommendList({ sec_uid, number: DOUYIN_PUSH_LIST_LOOKBACK_COUNT, typeMode: 'strict' }),
                     `获取用户 ${item.remark ?? sec_uid} 推荐列表`
                   )
+                  assertSuccessfulDouyinPushResult(recommendlist, listName)
                   if (recommendlist.data.aweme_list.length === 0) logger.warn(`${item.remark}(${item.short_id}) 获取到的推荐列表数量为零！此博主可能未公开他/她的推荐列表`)
                   contentList = recommendlist.data.aweme_list || []
                   break
+              }
+              if (pushType === 'favorite' || pushType === 'recommend') {
+                contentList = contentList.filter(aweme => typeof aweme?.aweme_id === 'string' && aweme.aweme_id.trim())
               }
             } catch (error) {
               if (pushType === 'favorite' || pushType === 'recommend') {
@@ -989,6 +985,9 @@ export class DouYinpush extends Base {
                 case 'recommend':
                   pushItems = await processRecommendList(contentList, sec_uid, userinfo, item, targets, this.force)
                   break
+              }
+              if (pushType === 'favorite' || pushType === 'recommend') {
+                syncedLists?.push({ sec_uid, pushType })
               }
 
               // 将返回的推送项添加到willbepushlist中
@@ -1022,18 +1021,16 @@ export class DouYinpush extends Base {
   /**
    * 设置或更新特定 sec_uid 的群组信息。
    * @param data 抖音的搜索结果数据。需要接口返回的原始数据
+   * @param inputDouyinId 用户输入的抖音号
    * @returns 操作成功或失败的消息字符串。
    */
-  async setting (data: DouyinSearchInfo): Promise<void> {
+  async setting (data: DouyinSearchInfo, inputDouyinId: string): Promise<void> {
     const groupInfo = await this.e.bot.getGroupInfo('groupId' in this.e && this.e.groupId ? this.e.groupId : '')
     const config = Config.pushlist // 读取配置文件
     const groupId = 'groupId' in this.e && this.e.groupId ? this.e.groupId : ''
     const botId = this.e.selfId
 
     try {
-      // 获取用户输入的抖音号
-      const inputDouyinId = this.e.msg.replace(/^#设置抖音推送/, '').trim()
-
       // 在用户列表中查找匹配的用户
       let matchedUser = null
       for (const userItem of data.user_list ?? []) {
@@ -1107,8 +1104,8 @@ export class DouYinpush extends Base {
           existingItem.group_id.push(`${groupId}:${botId}`)
 
           // 确保 pushTypes 字段存在，如果不存在则添加默认值
-          if (!existingItem.pushTypes || existingItem.pushTypes.length === 0) {
-            existingItem.pushTypes = ['post', 'live']
+          if (!Array.isArray(existingItem.pushTypes)) {
+            existingItem.pushTypes = [...allDouyinPushTypes]
           }
 
           // 同时在数据库中添加订阅
@@ -1176,7 +1173,7 @@ export class DouYinpush extends Base {
       const pushTypes = configItem?.pushTypes || ['post']
 
       renderOpt.push({
-        avatar_img: userInfo.data.user.avatar_larger.url_list[0],
+        avatar_img: await getDouyinAvatarUrl(userInfo.data.user),
         username: userInfo.data.user.nickname,
         short_id: userInfo.data.user.unique_id === '' ? userInfo.data.user.short_id : userInfo.data.user.unique_id,
         fans: this.count(userInfo.data.user.follower_count),
@@ -1309,15 +1306,10 @@ export class DouYinpush extends Base {
 * @returns 是否应该跳过推送
 */
 const skipDynamic = async (PushItem: DouyinPushItem): Promise<boolean> => {
-  // 如果是直播动态，不跳过
-  if (PushItem.pushType === 'live') {
-    return false
-  }
-
   const tags: string[] = []
 
   // 提取标签
-  if (PushItem.Detail_Data.text_extra) {
+  if (PushItem.pushType !== 'live' && PushItem.Detail_Data.text_extra) {
     for (const item of PushItem.Detail_Data.text_extra) {
       if (item.hashtag_name) {
         tags.push(item.hashtag_name)

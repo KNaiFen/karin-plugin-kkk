@@ -127,6 +127,50 @@ describe('database concurrency safety', () => {
     expect(repeatedSubscription.host_mid).toBe(1001)
   })
 
+  it('renews still-listed works and expires only old rows from successfully synced lists', async () => {
+    const { DouyinDBBase } = await import('../src/module/db/douyin')
+    const { default: sqlite3 } = await import('node-karin/sqlite3')
+    const { sqliteQueries } = await import('../src/module/db/sqlite')
+    const db = await new DouyinDBBase().init()
+    state.openDbs.push(db)
+    const raw = new sqlite3.Database(path.join(state.tempRoot, 'karin-plugin-kkk-test/data/douyin.db'))
+    state.openDbs.push({ close: () => new Promise<void>((resolve, reject) => raw.close(error => error ? reject(error) : resolve())) })
+    const { runQuery, allQuery } = sqliteQueries(raw)
+    const old = new Date(Date.now() - 8 * 86400_000).toISOString()
+    const current = new Date().toISOString()
+    const rows = [
+      ['still-listed', 'author', 'group-1', 'favorite', old, old],
+      ['still-listed', 'author', 'group-2', 'favorite', old, old],
+      ['dropped', 'author', 'group-1', 'favorite', old, old],
+      ['old-empty', 'author', 'group-1', 'favorite', old, ''],
+      ['old-null', 'author', 'group-1', 'favorite', old, null],
+      ['recent-empty', 'author', 'group-1', 'favorite', current, ''],
+      ['recent-null', 'author', 'group-1', 'favorite', current, null],
+      ['not-fetched', 'author', 'group-1', 'recommend', old, old],
+      ['other-author', 'other', 'group-1', 'favorite', old, old],
+      ['old-post', 'author', 'group-1', 'post', old, current],
+      ['old-live', 'author', 'group-1', 'live', old, current]
+    ]
+    for (const row of rows) {
+      await runQuery('INSERT INTO AwemeCaches (aweme_id, sec_uid, groupId, pushType, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)', row)
+    }
+
+    expect(await db.cleanOldAwemeCache(7)).toBe(2)
+    expect(await db.isAwemePushed('old-empty', 'author', 'group-1', 'favorite')).toBe(true)
+    expect(await db.isAwemePushed('not-fetched', 'author', 'group-1', 'recommend')).toBe(true)
+
+    await db.touchAwemeCache('author', 'favorite', ['still-listed'])
+    expect(await db.cleanOldAwemeCache(7, [{ sec_uid: 'author', pushType: 'favorite' }])).toBe(3)
+    const remaining = await allQuery<{ aweme_id: string, groupId: string, updatedAt: string | null }>(
+      'SELECT aweme_id, groupId, updatedAt FROM AwemeCaches ORDER BY id'
+    )
+    expect(remaining.map(({ aweme_id }) => aweme_id)).toEqual([
+      'still-listed', 'still-listed', 'recent-empty', 'recent-null', 'not-fetched', 'other-author'
+    ])
+    expect(remaining.slice(0, 2).map(row => row.groupId)).toEqual(['group-1', 'group-2'])
+    expect(remaining.slice(0, 2).every(row => row.updatedAt && row.updatedAt >= current)).toBe(true)
+  })
+
   it.each(['douyin', 'bilibili'] as const)('migrates the %s legacy database without losing rows or indexes', async platform => {
     const douyin = platform === 'douyin'
     const userTable = douyin ? 'DouyinUsers' : 'BilibiliUsers'

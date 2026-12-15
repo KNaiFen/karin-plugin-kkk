@@ -1,4 +1,4 @@
-import karin, { logger, type Message } from 'node-karin'
+import karin, { hooks, logger, type Message } from 'node-karin'
 
 import {
   Common,
@@ -18,15 +18,18 @@ import {
   shouldTriggerTranscriptOriginal
 } from '@/module'
 import { getStatisticsDB } from '@/module/db'
-import { SUMMARY_COMMAND_PREFIX } from '@/module/summaryParse/link'
+import { extractSummaryTrigger, SUMMARY_COMMAND_PREFIX } from '@/module/summaryParse/link'
 import { logSummaryMessage } from '@/module/summaryParse/progress'
 import type { SummaryParsePlatform } from '@/module/summaryParse/types'
 import { Config } from '@/module/utils/Config'
+import { handlePaginatedEpisodeSelection, hasActiveEpisodeSelection } from '@/module/utils/EpisodeSelection'
 import { wrapWithErrorHandler } from '@/module/utils/ErrorHandler'
 import { recordFailureTraceStep } from '@/module/utils/ErrorTrace'
 import { guestCookieManager } from '@/module/utils/GuestCookieManager'
 import { Bilibili, getBilibiliID } from '@/platform/bilibili'
 import { DouYin, getDouyinID } from '@/platform/douyin'
+import { MAX_DOUYIN_SHARE_MESSAGE_LENGTH, resolveDouyinShareCommandAuto, resolveDouyinShareCommandExplicit } from '@/platform/douyin/shareCommand'
+import { parseDouyinPlayUrl } from '@/platform/douyin/workType'
 import { getGithubID, Github } from '@/platform/github'
 import { getHeyboxID, Heybox } from '@/platform/heybox'
 import { fetchKuaishouData, getKuaishouID, Kuaishou } from '@/platform/kuaishou'
@@ -107,21 +110,58 @@ const buildNonSummaryCommandRegex = (pattern: RegExp): RegExp => {
   return new RegExp(`^(?!${summaryCommandPrefixPattern}(?:${keywords.join('|')})(?:\\s|$))[\\s\\S]*(?:${pattern.source})`, flags)
 }
 
-const reg = {
-  douyin: buildNonSummaryCommandRegex(DOUYIN_MESSAGE_URL_REGEX),
-  douyinCDN: /https:\/\/aweme\.snssdk\.com\/aweme\/v1\/play/i, // 抖音 CDN 下载链接
-  tiktok: buildNonSummaryCommandRegex(TIKTOK_MESSAGE_URL_REGEX),
-  bilibili: buildNonSummaryCommandRegex(/(bilibili\.com|b23\.tv|t\.bilibili\.com|bili2233\.cn|\bBV[1-9a-zA-Z]{10}\b|\bav\d+\b)/i),
-  kuaishou: buildNonSummaryCommandRegex(/(快手.*快手|v\.kuaishou\.com|kuaishou\.com)/),
-  xiaohongshu: buildNonSummaryCommandRegex(XIAOHONGSHU_MESSAGE_URL_REGEX),
-  heybox: buildNonSummaryCommandRegex(HEYBOX_MESSAGE_URL_REGEX),
-  github: buildNonSummaryCommandRegex(GITHUB_MESSAGE_URL_REGEX),
-  x: buildNonSummaryCommandRegex(/(?:(?:www\.)?(?:x|twitter)\.com)/i),
-  zhihu: buildNonSummaryCommandRegex(ZHIHU_MESSAGE_URL_REGEX),
-  tieba: buildNonSummaryCommandRegex(TIEBA_MESSAGE_URL_REGEX),
-  wechat: buildNonSummaryCommandRegex(/mp\.weixin\.qq\.com/i),
-  weibo: buildNonSummaryCommandRegex(WEIBO_MESSAGE_URL_REGEX)
+const platformLinkPatterns = {
+  douyin: DOUYIN_MESSAGE_URL_REGEX,
+  tiktok: TIKTOK_MESSAGE_URL_REGEX,
+  bilibili: /(bilibili\.com|b23\.tv|t\.bilibili\.com|bili2233\.cn|\bBV[1-9a-zA-Z]{10}\b|\bav\d+\b)/i,
+  kuaishou: /(快手.*快手|v\.kuaishou\.com|kuaishou\.com)/,
+  xiaohongshu: XIAOHONGSHU_MESSAGE_URL_REGEX,
+  heybox: HEYBOX_MESSAGE_URL_REGEX,
+  github: GITHUB_MESSAGE_URL_REGEX,
+  x: /(?:(?:www\.)?(?:x|twitter)\.com)/i,
+  zhihu: ZHIHU_MESSAGE_URL_REGEX,
+  tieba: TIEBA_MESSAGE_URL_REGEX,
+  wechat: /mp\.weixin\.qq\.com/i,
+  weibo: WEIBO_MESSAGE_URL_REGEX
 }
+const reg = Object.fromEntries(Object.entries(platformLinkPatterns).map(([platform, pattern]) =>
+  [platform, buildNonSummaryCommandRegex(pattern)]
+)) as typeof platformLinkPatterns
+
+const summaryShareMessages = new WeakMap<Message, string>()
+
+hooks.message(handlePaginatedEpisodeSelection, { priority: 50 })
+hooks.message(async (e, next) => {
+  const message = e.msg
+  if (!Config.douyin.switch || !Config.douyin.shareCommandParse ||
+      !message.trim() || message.length > MAX_DOUYIN_SHARE_MESSAGE_LENGTH ||
+      hasActiveEpisodeSelection(e) || message.startsWith('#测试') || /^#kkk/i.test(message) ||
+      Object.values(platformLinkPatterns).some(pattern => pattern.test(message))) return next()
+
+  const target = await resolveDouyinShareCommandAuto(message)
+  if (target) {
+    e.msg += '\n' + target.canonicalUrl
+    const trigger = extractSummaryTrigger(message, [
+      ...Config.app.summaryParse?.keywords ?? [],
+      ...Config.app.detailedSummaryParse?.keywords ?? [],
+      ...Config.app.transcriptOriginal?.keywords ?? []
+    ])
+    if (trigger) summaryShareMessages.set(e, SUMMARY_COMMAND_PREFIX + trigger.keyword + '\n' + target.canonicalUrl)
+  }
+  next()
+}, { priority: 100 })
+
+const withShareCommandSummaryMessage = (handler: typeof handleSummaryParse): typeof handleSummaryParse =>
+  (e, next) => {
+    if (e) {
+      const message = summaryShareMessages.get(e)
+      if (message) {
+        e.msg = message
+        summaryShareMessages.delete(e)
+      }
+    }
+    return handler(e, next)
+  }
 
 const buildSummaryParseCommandRegex = (): RegExp => {
   const keywords = getSummaryParseKeywords()
@@ -204,10 +244,7 @@ const handleSummaryParse = wrapWithErrorHandler(async (e, next) => {
 
   if (Config.app.summaryParse.sendParsedContent) {
     for (const link of context.links) {
-      const replayMessage = `${link.url} [summary-parse]`
-      e.msg = replayMessage
-
-      await replayParsedLink(link.platform, e, next)
+      await parsedLinkHandlers[link.platform](e, { url: link.url, disablePlainTitle: true })
     }
   }
 
@@ -234,10 +271,7 @@ const handleDetailedSummaryParse = wrapWithErrorHandler(async (e, next) => {
 
   if (Config.app.detailedSummaryParse.sendParsedContent) {
     for (const link of context.links) {
-      const replayMessage = `${link.url} [detailed-summary-parse]`
-      e.msg = replayMessage
-
-      await replayParsedLink(link.platform, e, next)
+      await parsedLinkHandlers[link.platform](e, { url: link.url, disablePlainTitle: true })
     }
   }
 
@@ -257,8 +291,9 @@ const handleDetailedSummaryParse = wrapWithErrorHandler(async (e, next) => {
 const handleTranscriptOriginal = wrapWithErrorHandler(async (e, next) => {
   const context = await resolveTranscriptOriginalContext(e)
   if (!context) {
-    if (extractGithubMessageUrl(e.msg)) {
-      return handleGithub(e, next)
+    const url = extractGithubMessageUrl(e.msg)
+    if (url && Config.github.switch) {
+      return parseGithub(e, { url })
     }
     return next?.()
   }
@@ -267,10 +302,7 @@ const handleTranscriptOriginal = wrapWithErrorHandler(async (e, next) => {
 
   if (Config.app.transcriptOriginal.sendParsedContent) {
     for (const link of context.links) {
-      const replayMessage = `${link.url} [transcript-original-parse]`
-      e.msg = replayMessage
-
-      await replayParsedLink(link.platform, e, next)
+      await parsedLinkHandlers[link.platform](e, { url: link.url, disablePlainTitle: true })
     }
   }
 
@@ -287,20 +319,17 @@ const handleTranscriptOriginal = wrapWithErrorHandler(async (e, next) => {
   businessName: '转写原文'
 })
 
-// 包装抖音处理函数
-const handleDouyin = wrapWithErrorHandler(async (e, next) => {
-  if (shouldDeferToSummaryParse(e.msg)) {
-    return next?.()
-  }
+type ParseOptions = { url?: string, disablePlainTitle?: boolean, forceBurnDanmaku?: boolean }
 
-  if (e.msg.startsWith('#测试')) {
+const parseDouyin = async (e: Message, options: ParseOptions = {}) => {
+  if (!options.url && e.msg.startsWith('#测试')) {
     return false
   }
 
   // 判断是否为弹幕解析（通过 #弹幕解析 命令触发）
-  const forceBurnDanmaku = /^#?弹幕解析/.test(e.msg)
+  const forceBurnDanmaku = options.forceBurnDanmaku ?? /^#?弹幕解析/.test(e.msg)
 
-  const url = extractDouyinMessageUrl(e.msg)
+  const url = options.url ?? extractDouyinMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的抖音链接: ${e.msg}`)
     return true
@@ -309,7 +338,7 @@ const handleDouyin = wrapWithErrorHandler(async (e, next) => {
     url
   })
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.douyin.plainTitleReply, [...plainTitleTypes.douyin])
-  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(plainTitleConfig.switch, e.msg, url), '抖音', plainTitleConfig.types)
+  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, e.msg, url), '抖音', plainTitleConfig.types)
   recordFailureTraceStep('douyin.command.guest-cookie.ensure.start', {
     waitForStale: true
   })
@@ -335,27 +364,20 @@ const handleDouyin = wrapWithErrorHandler(async (e, next) => {
   await notifyLongTaskCompletionIfNeeded(e)
   
   return true
-}, {
-  businessName: '抖音视频解析'
-})
+}
 
-// 包装B站处理函数
-const handleBilibili = wrapWithErrorHandler(async (e, next) => {
-  if (shouldDeferToSummaryParse(e.msg)) {
-    return next?.()
-  }
-
-  e.msg = e.msg.replace(/\\/g, '') // 移除消息中的反斜杠
+const parseBilibili = async (e: Message, options: ParseOptions = {}) => {
+  const message = e.msg.replace(/\\/g, '')
 
   // 判断是否为弹幕解析（通过 #弹幕解析 命令触发）
-  const forceBurnDanmaku = /^#?弹幕解析/.test(e.msg)
+  const forceBurnDanmaku = options.forceBurnDanmaku ?? /^#?弹幕解析/.test(message)
 
   const bvRegex = /^BV[1-9a-zA-Z]{10}$/
   const avRegex = /^av\d+$/i
   let url: string | null = null
   let plainTitleToken: string | null = null
-  const urlMatch = extractBilibiliMessageUrl(e.msg)
-  const trimmedMessage = e.msg.trim()
+  const urlMatch = options.url ?? extractBilibiliMessageUrl(message)
+  const trimmedMessage = message.trim()
 
   if (urlMatch) {
     url = urlMatch
@@ -368,11 +390,11 @@ const handleBilibili = wrapWithErrorHandler(async (e, next) => {
     plainTitleToken = trimmedMessage
   }
   if (!url) {
-    logger.warn(`未能在消息中找到有效的B站分享链接、BV号或AV号: ${e.msg}`)
+    logger.warn(`未能在消息中找到有效的B站分享链接、BV号或AV号: ${message}`)
     return true
   }
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.bilibili.plainTitleReply, [...plainTitleTypes.bilibili])
-  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(plainTitleConfig.switch, e.msg, plainTitleToken), 'B站', plainTitleConfig.types)
+  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, message, plainTitleToken), 'B站', plainTitleConfig.types)
   const iddata = await getBilibiliID(url)
   initLongTaskCompletionNotify(e, 'B站视频解析')
   await new Bilibili(e, iddata, { forceBurnDanmaku, plainVideoTitle }).BilibiliHandler(iddata)
@@ -392,17 +414,10 @@ const handleBilibili = wrapWithErrorHandler(async (e, next) => {
   await notifyLongTaskCompletionIfNeeded(e)
   
   return true
-}, {
-  businessName: 'B站视频解析'
-})
+}
 
-// 包装 TikTok 处理函数
-const handleTikTok = wrapWithErrorHandler(async (e, next) => {
-  if (shouldDeferToSummaryParse(e.msg)) {
-    return next?.()
-  }
-
-  const url = extractTikTokMessageUrl(e.msg)
+const parseTikTok = async (e: Message, options: ParseOptions = {}) => {
+  const url = options.url ?? extractTikTokMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的 TikTok 链接: ${e.msg}`)
     return true
@@ -410,23 +425,16 @@ const handleTikTok = wrapWithErrorHandler(async (e, next) => {
 
   await guestCookieManager.ensureFreshCookie('tiktok', { waitForStale: true })
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.tiktok.plainTitleReply, [...plainTitleTypes.tiktok])
-  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(plainTitleConfig.switch, e.msg, url), 'TikTok', plainTitleConfig.types)
+  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, e.msg, url), 'TikTok', plainTitleConfig.types)
   const iddata = await getTikTokID(e, url)
   initLongTaskCompletionNotify(e, 'TikTok视频解析')
   await new TikTok(e, iddata, { plainVideoTitle }).TikTokHandler()
   await notifyLongTaskCompletionIfNeeded(e)
   return true
-}, {
-  businessName: 'TikTok视频解析'
-})
+}
 
-// 包装快手处理函数
-const handleKuaishou = wrapWithErrorHandler(async (e, next) => {
-  if (shouldDeferToSummaryParse(e.msg)) {
-    return next?.()
-  }
-
-  const kuaishouUrl = extractKuaishouMessageUrl(e.msg)
+const parseKuaishou = async (e: Message, options: ParseOptions = {}) => {
+  const kuaishouUrl = options.url ?? extractKuaishouMessageUrl(e.msg)
   if (!kuaishouUrl) {
     logger.warn(`未能在消息中找到有效的快手链接: ${e.msg}`)
     return true
@@ -448,23 +456,16 @@ const handleKuaishou = wrapWithErrorHandler(async (e, next) => {
     }
   }
   await notifyLongTaskCompletionIfNeeded(e)
-}, {
-  businessName: '快手视频解析'
-})
+}
 
-// 包装小红书处理函数
-const handleXiaohongshu = wrapWithErrorHandler(async (e, next) => {
-  if (shouldDeferToSummaryParse(e.msg)) {
-    return next?.()
-  }
-
-  const url = extractXiaohongshuMessageUrl(e.msg)
+const parseXiaohongshu = async (e: Message, options: ParseOptions = {}) => {
+  const url = options.url ?? extractXiaohongshuMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效链接: ${e.msg}`)
     return true
   }
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.xiaohongshu.plainTitleReply, [...plainTitleTypes.xiaohongshu])
-  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(plainTitleConfig.switch, e.msg, url), '小红书', plainTitleConfig.types)
+  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, e.msg, url), '小红书', plainTitleConfig.types)
   await guestCookieManager.ensureFreshCookie('xiaohongshu', { waitForStale: true })
   const iddata = await getXiaohongshuID(url)
   initLongTaskCompletionNotify(e, '小红书视频解析')
@@ -485,24 +486,17 @@ const handleXiaohongshu = wrapWithErrorHandler(async (e, next) => {
   await notifyLongTaskCompletionIfNeeded(e)
   
   return true
-}, {
-  businessName: '小红书视频解析'
-})
+}
 
-// 包装小黑盒处理函数
-const handleHeybox = wrapWithErrorHandler(async (e, next) => {
-  if (shouldDeferToSummaryParse(e.msg)) {
-    return next?.()
-  }
-
-  const url = extractHeyBoxMessageUrl(e.msg)
+const parseHeybox = async (e: Message, options: ParseOptions = {}) => {
+  const url = options.url ?? extractHeyBoxMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的小黑盒链接: ${e.msg}`)
     return true
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.heybox.plainTitleReply, [...plainTitleTypes.heybox])
-  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(plainTitleConfig.switch, e.msg, url), '小黑盒', plainTitleConfig.types)
+  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, e.msg, url), '小黑盒', plainTitleConfig.types)
   await guestCookieManager.ensureFreshCookie('heybox', { waitForStale: true })
   const iddata = await getHeyboxID(url)
   initLongTaskCompletionNotify(e, '小黑盒解析')
@@ -510,70 +504,51 @@ const handleHeybox = wrapWithErrorHandler(async (e, next) => {
 
   await notifyLongTaskCompletionIfNeeded(e)
   return true
-}, {
-  businessName: '小黑盒解析'
-})
+}
 
-const handleX = wrapWithErrorHandler(async (e, next) => {
-  if (shouldDeferToSummaryParse(e.msg)) {
-    return next?.()
-  }
-
-  const url = extractXMessageUrl(e.msg)
+const parseX = async (e: Message, options: ParseOptions = {}) => {
+  const url = options.url ?? extractXMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的 X 链接: ${e.msg}`)
     return true
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.x.plainTitleReply, [...plainTitleTypes.x])
-  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(plainTitleConfig.switch, e.msg, url), 'X', plainTitleConfig.types)
+  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, e.msg, url), 'X', plainTitleConfig.types)
   const iddata = await getXID(url)
   initLongTaskCompletionNotify(e, 'X 解析')
   await new X(e, iddata, { plainVideoTitle }).XHandler()
 
   await notifyLongTaskCompletionIfNeeded(e)
   return true
-}, {
-  businessName: 'X 解析'
-})
+}
 
-const handleGithub = wrapWithErrorHandler(async (e, next) => {
-  if (shouldDeferToSummaryParse(e.msg)) {
-    return next?.()
-  }
-
-  const url = extractGithubMessageUrl(e.msg)
+const parseGithub = async (e: Message, options: ParseOptions = {}) => {
+  const url = options.url ?? extractGithubMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的 GitHub 仓库链接: ${e.msg}`)
     return true
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.github.plainTitleReply, [...plainTitleTypes.github])
-  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(plainTitleConfig.switch, e.msg, url), 'GitHub', plainTitleConfig.types)
+  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, e.msg, url), 'GitHub', plainTitleConfig.types)
   const iddata = await getGithubID(url)
   initLongTaskCompletionNotify(e, 'GitHub 解析')
   await new Github(e, iddata, { plainVideoTitle }).GithubHandler()
 
   await notifyLongTaskCompletionIfNeeded(e)
   return true
-}, {
-  businessName: 'GitHub 解析'
-})
+}
 
-// 包装知乎处理函数
-const handleZhihu = wrapWithErrorHandler(async (e, next) => {
-  if (shouldDeferToSummaryParse(e.msg)) {
-    return next?.()
-  }
-
-  const url = extractZhihuMessageUrl(e.msg)
+const parseZhihu = async (e: Message, options: ParseOptions = {}) => {
+  const url = options.url ?? extractZhihuMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的知乎链接: ${e.msg}`)
     return true
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.zhihu.plainTitleReply, [...plainTitleTypes.zhihu])
-  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(plainTitleConfig.switch, e.msg, url), '知乎', plainTitleConfig.types)
+  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, e.msg, url), '知乎', plainTitleConfig.types)
   await guestCookieManager.ensureFreshCookie('zhihu', { waitForStale: true })
   const iddata = await getZhihuID(url)
   initLongTaskCompletionNotify(e, '知乎解析')
@@ -581,71 +556,51 @@ const handleZhihu = wrapWithErrorHandler(async (e, next) => {
 
   await notifyLongTaskCompletionIfNeeded(e)
   return true
-}, {
-  businessName: '知乎解析'
-})
+}
 
-// 包装贴吧处理函数
-const handleTieba = wrapWithErrorHandler(async (e, next) => {
-  if (shouldDeferToSummaryParse(e.msg)) {
-    return next?.()
-  }
-
-  const url = extractTiebaMessageUrl(e.msg)
+const parseTieba = async (e: Message, options: ParseOptions = {}) => {
+  const url = options.url ?? extractTiebaMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的贴吧链接: ${e.msg}`)
     return true
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.tieba.plainTitleReply, [...plainTitleTypes.tieba])
-  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(plainTitleConfig.switch, e.msg, url), '贴吧', plainTitleConfig.types)
+  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, e.msg, url), '贴吧', plainTitleConfig.types)
   const iddata = await getTiebaID(url)
   initLongTaskCompletionNotify(e, '贴吧解析')
   await new Tieba(e, iddata, { plainVideoTitle }).TiebaHandler(iddata)
 
   await notifyLongTaskCompletionIfNeeded(e)
   return true
-}, {
-  businessName: '贴吧解析'
-})
+}
 
-const handleWechat = wrapWithErrorHandler(async (e, next) => {
-  if (shouldDeferToSummaryParse(e.msg)) {
-    return next?.()
-  }
-
-  const url = extractWechatMessageUrl(e.msg)
+const parseWechat = async (e: Message, options: ParseOptions = {}) => {
+  const url = options.url ?? extractWechatMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的微信公众号链接: ${e.msg}`)
     return true
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.wechat.plainTitleReply, [...plainTitleTypes.wechat])
-  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(plainTitleConfig.switch, e.msg, url), '微信公众号', plainTitleConfig.types)
+  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, e.msg, url), '微信公众号', plainTitleConfig.types)
   const iddata = await getWechatID(url)
   initLongTaskCompletionNotify(e, '微信公众号解析')
   await new Wechat(e, iddata, { plainVideoTitle }).WechatHandler(iddata)
 
   await notifyLongTaskCompletionIfNeeded(e)
   return true
-}, {
-  businessName: '微信公众号解析'
-})
+}
 
-// 包装微博处理函数
-const handleWeibo = wrapWithErrorHandler(async (e, next) => {
-  if (shouldDeferToSummaryParse(e.msg)) {
-    return next?.()
-  }
-
-  const url = extractWeiboMessageUrl(e.msg)
+const parseWeibo = async (e: Message, options: ParseOptions = {}) => {
+  const url = options.url ?? extractWeiboMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的微博链接: ${e.msg}`)
     return true
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.weibo.plainTitleReply, [...plainTitleTypes.weibo])
-  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(plainTitleConfig.switch, e.msg, url), '微博', plainTitleConfig.types)
+  const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, e.msg, url), '微博', plainTitleConfig.types)
   await guestCookieManager.ensureFreshCookie('weibo', { waitForStale: true })
   const iddata = await getWeiboID(url)
   initLongTaskCompletionNotify(e, '微博解析')
@@ -653,174 +608,129 @@ const handleWeibo = wrapWithErrorHandler(async (e, next) => {
 
   await notifyLongTaskCompletionIfNeeded(e)
   return true
-}, {
-  businessName: '微博解析'
-})
+}
 
 const parsedLinkHandlers = {
-  douyin: handleDouyin,
-  bilibili: handleBilibili,
-  tiktok: handleTikTok,
-  kuaishou: handleKuaishou,
-  xiaohongshu: handleXiaohongshu,
-  heybox: handleHeybox,
-  github: handleGithub,
-  x: handleX,
-  zhihu: handleZhihu,
-  tieba: handleTieba,
-  wechat: handleWechat,
-  weibo: handleWeibo
-} satisfies Record<SummaryParsePlatform, typeof handleDouyin>
+  douyin: parseDouyin,
+  tiktok: parseTikTok,
+  bilibili: parseBilibili,
+  kuaishou: parseKuaishou,
+  xiaohongshu: parseXiaohongshu,
+  heybox: parseHeybox,
+  github: parseGithub,
+  x: parseX,
+  zhihu: parseZhihu,
+  tieba: parseTieba,
+  wechat: parseWechat,
+  weibo: parseWeibo
+} satisfies Record<SummaryParsePlatform, (e: Message, options?: ParseOptions) => Promise<boolean | undefined>>
 
-const replayParsedLink = (
-  platform: SummaryParsePlatform,
-  ...args: Parameters<typeof handleDouyin>
-) => parsedLinkHandlers[platform]?.(...args)
+const platformBusinessNames: Record<SummaryParsePlatform, string> = {
+  douyin: '抖音视频解析',
+  tiktok: 'TikTok视频解析',
+  bilibili: 'B站视频解析',
+  kuaishou: '快手视频解析',
+  xiaohongshu: '小红书视频解析',
+  heybox: '小黑盒解析',
+  github: 'GitHub 解析',
+  x: 'X 解析',
+  zhihu: '知乎解析',
+  tieba: '贴吧解析',
+  wechat: '微信公众号解析',
+  weibo: '微博解析'
+}
 
 const readQuotedMessage = wrapWithErrorHandler(e => Common.getReplyMessage(e), {
   businessName: '引用解析',
   showProgress: false
 })
 
-const downloadQuotedDouyinCdn = wrapWithErrorHandler(async e => {
-  logger.debug('检测到抖音 CDN 下载链接，直接下载视频')
-  const videoId = e.msg.match(/video_id=([^&]+)/)?.[1] ?? Date.now().toString()
-  await downloadVideo(e, {
-    video_url: e.msg,
-    title: {
-      timestampTitle: `tmp_${Date.now()}.mp4`,
-      originTitle: `抖音视频_${videoId}.mp4`
-    }
-  })
-  return true
-}, {
-  businessName: '引用解析'
-})
-
-const handlePrefix = async (e: Message, next?: () => unknown) => {
+const handlePrefix = async (e: Message) => {
   const originalMsg = e.msg
   const quotedMessage = await readQuotedMessage(e)
   if (quotedMessage === undefined) return
   e.msg = /^#?弹幕解析/.test(originalMsg) ? '#弹幕解析 ' + quotedMessage : quotedMessage
 
-  if (reg.douyinCDN.test(e.msg)) {
-    return await downloadQuotedDouyinCdn(e)
-  } else if (reg.douyin.test(e.msg)) {
-    return await handleDouyin(e, next)
-  } else if (reg.tiktok.test(e.msg)) {
-    return await handleTikTok(e, next)
-  } else if (reg.bilibili.test(e.msg)) {
-    return await handleBilibili(e, next)
-  } else if (reg.kuaishou.test(e.msg)) {
-    return await handleKuaishou(e, next)
-  } else if (reg.xiaohongshu.test(e.msg)) {
-    return await handleXiaohongshu(e, next)
-  } else if (reg.heybox.test(e.msg)) {
-    return await handleHeybox(e, next)
-  } else if (reg.github.test(e.msg)) {
-    return await handleGithub(e, next)
-  } else if (reg.x.test(e.msg)) {
-    return await handleX(e, next)
-  } else if (reg.zhihu.test(e.msg)) {
-    return await handleZhihu(e, next)
-  } else if (reg.tieba.test(e.msg)) {
-    return await handleTieba(e, next)
-  } else if (reg.wechat.test(e.msg)) {
-    return await handleWechat(e, next)
-  } else if (reg.weibo.test(e.msg)) {
-    return await handleWeibo(e, next)
+  const cdnUrl = parseDouyinPlayUrl(e.msg)
+  if (cdnUrl) {
+    return await wrapWithErrorHandler(async event => {
+      logger.debug('检测到抖音 CDN 下载链接，直接下载视频')
+      const now = Date.now()
+      const videoId = cdnUrl.searchParams.get('video_id') ?? now.toString()
+      await downloadVideo(event, {
+        video_url: cdnUrl.href,
+        title: {
+          timestampTitle: `tmp_${now}.mp4`,
+          originTitle: `抖音视频_${videoId}.mp4`
+        }
+      })
+      return true
+    }, { businessName: '引用解析' })(e)
+  }
+
+  for (const platform of Object.keys(parsedLinkHandlers) as SummaryParsePlatform[]) {
+    if (reg[platform].test(e.msg)) {
+      const parse = wrapWithErrorHandler(event => parsedLinkHandlers[platform](event), { businessName: platformBusinessNames[platform] })
+      return parse(e)
+    }
+  }
+  if (Config.douyin.switch && Config.douyin.shareCommandParse) {
+    const result = await resolveDouyinShareCommandExplicit(quotedMessage)
+    switch (result.status) {
+      case 'resolved':
+        return wrapWithErrorHandler(event => parseDouyin(event, { url: result.target.canonicalUrl }), {
+          businessName: platformBusinessNames.douyin
+        })(e)
+      case 'not_found':
+        await e.reply('抖音口令未匹配或已失效，请重新分享后再解析', { reply: true })
+        return true
+      case 'request_failed':
+        await e.reply('抖音口令接口请求失败，请稍后重试', { reply: true })
+        return true
+      case 'not_recognized':
+        await e.reply('引用消息中未识别到抖音分享口令', { reply: true })
+        return true
+    }
   }
 }
 
-// 注册命令
-const douyin = karin.command(reg.douyin, handleDouyin, {
-  name: 'kkk-视频功能-抖音',
-  priority: defaultParsePriority()
-})
+const registerPlatformCommand = (platform: SummaryParsePlatform, name: string, priority = defaultParsePriority()) => {
+  const parse = wrapWithErrorHandler(e => parsedLinkHandlers[platform](e), { businessName: platformBusinessNames[platform] })
+  return karin.command(reg[platform], (e, next) => {
+    if (!Config[platform].switch) return next?.()
+    if (shouldDeferToSummaryParse(e.msg)) return next?.()
+    return parse(e)
+  }, { name: 'kkk-视频功能-' + name, priority })
+}
 
-const tiktok = karin.command(reg.tiktok, handleTikTok, {
-  name: 'kkk-视频功能-TikTok',
-  priority: tiktokParsePriority()
-})
-
-const bilibili = karin.command(reg.bilibili, handleBilibili, {
-  name: 'kkk-视频功能-B站',
-  priority: defaultParsePriority()
-})
-
-const kuaishou = karin.command(reg.kuaishou, handleKuaishou, {
-  name: 'kkk-视频功能-快手',
-  priority: defaultParsePriority()
-})
-
-const xiaohongshu = karin.command(reg.xiaohongshu, handleXiaohongshu, {
-  name: 'kkk-视频功能-小红书',
-  priority: defaultParsePriority()
-})
-
-const heybox = karin.command(reg.heybox, handleHeybox, {
-  name: 'kkk-视频功能-小黑盒',
-  priority: defaultParsePriority()
-})
-
-const x = karin.command(reg.x, handleX, {
-  name: 'kkk-视频功能-X',
-  priority: defaultParsePriority()
-})
-
-const github = karin.command(reg.github, handleGithub, {
-  name: 'kkk-视频功能-GitHub',
-  priority: defaultParsePriority()
-})
-
-const zhihu = karin.command(reg.zhihu, handleZhihu, {
-  name: 'kkk-视频功能-知乎',
-  priority: defaultParsePriority()
-})
-
-const tieba = karin.command(reg.tieba, handleTieba, {
-  name: 'kkk-视频功能-贴吧',
-  priority: defaultParsePriority()
-})
-
-const wechat = karin.command(reg.wechat, handleWechat, {
-  name: 'kkk-视频功能-微信公众号',
-  priority: defaultParsePriority()
-})
-
-const weibo = karin.command(reg.weibo, handleWeibo, {
-  name: 'kkk-视频功能-微博',
-  priority: defaultParsePriority()
-})
+export const douyinAPP = registerPlatformCommand('douyin', '抖音')
+export const tiktokAPP = registerPlatformCommand('tiktok', 'TikTok', tiktokParsePriority())
+export const bilibiliAPP = registerPlatformCommand('bilibili', 'B站')
+export const kuaishouAPP = registerPlatformCommand('kuaishou', '快手')
+export const xiaohongshuAPP = registerPlatformCommand('xiaohongshu', '小红书')
+export const heyboxAPP = registerPlatformCommand('heybox', '小黑盒')
+export const githubAPP = registerPlatformCommand('github', 'GitHub')
+export const xAPP = registerPlatformCommand('x', 'X')
+export const zhihuAPP = registerPlatformCommand('zhihu', '知乎')
+export const tiebaAPP = registerPlatformCommand('tieba', '贴吧')
+export const wechatAPP = registerPlatformCommand('wechat', '微信公众号')
+export const weiboAPP = registerPlatformCommand('weibo', '微博')
 
 export const prefix = karin.command(buildNonSummaryCommandRegex(/^#?(解析|kkk解析|弹幕解析)/), handlePrefix, {
   name: 'kkk-视频功能-引用解析'
 })
 
-export const detailedSummaryParseAPP = karin.command(buildDetailedSummaryParseCommandRegex(), handleDetailedSummaryParse, {
+export const detailedSummaryParseAPP = karin.command(buildDetailedSummaryParseCommandRegex(), withShareCommandSummaryMessage(handleDetailedSummaryParse), {
   name: 'kkk-视频功能-详细解析总结',
   priority: DETAILED_SUMMARY_PARSE_PRIORITY
 })
 
-export const transcriptOriginalAPP = karin.command(buildTranscriptOriginalCommandRegex(), handleTranscriptOriginal, {
+export const transcriptOriginalAPP = karin.command(buildTranscriptOriginalCommandRegex(), withShareCommandSummaryMessage(handleTranscriptOriginal), {
   name: 'kkk-视频功能-转写原文',
   priority: TRANSCRIPT_ORIGINAL_PRIORITY
 })
 
-export const summaryParseAPP = karin.command(buildSummaryParseCommandRegex(), handleSummaryParse, {
+export const summaryParseAPP = karin.command(buildSummaryParseCommandRegex(), withShareCommandSummaryMessage(handleSummaryParse), {
   name: 'kkk-视频功能-解析总结',
   priority: SUMMARY_PARSE_PRIORITY
 })
-
-export const douyinAPP = Config.douyin.switch && douyin
-export const tiktokAPP = Config.tiktok.switch && tiktok
-export const bilibiliAPP = Config.bilibili.switch && bilibili
-export const kuaishouAPP = Config.kuaishou.switch && kuaishou
-export const xiaohongshuAPP = Config.xiaohongshu.switch && xiaohongshu
-export const heyboxAPP = Config.heybox.switch && heybox
-export const githubAPP = Config.github.switch && github
-export const xAPP = Config.x.switch && x
-export const zhihuAPP = Config.zhihu.switch && zhihu
-export const tiebaAPP = Config.tieba.switch && tieba
-export const wechatAPP = Config.wechat.switch && wechat
-export const weiboAPP = Config.weibo.switch && weibo

@@ -1,7 +1,9 @@
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
 export type VideoPreviewInfo = {
+  token: string
   filename: string
   filePath: string
   createdAt: number
@@ -30,40 +32,38 @@ export class VideoPreviewStore {
     const createdAt = Date.now()
     const expireAt = removeCache ? createdAt + ttlMs : undefined
     const info: VideoPreviewInfo = {
+      token: randomBytes(16).toString('base64url'),
       filename,
       filePath,
       createdAt,
       expireAt,
       removeCache
     }
-    this.state.set(filename, info)
+    this.state.set(info.token, info)
     return info
   }
 
-  get (filename: string): VideoPreviewInfo | null {
+  get (token: string): VideoPreviewInfo | null {
     this.prune()
-    return this.state.get(filename) ?? null
+    return this.state.get(token) ?? null
   }
 
-  markRemoved (filePathOrFilename: string): VideoPreviewInfo | null {
+  markRemoved (tokenOrFilePath: string): VideoPreviewInfo | null {
     this.prune()
-    const filename = filePathOrFilename.includes('/') || filePathOrFilename.includes('\\')
-      ? path.basename(filePathOrFilename)
-      : filePathOrFilename
-    const info = this.state.get(filename)
-    if (!info) return null
-
-    const updated: VideoPreviewInfo = {
-      ...info,
-      removedAt: Date.now(),
-      cleanupAt: Date.now() + VideoPreviewStore.REMOVED_RETENTION_MS
+    const direct = this.state.get(tokenOrFilePath)
+    const removedAt = Date.now()
+    let firstRemoved: VideoPreviewInfo | null = null
+    for (const info of direct ? [direct] : this.state.values()) {
+      if (!direct && info.filePath !== tokenOrFilePath && info.filename !== tokenOrFilePath) continue
+      const updated = { ...info, removedAt, cleanupAt: removedAt + VideoPreviewStore.REMOVED_RETENTION_MS }
+      this.state.set(info.token, updated)
+      firstRemoved ??= updated
     }
-    this.state.set(filename, updated)
-    return updated
+    return firstRemoved
   }
 
   private prune (now = Date.now()) {
-    for (const [filename, info] of this.state) {
+    for (const [token, info] of this.state) {
       const fileMissing = !fs.existsSync(info.filePath)
       const shouldMarkRemoved = !info.removedAt && (
         (info.removeCache && typeof info.expireAt === 'number' && now >= info.expireAt && fileMissing) ||
@@ -72,7 +72,7 @@ export class VideoPreviewStore {
 
       if (shouldMarkRemoved) {
         const removedAt = now
-        this.state.set(filename, {
+        this.state.set(token, {
           ...info,
           removedAt,
           cleanupAt: removedAt + VideoPreviewStore.REMOVED_RETENTION_MS
@@ -81,7 +81,7 @@ export class VideoPreviewStore {
       }
 
       if (info.cleanupAt && now >= info.cleanupAt) {
-        this.state.delete(filename)
+        this.state.delete(token)
       }
     }
   }

@@ -1,10 +1,10 @@
 import { logger, type Message } from 'node-karin'
-import axios from 'node-karin/axios'
 
 import type { DouyinDataTypes } from '@/types'
 
 import { Config } from '../../module/utils/Config'
 import { recordFailureTraceStep } from '../../module/utils/ErrorTrace'
+import { assertOutboundRequestUrlTarget, executeSafeAxiosRequest } from '../../module/utils/OutboundRequest'
 import { buildConfiguredRequestOptions } from '../../module/utils/RequestConfig'
 import { DouyinWorkMainType } from './workType'
 
@@ -53,13 +53,16 @@ export const parseDouyinLongLink = (longLink: string): DouyinIdData => {
       break
     }
 
-    case /video\/(\d+)/.test(longLink):
-    case /article\/(\d+)/.test(longLink):
-    case /note\/(\d+)/.test(longLink): {
-      const match = /(?:video|article|note)\/(\d+)/.exec(longLink)
+    case /\/(?:share\/(?:playlet|mix)\/detail|collection)\/\d+/.test(longLink): {
+      const match = /\/(?:share\/(?:playlet|mix)\/detail|collection)\/(\d+)/.exec(longLink)!
+      result = { type: 'mix_work', mix_id: match[1] }
+      break
+    }
+    case /\/(?:video|article|note|slides)\/\d+/.test(longLink): {
+      const match = /\/(?:video|article|note|slides)\/(\d+)/.exec(longLink)!
       result = {
         type: 'one_work',
-        aweme_id: match ? match[1] : undefined
+        aweme_id: match[1]
       }
       break
     }
@@ -94,22 +97,6 @@ export const parseDouyinLongLink = (longLink: string): DouyinIdData => {
   }
 
   return result
-}
-
-const shouldResolveDouyinRedirect = (url: string): boolean => {
-  try {
-    const parsed = new URL(url.startsWith('http') ? url : `https://${url}`)
-    const hostname = parsed.hostname.toLowerCase()
-    return hostname === 'v.douyin.com' ||
-      hostname === 'jx.douyin.com' ||
-      hostname === 'jingxuan.douyin.com'
-  } catch {
-    return true
-  }
-}
-
-const isDouyinRedirectStatus = (status?: number): boolean => {
-  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308
 }
 
 const normalizeSetCookieHeaders = (value: unknown): string[] => {
@@ -155,33 +142,20 @@ const getDouyinTypeHintFromLink = (url: string): DouyinIdData['typeHint'] => {
 }
 
 const resolveDouyinShortRedirect = async (url: string): Promise<{ finalUrl: string, transientCookieHeader?: string }> => {
-  let currentUrl = url
   const cookieMap = new Map<string, string>()
-
-  for (let hop = 0; hop < 10; hop++) {
-    const response = await axios.get(currentUrl, {
-      ...buildConfiguredRequestOptions(Config.request, {
-        maxRedirects: 0,
-        maxContentLength: 512 * 1024
-      }),
-      validateStatus: (status: number) => status >= 200 && status < 400
-    })
-
-    appendSetCookiePairs(cookieMap, normalizeSetCookieHeaders(response.headers?.['set-cookie']))
-
-    if (isDouyinRedirectStatus(response.status) && response.headers?.location) {
-      currentUrl = new URL(String(response.headers.location), currentUrl).toString()
-      continue
+  const { finalUrl } = await executeSafeAxiosRequest({
+    ...buildConfiguredRequestOptions(Config.request),
+    url,
+    method: 'GET'
+  }, {
+    profile: 'douyin-redirect',
+    onResponse: response => {
+      appendSetCookiePairs(cookieMap, normalizeSetCookieHeaders(response.headers?.['set-cookie']))
     }
-
-    return {
-      finalUrl: response.request?.res?.responseUrl || response.request?.responseURL || currentUrl,
-      transientCookieHeader: buildTransientCookieHeader(cookieMap)
-    }
-  }
+  })
 
   return {
-    finalUrl: currentUrl,
+    finalUrl,
     transientCookieHeader: buildTransientCookieHeader(cookieMap)
   }
 }
@@ -193,7 +167,8 @@ const resolveDouyinShortRedirect = async (url: string): Promise<{ finalUrl: stri
  * @param log 输出日志，默认true
  */
 export const getDouyinID = async (event: Message, url: string, log = true): Promise<DouyinIdData> => {
-  const shouldResolveRedirect = shouldResolveDouyinRedirect(url)
+  const target = assertOutboundRequestUrlTarget(url, 'douyin-redirect')
+  const shouldResolveRedirect = ['v.douyin.com', 'jx.douyin.com', 'jingxuan.douyin.com'].includes(target.hostname)
   recordFailureTraceStep('douyin.id.resolve.start', {
     url,
     shouldResolveRedirect
@@ -225,10 +200,9 @@ export const getDouyinID = async (event: Message, url: string, log = true): Prom
   if (result.type === 'one_work') {
     result.resolvedUrl = longLink
     result.typeHint = getDouyinTypeHintFromLink(longLink)
-    result.transientCookieHeader = transientCookieHeader
   }
-
   recordFailureTraceStep('douyin.id.resolve.result', result)
   log && logger.debug('[Douyin] 链接解析结果:', result)
+  if (transientCookieHeader) return { ...result, transientCookieHeader }
   return result
 }

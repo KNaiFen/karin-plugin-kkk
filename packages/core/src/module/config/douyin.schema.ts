@@ -17,6 +17,13 @@ export const douyinConfigSchema: SectionSchema = {
       description: '抖音解析开关，此开关为单独开关'
     },
     {
+      key: 'shareCommandParse',
+      type: 'switch',
+      label: '解析抖音分享口令',
+      description: '免签匿名解析抖音分享口令，需同时开启抖音解析',
+      disabled: $not('switch')
+    },
+    {
       key: 'sendContent',
       type: 'checkbox',
       label: '解析时发送的内容',
@@ -24,7 +31,7 @@ export const douyinConfigSchema: SectionSchema = {
       orientation: 'horizontal',
       disabled: $not('switch'),
       options: [
-        { label: '视频信息', value: 'info', description: '仅解析视频时有效' },
+        { label: '视频信息', value: 'info', description: '对视频、图集/图文、文章、音乐、主页及直播间信息有效' },
         { label: '评论列表', value: 'comment' },
         { label: '视频文件', value: 'video', description: '对视频作品和直播片段有效' }
       ]
@@ -302,7 +309,7 @@ export const douyinConfigSchema: SectionSchema = {
       type: 'input',
       inputType: 'text',
       label: '定时任务表达式',
-      description: '定时推送的时间，格式为cron表达式（默认为每十分钟执行一次）',
+      description: '定时推送的时间，格式为 cron 表达式（默认每十分钟执行一次）；修改后需重启',
       color: 'warning',
       disabled: $not('push.switch')
     },

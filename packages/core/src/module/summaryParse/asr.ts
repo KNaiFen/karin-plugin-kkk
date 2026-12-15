@@ -428,18 +428,17 @@ const normalizeVideoFrameConfig = (
 ): NormalizedVideoFrameConfig | null => {
   if (!config.switch || !config.asr.videoFrames?.enabled) return null
 
-  const configuredSourceMode = config.sendParsedContent
-    ? 'parsed_content'
-    : (config.asr.videoFrames?.sourceMode ?? 'auto')
+  const rawSourceMode = config.asr.videoFrames.sourceMode ?? 'auto'
+  const sourceMode = rawSourceMode === 'auto'
+    ? (config.sendParsedContent ? 'parsed_content' : 'summary_optimized')
+    : rawSourceMode
 
   return {
     minIntervalSeconds: Math.max(1, Number(config.asr.videoFrames?.minIntervalSeconds ?? 30)),
     maxImages: Math.max(1, Number(config.asr.videoFrames?.maxImages ?? 6)),
     skipStartSeconds: Math.max(0, Number(config.asr.videoFrames?.skipStartSeconds ?? 3)),
     skipEndSeconds: Math.max(0, Number(config.asr.videoFrames?.skipEndSeconds ?? 3)),
-    sourceMode: configuredSourceMode === 'parsed_content'
-      ? 'parsed_content'
-      : 'summary_optimized'
+    sourceMode
   }
 }
 

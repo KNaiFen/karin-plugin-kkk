@@ -154,9 +154,9 @@ const state = vi.hoisted(() => ({
   restart: vi.fn(),
   restartDirect: vi.fn(),
   sendMaster: vi.fn(),
-  getAllBotList: vi.fn(() => []),
-  getChangelogImage: vi.fn(async () => []),
-  getNonConsoleMasters: vi.fn(() => []),
+  getAllBotList: vi.fn(),
+  getChangelogImage: vi.fn(),
+  getNonConsoleMasters: vi.fn(),
   fsReadFileSync: vi.fn(),
   loggerInfo: vi.fn(),
   loggerWarn: vi.fn(),
@@ -377,6 +377,9 @@ describe('update settings', () => {
     state.config.app.autoUpdate = false
     state.config.app.autoRestartOnInstalledUpdate = false
     state.dbGet.mockResolvedValue(undefined)
+    state.getAllBotList.mockReturnValue([])
+    state.getNonConsoleMasters.mockReturnValue([])
+    state.getChangelogImage.mockResolvedValue([])
     state.checkPkgUpdate.mockResolvedValue({
       status: 'yes',
       local: '2.31.95',
@@ -402,6 +405,42 @@ describe('update settings', () => {
     expect(state.checkPkgUpdate).not.toHaveBeenCalled()
     expect(state.sendMaster).not.toHaveBeenCalled()
   })
+
+  it.each(['no bot', 'no friend', 'all failed', 'first failed', 'second failed', 'no receipt'] as const)(
+    'locks update notices only after a successful receipt (%s)', async scenario => {
+      state.config.app.autoUpdate = true
+      state.getNonConsoleMasters.mockReturnValue(['owner-1', 'owner-2'])
+      if (scenario !== 'no bot') {
+        state.getAllBotList.mockReturnValue([{
+          bot: {
+            account: { selfId: 'bot-1', name: 'bot' },
+            getFriendList: vi.fn(async () => scenario === 'no friend' ? [] : [{ userId: 'owner-1' }, { userId: 'owner-2' }])
+          }
+        }])
+      }
+      state.getChangelogImage.mockResolvedValue([{ type: 'image', file: 'changelog' }])
+      state.sendMaster.mockImplementation(async (_bot, owner) => {
+        if (scenario === 'all failed' || (scenario === 'first failed' && owner === 'owner-1') ||
+          (scenario === 'second failed' && owner === 'owner-2')) throw new Error('send failed')
+        return scenario === 'no receipt' ? {} : { messageId: `msg-${owner}` }
+      })
+
+      await loadUpdateApp()
+      await state.tasks[0].handler()
+
+      if (scenario === 'no bot' || scenario === 'no friend') {
+        expect(state.sendMaster).not.toHaveBeenCalled()
+      } else {
+        expect(state.sendMaster.mock.calls.map(call => call[1])).toEqual(['owner-1', 'owner-2'])
+      }
+      if (scenario === 'first failed' || scenario === 'second failed') {
+        expect(state.dbSet.mock.calls).toEqual([
+          ['kkk:update:msgId', scenario === 'first failed' ? 'msg-owner-2' : 'msg-owner-1'],
+          ['kkk:update:lock', '2.31.96']
+        ])
+      } else expect(state.dbSet).not.toHaveBeenCalled()
+    }
+  )
 
   it('does not react to update reply hooks when autoUpdate is disabled', async () => {
     await loadUpdateApp()
@@ -431,6 +470,58 @@ describe('update settings', () => {
     expect(reply).toHaveBeenCalledWith('自动更新已关闭，请先在前端配置页开启后再使用。', { reply: true })
     expect(state.checkPkgUpdate).not.toHaveBeenCalled()
     expect(state.updatePkg).not.toHaveBeenCalled()
+  })
+
+  it('registers both update commands for masters only', async () => {
+    vi.stubEnv('NODE_ENV', 'development')
+    try {
+      await loadUpdateApp()
+      expect(state.commands.map(({ options }) => options)).toEqual([
+        { name: 'kkk-更新', perm: 'master' },
+        { name: 'kkk-更新检测-测试', perm: 'master' }
+      ])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each([
+    { owners: [], userId: 'owner', msgId: 'notice', replyId: 'notice' },
+    { owners: ['owner'], userId: 'friend', msgId: 'notice', replyId: 'notice' },
+    { owners: ['owner'], userId: 'owner', msgId: undefined, replyId: undefined },
+    { owners: ['owner'], userId: 'owner', msgId: '', replyId: '' },
+    { owners: ['owner'], userId: 'owner', msgId: 'notice', replyId: 'other' }
+  ])('ignores update replies without a master and a matching stored notice: %j', async ({ owners, userId, msgId, replyId }) => {
+    state.config.app.autoUpdate = true
+    state.getNonConsoleMasters.mockReturnValue(owners)
+    state.dbGet.mockResolvedValue(msgId)
+    await loadUpdateApp()
+
+    const next = vi.fn()
+    await state.friendHooks[0]({ msg: '更新', sender: { userId }, replyId, reply: vi.fn() }, next)
+
+    expect(state.updatePkg).not.toHaveBeenCalled()
+    expect(state.checkPkgUpdate).not.toHaveBeenCalled()
+    if (!owners.includes(userId)) expect(state.dbGet).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledOnce()
+  })
+
+  it('updates after a master replies to the stored notice', async () => {
+    state.config.app.autoUpdate = true
+    state.getNonConsoleMasters.mockReturnValue(['owner'])
+    state.dbGet.mockResolvedValue('notice')
+    await loadUpdateApp()
+
+    const contact = { peer: 'owner' }
+    const next = vi.fn()
+    await state.friendHooks[0]({
+      msg: '更新', sender: { userId: 'owner' }, replyId: 'notice', selfId: 'bot', contact,
+      reply: vi.fn().mockResolvedValue({ messageId: 'updated' })
+    }, next)
+
+    expect(state.updatePkg).toHaveBeenCalledExactlyOnceWith('karin-plugin-kkk')
+    expect(state.restart).toHaveBeenCalledExactlyOnceWith('bot', contact, 'updated')
+    expect(next).toHaveBeenCalledOnce()
   })
 
   it('renders auto update switch in app settings and keeps video frame switch in its own block', async () => {

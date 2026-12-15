@@ -270,6 +270,41 @@ describe('Amagi client config reload logging', () => {
     expect(parseWork).toHaveBeenCalledTimes(3)
   })
 
+  it.each([
+    { code: 403, reason: 'signature_rejected', message: '抖音签名拒绝（HTTP 403）：uifid not found' },
+    { code: 10000, reason: 'risk_control', message: '抖音请求触发人机验证风控（10000）' },
+    { code: 461, reason: 'risk_control', message: '小红书请求被风控拒绝（HTTP 461）' },
+    { code: 471, reason: 'risk_control', message: '小红书请求被风控拒绝（HTTP 471）' }
+  ])('does not refresh guest cookies for explicit failure $code ($reason)', async ({ code, reason, message }) => {
+    const error = { amagiError: { reason, errorDescription: message }, amagiMessage: message }
+    const fetch = vi.fn().mockResolvedValue({ success: false, code, message, error })
+    state.amagiClientFactory.mockImplementation(() => createMockAmagiClient({ parseWork: fetch, fetchNoteDetail: fetch }))
+    const { amagi } = new AmagiBase()
+    const invoke = code === 461 || code === 471
+      ? () => amagi.xiaohongshu.fetcher.fetchNoteDetail({ note_id: 'note-1', xsec_token: 'token' })
+      : () => amagi.douyin.fetcher.parseWork({ aweme_id: '7657916175708779685' })
+
+    await expect(invoke()).rejects.toMatchObject({ name: 'AmagiError', code, rawError: error })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(state.refreshPlatform).not.toHaveBeenCalled()
+    expect(state.amagiClientFactory).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes and retries a structured invalid Cookie result', async () => {
+    const message = '接口返回内容为空，你的抖音ck可能已经失效！'
+    const success = { success: true, code: 200, message: 'ok', data: { aweme_detail: { aweme_id: '7657916175708779685' } } }
+    const parseWork = vi.fn().mockResolvedValueOnce({
+      success: false, code: 500, message,
+      error: { code: 'INVALID_COOKIE', amagiMessage: message, amagiError: { errorDescription: message } }
+    }).mockResolvedValueOnce(success)
+    state.amagiClientFactory.mockImplementation(() => createMockAmagiClient({ parseWork }))
+
+    const { amagi } = new AmagiBase()
+    await expect(amagi.douyin.fetcher.parseWork({ aweme_id: '7657916175708779685' })).resolves.toEqual(success)
+    expect(state.refreshPlatform).toHaveBeenCalledExactlyOnceWith('douyin', 'ensure')
+    expect(parseWork).toHaveBeenCalledTimes(2)
+  })
+
   it('refreshes xiaohongshu guest cookie and retries fetchNoteDetail with the reloaded client instance', async () => {
     const staleNoteDetail = vi.fn().mockResolvedValueOnce({
       success: false,

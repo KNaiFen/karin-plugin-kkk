@@ -4,7 +4,8 @@ import type {
   DouyinLongTextWorkType
 } from '@kkk/template-contracts'
 
-import { getWorkCoverUrl, getWorkTypeDisplayName, getWorkTypeInfo } from './workType'
+import { getDouyinAvatarCandidates, pickChromiumImageUrl, processDouyinImageUrl, resolveDouyinImageForRender } from './image'
+import { getWorkCoverCandidates, getWorkTypeDisplayName, getWorkTypeInfo } from './workType'
 
 export const DOUYIN_LONG_TEXT_THRESHOLD = 25
 
@@ -150,7 +151,8 @@ export const buildDouyinLongTextWorkData = (
   const workTypeInfo = getWorkTypeInfo(aweme)
   const profile = options.profile ?? {}
   const author = (aweme?.author ?? {}) as Record<string, any>
-  const coverUrl = getWorkCoverUrl(workTypeInfo, aweme)
+  const covers = getWorkCoverCandidates(workTypeInfo, aweme)
+  const coverUrl = pickChromiumImageUrl(...covers) ?? covers[0]
   const workType = getWorkTypeDisplayName(workTypeInfo) as DouyinLongTextWorkType
   const music = aweme?.music
   const video = workTypeInfo.isVideo ? aweme?.video : undefined
@@ -206,4 +208,29 @@ export const buildDouyinLongTextWorkData = (
     dynamicTYPE: options.dynamicType,
     share_url: pickFirstString(options.shareUrl, aweme?.share_url)
   }
+}
+
+export const resolveDouyinLongTextWorkData = async (
+  aweme: Parameters<typeof buildDouyinLongTextWorkData>[0],
+  options: Parameters<typeof buildDouyinLongTextWorkData>[1]
+): Promise<DouyinLongTextWorkData> => {
+  const data = buildDouyinLongTextWorkData(aweme, options)
+  const [cover, avatar, music] = await Promise.all([
+    resolveDouyinImageForRender(getWorkCoverCandidates(getWorkTypeInfo(aweme), aweme)),
+    resolveDouyinImageForRender(getDouyinAvatarCandidates(aweme.author?.avatar_thumb, options.profile?.avatar_larger, options.profile?.avatar_thumb)),
+    resolveDouyinImageForRender([
+      ...aweme.music?.cover_hd?.url_list ?? [],
+      ...aweme.music?.cover_large?.url_list ?? [],
+      ...aweme.music?.cover_medium?.url_list ?? []
+    ])
+  ])
+  data.image_url = cover
+  data.author.avatar = avatar ?? ''
+  if (data.music) data.music.cover = music
+  if (data.cooperation_info) {
+    await Promise.all(data.cooperation_info.co_creators.map(async creator => {
+      creator.avatar_url = (await processDouyinImageUrl(creator.avatar_url)) ?? ''
+    }))
+  }
+  return data
 }

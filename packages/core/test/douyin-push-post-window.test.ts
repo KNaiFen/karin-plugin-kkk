@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { douyinPushItem } from '../src/types/config/pushlist'
+
 const state = vi.hoisted(() => ({
   sleep: vi.fn(async () => {}),
   info: vi.fn(),
@@ -12,6 +14,11 @@ const state = vi.hoisted(() => ({
   hasHistory: vi.fn(async () => false),
   isAwemePushed: vi.fn(async () => false),
   syncConfigSubscriptions: vi.fn(async () => {}),
+  configured: [] as douyinPushItem[],
+  cleanOldDynamicCache: vi.fn(async () => 0),
+  touchAwemeCache: vi.fn(async () => {}),
+  fetchUserFavoriteList: vi.fn(),
+  fetchUserRecommendList: vi.fn(),
   fetchUserProfile: vi.fn(),
   fetchUserVideoList: vi.fn(),
   fetchDouyinUserPageByBrowser: vi.fn()
@@ -81,6 +88,7 @@ vi.mock('@/module', () => ({
     hasHistory: state.hasHistory,
     isAwemePushed: state.isAwemePushed,
     syncConfigSubscriptions: state.syncConfigSubscriptions,
+    touchAwemeCache: state.touchAwemeCache,
     updateLiveStatus: vi.fn()
   },
   downloadFile: vi.fn(),
@@ -101,6 +109,8 @@ vi.mock('@/module/utils/Base', () => ({
     amagi = {
       douyin: {
         fetcher: {
+          fetchUserFavoriteList: state.fetchUserFavoriteList,
+          fetchUserRecommendList: state.fetchUserRecommendList,
           fetchUserProfile: state.fetchUserProfile,
           fetchUserVideoList: state.fetchUserVideoList
         }
@@ -120,7 +130,7 @@ vi.mock('@/module/utils/DouyinBrowserFallback', () => ({
 }))
 
 vi.mock('@/module/db', () => ({
-  cleanOldDynamicCache: vi.fn(async () => 0),
+  cleanOldDynamicCache: state.cleanOldDynamicCache,
   douyinDB: {
     addAwemeCache: state.addAwemeCache,
     getLiveStatus: state.getLiveStatus,
@@ -150,7 +160,7 @@ vi.mock('@/module/utils/Config', () => ({
       douyin: ''
     },
     pushlist: {
-      douyin: []
+      douyin: state.configured
     },
     douyin: {
       push: {
@@ -163,8 +173,8 @@ vi.mock('@/module/utils/Config', () => ({
   }
 }))
 
-vi.mock('../src/platform/douyin/push/cookie', () => ({
-  assertSuccessfulDouyinPushResult: (result: any) => result,
+vi.mock('../src/platform/douyin/push/cookie', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/platform/douyin/push/cookie')>(),
   prepareDouyinPushCookie: vi.fn(async () => true),
   retryDouyinPushAfterCookieRefresh: async (operation: () => Promise<unknown>) => await operation(),
   shouldFallbackDouyinUserPageAfterError: vi.fn(() => false)
@@ -190,6 +200,7 @@ describe('Douyin push post lookback window', () => {
     state.addAwemeCache.mockResolvedValue({})
     state.hasHistory.mockResolvedValue(false)
     state.isAwemePushed.mockResolvedValue(false)
+    state.configured.length = 0
 
     state.fetchUserProfile.mockResolvedValue({
       success: true,
@@ -510,5 +521,44 @@ describe('Douyin push post lookback window', () => {
     expect(state.addAwemeCache).not.toHaveBeenCalled()
     const manual = new DouYinpush({ msg: '#强制抖音推送全部' } as any, true)
     expect(Object.keys(await manual.getDynamicList(subscription))).toEqual(['post_sec-user_expired-post'])
+  })
+
+  it('still cleans post and live caches when there are no subscriptions', async () => {
+    await expect(new DouYinpush().action()).resolves.toBe(true)
+    expect(state.fetchUserProfile).not.toHaveBeenCalled()
+    expect(state.cleanOldDynamicCache).toHaveBeenCalledExactlyOnceWith('douyin', 7, [])
+  })
+
+  it.each(['empty', 'error', 'invalid', 'browser'] as const)('does not clean an unsynced recommend list (%s)', async failure => {
+    state.configured.push({
+      sec_uid: 'sec-user', short_id: 'tester', remark: '测试用户', switch: true,
+      group_id: ['group-1:bot-1'], pushTypes: ['favorite', 'recommend']
+    })
+    state.isAwemePushed.mockResolvedValue(true)
+    state.fetchUserFavoriteList.mockResolvedValue({ data: { aweme_list: [createAweme('known-favorite', nowSeconds)] } })
+    state.fetchUserRecommendList.mockResolvedValue({
+      data: { aweme_list: failure === 'invalid' ? [{ aweme_id: '' }, null] : [] }
+    })
+    if (failure === 'error') state.fetchUserRecommendList.mockRejectedValue(new Error('接口暂时不可用'))
+    if (failure === 'browser') {
+      const { shouldFallbackDouyinUserPageAfterError } = await import('../src/platform/douyin/push/cookie')
+      vi.mocked(shouldFallbackDouyinUserPageAfterError).mockReturnValueOnce(true)
+      state.fetchUserProfile.mockRejectedValueOnce(new Error('主页接口暂时不可用'))
+    }
+
+    await new DouYinpush().action()
+
+    if (failure === 'browser') {
+      expect(state.fetchUserRecommendList).not.toHaveBeenCalled()
+      expect(state.touchAwemeCache).not.toHaveBeenCalled()
+      expect(state.cleanOldDynamicCache).toHaveBeenCalledExactlyOnceWith('douyin', 7, [])
+    } else {
+      expect(state.touchAwemeCache).toHaveBeenCalledExactlyOnceWith('sec-user', 'favorite', ['known-favorite'])
+      expect(state.touchAwemeCache).toHaveBeenCalledBefore(state.cleanOldDynamicCache)
+      expect(state.cleanOldDynamicCache).toHaveBeenCalledExactlyOnceWith('douyin', 7, [
+        { sec_uid: 'sec-user', pushType: 'favorite' }
+      ])
+    }
+    expect(state.addAwemeCache).not.toHaveBeenCalled()
   })
 })

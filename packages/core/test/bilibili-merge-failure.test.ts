@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
       removeCache: true
     },
     bilibili: {
+      videoQuality: 127,
       burnDanmaku: false,
       danmakuArea: 0,
       verticalMode: false,
@@ -104,12 +105,18 @@ vi.mock('@/module/utils', () => ({
   createPlainVideoTitleContext: vi.fn(() => ({ enabled: false, platformLabel: 'B站', sent: false })),
   downloadFile: (...args: unknown[]) => state.downloadFile(...args),
   downloadVideo: vi.fn(),
-  extractTotalBytesFromHeaders: vi.fn(() => 0),
+  extractTotalBytesFromHeaders: (headers: Record<string, string>) => Number(headers['content-length']),
   fileInfo: class {},
   fixM4sFile: (...args: unknown[]) => state.fixM4sFile(...args),
   loopVideoWithTransition: vi.fn(async () => ({ success: true })),
   mergeVideoAudio: (...args: unknown[]) => state.mergeVideoAudio(...args),
-  Networks: class {},
+  Networks: class {
+    constructor (private readonly options: { url: string }) {}
+
+    async getHeaders () {
+      return { 'content-length': String((this.options.url.includes('127') ? 24 : 4) * 1024 * 1024) }
+    }
+  },
   processImageUrl: vi.fn(async (url: string) => url),
   Render: vi.fn(async () => []),
   replyPlainVideoTitle: vi.fn(async () => true),
@@ -173,7 +180,7 @@ vi.mock('@/types', () => ({
   BilibiliDataTypes: {}
 }))
 
-const { Bilibili } = await import('../src/platform/bilibili/bilibili')
+const { Bilibili, bilibiliProcessVideos } = await import('../src/platform/bilibili/bilibili')
 
 describe('Bilibili merge failure propagation', () => {
   beforeEach(() => {
@@ -216,6 +223,47 @@ describe('Bilibili merge failure propagation', () => {
     })).rejects.toThrow('B站视频合成失败')
 
     expect(state.uploadFile).not.toHaveBeenCalled()
+  })
+
+  it('uses the push size limit when qn is zero despite a fixed chat quality', async () => {
+    const streams = [
+      { id: 127, base_url: 'https://example.com/127.m4s' },
+      { id: 80, base_url: 'https://example.com/80.m4s' }
+    ] as Parameters<typeof bilibiliProcessVideos>[1]
+    const result = await bilibiliProcessVideos({
+      qn: 0,
+      maxAutoVideoSize: 10,
+      bvid: 'BVquality',
+      accept_description: []
+    }, streams, 'https://example.com/audio.m4s')
+    expect(result.videoList.map(stream => stream.id)).toEqual([80])
+    expect(Number(result.selectedSizeMB)).toBe(8)
+  })
+
+  it('uses distinct DASH cache identities for different stream qualities of the same video', async () => {
+    const reply = vi.fn()
+    const event = { reply } as unknown as ConstructorParameters<typeof Bilibili>[0]
+    const handler = new Bilibili(event, { type: 'one_video', USER: { STATUS: 'isLogin' } })
+    state.downloadFile.mockReset().mockImplementation(async (_url, { title }) => ({ filepath: `/tmp/${title}`, totalBytes: 100 }))
+    for (const [videoId, audioId] of [[80, 30280], [127, 30232]]) {
+      await expect(handler.getvideo({
+        mediaBaseKey: 'bilibili:one_video:BVquality:123:p1',
+        playUrlData: {
+          data: {
+            dash: {
+              video: [{ id: videoId, base_url: `https://example.com/${videoId}.m4s` }],
+              audio: [{ id: audioId, base_url: `https://example.com/${audioId}.m4s` }]
+            }
+          }
+        } as Parameters<Bilibili['getvideo']>[0]['playUrlData']
+      })).rejects.toThrow('B站视频合成失败')
+    }
+    expect(state.downloadFile.mock.calls.map(([, options]) => options.cacheIdentity.key)).toEqual([
+      'bilibili:one_video:BVquality:123:p1:dash-video:80',
+      'bilibili:one_video:BVquality:123:p1:dash-audio:30280',
+      'bilibili:one_video:BVquality:123:p1:dash-video:127',
+      'bilibili:one_video:BVquality:123:p1:dash-audio:30232'
+    ])
   })
 
   it('uses isolated temporary files for concurrent requests of the same video', async () => {

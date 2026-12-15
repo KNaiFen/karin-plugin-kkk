@@ -1,3 +1,5 @@
+import './module/utils/Render/appleEmoji'
+
 declare global {
   var __kkkLoadStart: bigint | undefined
 }

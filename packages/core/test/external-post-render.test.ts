@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
     },
     heybox: {
       sendContent: ['info', 'image'],
+      numcomment: 5,
       renderCard: {
         enable: true,
         includeImages: false
@@ -307,6 +308,7 @@ describe('external post render cards', () => {
     state.render.mockResolvedValue(['rendered-card'])
     state.downloadVideo.mockResolvedValue(true)
     state.config.heybox.sendContent = ['info', 'image']
+    state.config.heybox.numcomment = 5
     state.config.tieba.sendContent = ['info', 'image']
     state.config.weibo.sendContent = ['info', 'image']
     state.config.zhihu.sendContent = ['info', 'image']
@@ -469,6 +471,39 @@ describe('external post render cards', () => {
     expect(replies).toEqual(renderFails
       ? [expect.stringContaining('小黑盒标题'), { type: 'image', url: 'https://example.com/heybox-1.jpg' }, comments]
       : [['rendered-card'], comments])
+  })
+
+  it.each([0, 1, 8, 1.5])('honors Heybox output settings and a comment limit of %s', async limit => {
+    state.config.heybox.sendContent = limit === 0 ? [] : ['comment']
+    state.config.heybox.numcomment = limit
+    state.fetchHeyboxDetail.mockResolvedValue({
+      linkId: '77f871fa97e9',
+      url: 'https://www.xiaoheihe.cn/app/bbs/link/77f871fa97e9',
+      title: '小黑盒标题',
+      description: '小黑盒描述',
+      author: { name: '作者' },
+      content: [{ type: 'text', text: '正文' }],
+      images: ['https://example.com/heybox.jpg'],
+      video: { url: 'https://example.com/heybox.mp4' },
+      stats: {},
+      comments: Array.from({ length: 8 }, (_, index) => ({
+        author: { name: `读者${index + 1}` },
+        content: [{ type: 'text', text: '热评' }],
+        stats: { like: 3, reply: 1 }
+      })),
+      raw: {}
+    })
+    const { event, replies, sendForwardMsg } = createEvent()
+    await new Heybox(event, { type: 'link', link_id: '77f871fa97e9' }).HeyboxHandler()
+
+    expect(state.render).not.toHaveBeenCalled()
+    expect(state.downloadVideo).not.toHaveBeenCalled()
+    expect(sendForwardMsg).not.toHaveBeenCalled()
+    if (limit === 0) expect(replies).toEqual([])
+    else {
+      expect(replies).toHaveLength(1)
+      expect(String(replies[0]).split('\n').slice(1)).toHaveLength(Number.isInteger(limit) ? limit : 5)
+    }
   })
 
   it('renders Weibo post and repost content when info card is enabled', async () => {

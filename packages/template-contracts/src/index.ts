@@ -123,6 +123,11 @@ export type {
   DouyinLongTextWorkType
 } from './types/platforms/douyin/longTextWork'
 export type {
+  DouyinMixData,
+  DouyinMixEpisode,
+  DouyinMixProps
+} from './types/platforms/douyin/mix'
+export type {
   DouyinMusicInfoProps,
   MusicAuthorInfoProps,
   MusicCoverProps,

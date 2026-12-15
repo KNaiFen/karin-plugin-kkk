@@ -27,7 +27,7 @@ export const DouyinQrcodeImg: React.FC<DouyinQrcodeImgProps> = React.memo((props
   return (
     <DefaultLayout
       {...props}
-      className="relative overflow-hidden font-sans"
+      className="relative overflow-hidden"
       style={{
         background: theme.bg,
         color: theme.text

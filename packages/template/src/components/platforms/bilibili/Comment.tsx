@@ -1,10 +1,11 @@
 import { renderRichTextToReact } from '@kkk/richtext'
-import type { BilibiliCommentProps, FansDetail } from '@kkk/template-contracts'
+import type { BilibiliCommentProps, FansDetail, QRCodeSectionProps } from '@kkk/template-contracts'
 import { differenceInSeconds, format, formatDistanceToNow, fromUnixTime } from 'date-fns'
 import { zhCN } from 'date-fns/locale'
 import React, { type ReactNode, useEffect, useMemo, useState } from 'react'
 
 import { cn } from '../../../utils/cn'
+import { QRCodeWithAvatar } from '../../common/QRCodeWithAvatar'
 import { DefaultLayout } from '../../layouts/DefaultLayout'
 import { ThumbUpIcon } from './Icons'
 
@@ -233,15 +234,16 @@ const BilibiliLogo: React.FC = () => {
  * @param props 组件属性
  * @returns JSX元素
  */
-const QRCodeSection: React.FC<{ qrCodeDataUrl?: string }> = ({
-  qrCodeDataUrl
+const QRCodeSection: React.FC<QRCodeSectionProps> = ({
+  qrCodeDataUrl,
+  qrAvatarDataUrl
 }) => {
   return (
     <div className='flex flex-col items-center'>
       <div className='flex justify-center items-center w-100 h-100 p-4'>
         {qrCodeDataUrl
           ? (
-            <img src={qrCodeDataUrl} alt='二维码' className='object-contain w-full h-full rounded-lg' />
+            <QRCodeWithAvatar qrCodeDataUrl={qrCodeDataUrl} avatarUrl={qrAvatarDataUrl} />
           )
           : (
             <div className='flex flex-col justify-center items-center text-muted'>
@@ -258,7 +260,7 @@ const QRCodeSection: React.FC<{ qrCodeDataUrl?: string }> = ({
  * @param props 组件属性
  * @returns JSX元素
  */
-const VideoInfoHeader: React.FC<Omit<BilibiliCommentProps['data'], 'CommentsData'> & { qrCodeDataUrl: string }> = (props) => {
+const VideoInfoHeader: React.FC<Omit<BilibiliCommentProps['data'], 'CommentsData'> & QRCodeSectionProps> = (props) => {
   return (
     <div className='max-w-350 mx-auto px-10 py-8' data-page-avoid-split>
       <div className='flex gap-16 justify-between items-start'>
@@ -313,7 +315,7 @@ const VideoInfoHeader: React.FC<Omit<BilibiliCommentProps['data'], 'CommentsData
 
         {/* 右侧二维码区域 */}
         <div className='shrink-0'>
-          <QRCodeSection qrCodeDataUrl={props.qrCodeDataUrl} />
+          <QRCodeSection qrCodeDataUrl={props.qrCodeDataUrl} qrAvatarDataUrl={props.qrAvatarDataUrl} />
         </div>
       </div>
     </div>
@@ -745,6 +747,7 @@ export const BilibiliComment: React.FC<Omit<BilibiliCommentProps, 'templateType'
         <VideoInfoHeader
           {...processedData}
           qrCodeDataUrl={props.qrCodeDataUrl}
+          qrAvatarDataUrl={props.qrAvatarDataUrl}
         />
 
         {/* 评论列表 */}

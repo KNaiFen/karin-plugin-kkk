@@ -17,7 +17,7 @@ import {
   isDouyinLiveStatusActive,
   selectDouyinLiveStream
 } from '@/platform/douyin/liveRecorder'
-import { getDouyinPlayableVideoUrl, resolveDouyinPlayableVideoUrls } from '@/platform/douyin/workType'
+import { getDouyinPlayableVideoUrl, isDouyinVideoWorkType, resolveDouyinPlayableVideoUrls } from '@/platform/douyin/workType'
 import type { ParsedPost } from '@/platform/parsedPost'
 
 import {
@@ -233,6 +233,9 @@ export const resolveDouyinParsedPost = async (url: string): Promise<ParsedPost> 
   })
   const idData = await getDouyinID({} as any, url, false)
   recordFailureTraceStep('douyin.parsed-post.resolve.id', idData)
+  if (idData.type === 'mix_work') {
+    throw new Error('合集/短剧链接请先发送链接选择具体单集后再进行总结或转写')
+  }
   if (idData.type === 'live_room_detail') {
     return await resolveDouyinLiveParsedPost(url, idData)
   }
@@ -259,7 +262,7 @@ export const resolveDouyinParsedPostFromWorkData = async (
   const aweme = workData.data.aweme_detail
   const resolvedIdData = idData ?? await getDouyinID({} as any, url, false)
   const isArticle = aweme.aweme_type === 163
-  const isVideo = aweme.aweme_type === 0 || aweme.aweme_type === 55
+  const isVideo = isDouyinVideoWorkType(aweme.aweme_type)
   const title = normalizeTitle(
     isArticle
       ? aweme.article_info?.article_title || aweme.preview_title || aweme.desc
@@ -275,7 +278,7 @@ export const resolveDouyinParsedPostFromWorkData = async (
   ])
   const postUrl = aweme.share_url || url
 
-  if (isVideo && aweme.video?.bit_rate?.[0]?.play_addr?.url_list?.length) {
+  if (isVideo) {
     const smallestVideo = pickDouyinAsrVideoCandidate(aweme)
     const videoUrl = getDouyinPlayableVideoUrl(aweme.video)
     const primaryVideo = videoUrl

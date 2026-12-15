@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { Message } from 'node-karin'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
@@ -9,6 +10,7 @@ import {
   buildDouyinWorkResultFromHtmlWork,
   parseDouyinHtmlWork
 } from '../src/platform/douyin/html'
+import { douyinHeicDataUrl } from './fixtures/douyin-heic'
 
 const state = vi.hoisted(() => {
   const fetchBiliDynamicDetail = vi.fn(async () => ({
@@ -59,6 +61,51 @@ const state = vi.hoisted(() => {
       }
     }
   }))
+  const fetchBiliVideoInfo = vi.fn(async () => ({
+    data: {
+      data: {
+        bvid: 'BV1xx411c7mD',
+        title: 'B站视频动态标题',
+        pic: 'https://example.com/bili-av.jpg',
+        desc: '视频简介',
+        pages: [{ cid: 1 }],
+        stat: { like: 1, reply: 2, share: 3, view: 4, coin: 5 }
+      }
+    }
+  }))
+  const fetchBiliArticleInfo = vi.fn(async () => ({
+    data: {
+      data: {
+        title: 'B站专栏标题',
+        summary: '专栏摘要',
+        stats: {}
+      }
+    }
+  }))
+  const fetchBiliArticleContent = vi.fn(async () => ({
+    data: {
+      data: {
+        id: 1,
+        dyn_id_str: 'dynamic-article-1',
+        opus: null,
+        content: ''
+      }
+    }
+  }))
+  const fetchBiliComments = vi.fn(async () => ({
+    code: 0,
+    data: {
+      data: {
+        replies: [{
+          rpid: 1,
+          rpid_str: '1',
+          like: 5,
+          member: { uname: '热评用户', mid: '999', avatar: 'https://example.com/c.jpg' },
+          content: { message: '一条动态评论', pictures: [] }
+        }]
+      }
+    }
+  }))
   const fetchXhsNoteDetail = vi.fn()
   const fetchXhsNoteBundle = vi.fn()
   const fetchXhsEmojiList = vi.fn()
@@ -67,6 +114,7 @@ const state = vi.hoisted(() => {
       parseTip: false,
       removeCache: true,
       livePhotoMode: 'video_and_livephoto',
+      livePhotoTip: true,
       fakeForward: false
     },
     upload: {
@@ -86,6 +134,8 @@ const state = vi.hoisted(() => {
     },
     bilibili: {
       sendContent: ['video'],
+      sendDynamicInfoCard: true,
+      realCommentCount: false,
       numcomment: 2,
       liveRecordSeconds: 10,
       liveQuality: 10000,
@@ -123,6 +173,11 @@ const state = vi.hoisted(() => {
 
   return {
     config,
+    ctx: vi.fn(),
+    fetchBangumiInfo: vi.fn(),
+    fetchLiveRoomInitInfo: vi.fn(),
+    networkGetData: vi.fn(),
+    removeFile: vi.fn(),
     downloadFile: vi.fn(),
     loopVideoWithTransition: vi.fn(async () => ({ success: true })),
     downloadVideo: vi.fn(),
@@ -134,6 +189,10 @@ const state = vi.hoisted(() => {
     fetchDouyinUserProfile: vi.fn(),
     fetchBiliDynamicDetail,
     fetchBiliUserCard,
+    fetchBiliVideoInfo,
+    fetchBiliArticleInfo,
+    fetchBiliArticleContent,
+    fetchBiliComments,
     fetchXhsNoteDetail,
     fetchXhsNoteBundle,
     fetchXhsEmojiList,
@@ -141,7 +200,11 @@ const state = vi.hoisted(() => {
       bilibili: {
         fetcher: {
           fetchDynamicDetail: fetchBiliDynamicDetail,
-          fetchUserCard: fetchBiliUserCard
+          fetchUserCard: fetchBiliUserCard,
+          fetchVideoInfo: fetchBiliVideoInfo,
+          fetchArticleInfo: fetchBiliArticleInfo,
+          fetchArticleContent: fetchBiliArticleContent,
+          fetchComments: fetchBiliComments
         }
       },
       xiaohongshu: {
@@ -211,7 +274,8 @@ const makeBase = () => class {
             }
           }
         })),
-        fetchLiveRoomInitInfo: vi.fn(async () => ({ data: { data: { live_status: 1, uid: 123 } } })),
+        fetchLiveRoomInitInfo: state.fetchLiveRoomInitInfo,
+        fetchBangumiInfo: state.fetchBangumiInfo,
         fetchDynamicDetail: (...args: unknown[]) => state.fetchBiliDynamicDetail(...args),
         fetchUserCard: (...args: unknown[]) => state.fetchBiliUserCard(...args)
       }
@@ -304,7 +368,7 @@ const defaultXhsNoteDetail = () => ({
   }
 })
 
-const createBilibiliDrawDynamicDetailResult = (dynamicId: string) => ({
+const createBilibiliDrawDynamicDetailResult = (dynamicId: string, commentCount = 2) => ({
   data: {
     item: {
       id_str: dynamicId,
@@ -329,7 +393,7 @@ const createBilibiliDrawDynamicDetailResult = (dynamicId: string) => ({
         },
         module_stat: {
           like: { count: 1 },
-          comment: { count: 2 },
+          comment: { count: commentCount },
           forward: { count: 3 }
         }
       },
@@ -415,7 +479,8 @@ const moduleMock = () => ({
       video: '/tmp/',
       images: '/tmp/'
     },
-    removeFile: vi.fn()
+    removeFile: state.removeFile,
+    useDarkTheme: vi.fn(() => false)
   },
   Count: (value: unknown) => String(value),
   createPlainVideoTitleContext: createContext,
@@ -433,7 +498,7 @@ const moduleMock = () => ({
     }
 
     async getData () {
-      return { data: { durl: [{ size: 1024, url: 'https://example.com/bili.mp4' }] } }
+      return await state.networkGetData(this.url)
     }
 
     async getLongLink () {
@@ -455,6 +520,7 @@ const moduleMock = () => ({
 })
 
 vi.mock('node-karin', () => ({
+  default: { ctx: state.ctx },
   common: {
     makeForward: vi.fn((items: unknown[]) => items)
   },
@@ -478,9 +544,11 @@ vi.mock('node-karin', () => ({
 
 vi.mock('@ikenxuan/amagi', () => ({
   bilibiliApiUrls: {
+    getBangumiStream: vi.fn(() => 'https://api.example/bangumi'),
     getVideoStream: vi.fn(() => 'https://api.example/playurl')
   },
   DynamicType: {
+    ARTICLE: 'DYNAMIC_TYPE_ARTICLE',
     AV: 'DYNAMIC_TYPE_AV',
     DRAW: 'DYNAMIC_TYPE_DRAW',
     FORWARD: 'DYNAMIC_TYPE_FORWARD',
@@ -491,6 +559,7 @@ vi.mock('@ikenxuan/amagi', () => ({
 
 vi.mock('@/module', () => moduleMock())
 vi.mock('@/module/utils', () => moduleMock())
+vi.mock('@/module/utils/Network/Network', () => ({ Network: moduleMock().Networks }))
 
 vi.mock('@/module/utils/Config', () => ({
   Config: state.config
@@ -500,13 +569,12 @@ vi.mock('@/module/utils/amagiClient', () => ({
   amagiClient: state.amagiClient,
   bilibiliFetcher: {},
   SOFT_ERROR_CODES: {},
-  softFetch: vi.fn()
+  softFetch: vi.fn((fn: () => unknown) => fn())
 }))
 
-vi.mock('@/platform/bilibili', () => ({
-  bilibiliComments: vi.fn(() => ({ comments: [], image_urls: [] })),
-  checkCk: vi.fn(async () => ({ Status: 'notLogin', isVIP: false })),
-  genParams: vi.fn()
+vi.mock('@/platform/bilibili/genParams', () => ({
+  checkCk: vi.fn(async () => ({ Status: 'isLogin', isVIP: false })),
+  genParams: vi.fn(async () => '')
 }))
 
 vi.mock('@/platform/bilibili/cdnSelector', () => ({
@@ -521,7 +589,9 @@ vi.mock('@/platform/bilibili/danmaku', () => ({
 }))
 
 vi.mock('@/platform/bilibili/dynamic-text', () => ({
-  buildBilibiliArticleRichText: vi.fn((text: string) => text),
+  buildBilibiliArticleRichText: vi.fn(() => ({
+    nodes: [{ type: 'image', src: 'https://example.com/article-img.jpg' }]
+  })),
   buildBilibiliDynamicRichText: vi.fn((text: string) => text),
   buildBilibiliVideoDescRichText: vi.fn((text: string) => text),
   getUsernameMetadata: vi.fn(() => ({}))
@@ -629,13 +699,19 @@ vi.mock('@/module/summaryParse/parsedPostCache', async () => {
 
 const { Bilibili, extractArticleImages } = await import('../src/platform/bilibili/bilibili')
 const { bilibiliComments } = await import('../src/platform/bilibili/comments')
-const { DouYin } = await import('../src/platform/douyin/douyin')
+const { DouYin, douyinProcessVideos } = await import('../src/platform/douyin/douyin')
+const { processImageUrl } = await import('@/module/utils')
 const { Xiaohongshu, xiaohongshuProcessVideos } = await import('../src/platform/xiaohongshu/xiaohongshu')
 
 describe('plain title replies in platform video handlers', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     state.config.app.livePhotoMode = 'video_and_livephoto'
+    state.config.app.livePhotoTip = true
+    state.config.upload.usefilelimit = false
+    state.config.bilibili.realCommentCount = false
+    state.config.bilibili.sendContent = ['video']
+    state.config.bilibili.sendDynamicInfoCard = true
     state.config.douyin.sendContent = ['video']
     state.config.douyin.videoInfoMode = 'image'
     state.config.douyin.longTitleFullText = false
@@ -700,8 +776,16 @@ describe('plain title replies in platform video handlers', () => {
       room_view_stats: { display_value: '1万' }
     })
     state.uploadFile.mockResolvedValue(true)
-    state.recordBilibiliLiveStream.mockResolvedValue(true)
-    state.recordDouyinLiveStream.mockResolvedValue(true)
+    state.fetchLiveRoomInitInfo.mockResolvedValue({ data: { data: { live_status: 1, uid: 123 } } })
+    state.networkGetData.mockReset().mockResolvedValue({ data: { durl: [{ size: 1024, url: 'https://example.com/bili.mp4' }] } })
+    state.removeFile.mockResolvedValue(true)
+    state.ctx.mockReset().mockResolvedValue(undefined)
+    const record = async ({ outputPath }: { outputPath: string }) => {
+      fs.writeFileSync(outputPath, 'recording')
+      return true
+    }
+    state.recordBilibiliLiveStream.mockImplementation(record)
+    state.recordDouyinLiveStream.mockImplementation(record)
     state.render.mockResolvedValue(['rendered-image'])
     state.selectBilibiliLiveStream.mockReturnValue({ url: 'https://example.com/live.flv', currentQn: 10000 })
     state.selectDouyinLiveStream.mockReturnValue({ url: 'https://example.com/live.flv', quality: 'FULL_HD1' })
@@ -710,75 +794,213 @@ describe('plain title replies in platform video handlers', () => {
     state.config.xiaohongshu.sendContent = ['video']
   })
 
-  it('replies Bilibili title before live video upload for a link-only parse', async () => {
-    const event = { reply: vi.fn(), bot: { account: { name: 'bot', selfId: 'bot' } } } as any
+  describe('live content and size limits', () => {
+    beforeEach(async () => {
+      const tempRoot = fs.mkdtempSync(join(tmpdir(), 'kkk-live-'))
+      const { Common } = await import('@/module/utils')
+      const previous = Common.tempDri.video
+      Common.tempDri.video = tempRoot + '/'
+      onTestFinished(() => {
+        Common.tempDri.video = previous
+        fs.rmSync(tempRoot, { recursive: true, force: true })
+      })
+    })
 
-    await new Bilibili(event, { type: 'live_room_detail' }, {
-      plainVideoTitle: createContext(true, 'B站')
-    }).BilibiliHandler({ room_id: '8139918' } as any)
+    it.each(['bilibili', 'douyin'] as const)('keeps %s live replies silent when both outputs are disabled and sends titles in info-only mode', async platform => {
+      const reply = vi.fn()
+      const event = { reply } as unknown as ConstructorParameters<typeof Bilibili>[0]
+      const parse = () => platform === 'bilibili'
+        ? new Bilibili(event, { type: 'live_room_detail' }, {
+          plainVideoTitle: createContext(true, 'B站')
+        }).BilibiliHandler({ room_id: '8139918' } as Parameters<Bilibili['BilibiliHandler']>[0])
+        : new DouYin(event, { type: 'live_room_detail' }, {
+          plainVideoTitle: createContext(true, '抖音')
+        }).DouyinHandler({ type: 'live_room_detail', room_id: '717267717594' })
+      state.config[platform].sendContent = []
+      await parse()
+      expect(reply).not.toHaveBeenCalled()
+      expect(state.fetchLiveRoomInitInfo).not.toHaveBeenCalled()
+      expect(state.fetchDouyinLiveWebEnterInfo).not.toHaveBeenCalled()
+      state.config[platform].sendContent = ['info']
+      await parse()
+      expect(reply).toHaveBeenCalledWith(platform === 'bilibili' ? '【B站】主播：B站直播标题' : '【抖音】抖音主播：抖音直播标题')
+      expect(state.recordBilibiliLiveStream).not.toHaveBeenCalled()
+      expect(state.recordDouyinLiveStream).not.toHaveBeenCalled()
+    })
 
-    expect(event.reply).toHaveBeenCalledWith('【B站】主播：B站直播标题')
-    expect(state.recordBilibiliLiveStream).toHaveBeenCalled()
+    it.each(['bilibili', 'douyin'] as const)('deletes oversized %s recordings by exact bytes and propagates upload failures', async platform => {
+      const reply = vi.fn()
+      const event = { reply } as unknown as ConstructorParameters<typeof Bilibili>[0]
+      const record = platform === 'bilibili' ? state.recordBilibiliLiveStream : state.recordDouyinLiveStream
+      const parse = () => platform === 'bilibili'
+        ? new Bilibili(event, { type: 'live_room_detail' }).BilibiliHandler({ room_id: '8139918' } as Parameters<Bilibili['BilibiliHandler']>[0])
+        : new DouYin(event, { type: 'live_room_detail' }).DouyinHandler({ type: 'live_room_detail', room_id: '717267717594' })
+      state.config.upload.usefilelimit = true
+      state.config.upload.filelimit = 1
+      state.removeFile.mockImplementationOnce(async (file: string) => {
+        fs.unlinkSync(file)
+        return true
+      })
+      record.mockImplementationOnce(async ({ outputPath }: { outputPath: string }) => {
+        fs.writeFileSync(outputPath, Buffer.alloc(1024 * 1024 + 1))
+        return true
+      })
+      await parse()
+      const file = record.mock.calls[0][0].outputPath
+      expect(state.removeFile).toHaveBeenCalledExactlyOnceWith(file, true)
+      expect(fs.existsSync(file)).toBe(false)
+      expect(reply).toHaveBeenCalledWith(expect.stringContaining('超过上传上限'))
+      expect(state.uploadFile).not.toHaveBeenCalled()
+
+      const uploadError = new Error('upload failed')
+      state.uploadFile.mockRejectedValueOnce(uploadError)
+      await expect(parse()).rejects.toBe(uploadError)
+      expect(state.uploadFile).toHaveBeenCalledOnce()
+      expect(reply).not.toHaveBeenCalledWith(expect.stringContaining('录制失败'))
+    })
+
+    it('replies Bilibili title before live video upload for a link-only parse', async () => {
+      const event = { reply: vi.fn(), bot: { account: { name: 'bot', selfId: 'bot' } } } as any
+
+      await new Bilibili(event, { type: 'live_room_detail' }, {
+        plainVideoTitle: createContext(true, 'B站')
+      }).BilibiliHandler({ room_id: '8139918' } as any)
+
+      expect(event.reply).toHaveBeenCalledWith('【B站】主播：B站直播标题')
+      expect(state.recordBilibiliLiveStream).toHaveBeenCalled()
+    })
+
+    it('does not render Bilibili live info card when only video content is enabled', async () => {
+      const event = { reply: vi.fn(), bot: { account: { name: 'bot', selfId: 'bot' } } } as any
+
+      await new Bilibili(event, { type: 'live_room_detail' }, {
+        plainVideoTitle: createContext(true, 'B站')
+      }).BilibiliHandler({ room_id: '8139918' } as any)
+
+      expect(state.render).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'bilibili/dynamic/DYNAMIC_TYPE_LIVE_RCMD',
+        expect.anything()
+      )
+      expect(state.recordBilibiliLiveStream).toHaveBeenCalled()
+    })
+
+    it('renders Bilibili live info card when info content is enabled', async () => {
+      state.config.bilibili.sendContent = ['info', 'video']
+      const event = { reply: vi.fn(), bot: { account: { name: 'bot', selfId: 'bot' } } } as any
+
+      await new Bilibili(event, { type: 'live_room_detail' }, {
+        plainVideoTitle: createContext(true, 'B站')
+      }).BilibiliHandler({ room_id: '8139918' } as any)
+
+      expect(state.render).toHaveBeenCalledWith(
+        expect.anything(),
+        'bilibili/dynamic/DYNAMIC_TYPE_LIVE_RCMD',
+        expect.anything()
+      )
+    })
+
+    it('does not render Douyin live info card when only video content is enabled', async () => {
+      const event = { messageId: 'msg-1', reply: vi.fn() } as any
+
+      await new DouYin(event, { type: 'live_room_detail', room_id: '717267717594' } as any, {
+        plainVideoTitle: createContext(true, '抖音')
+      }).DouyinHandler({ type: 'live_room_detail', room_id: '717267717594' } as any)
+
+      expect(state.render).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'douyin/live',
+        expect.anything()
+      )
+      expect(state.recordDouyinLiveStream).toHaveBeenCalled()
+    })
+
+    it('renders Douyin live info card when info content is enabled', async () => {
+      state.config.douyin.sendContent = ['info', 'video']
+      const event = { messageId: 'msg-1', reply: vi.fn() } as any
+
+      await new DouYin(event, { type: 'live_room_detail', room_id: '717267717594' } as any, {
+        plainVideoTitle: createContext(true, '抖音')
+      }).DouyinHandler({ type: 'live_room_detail', room_id: '717267717594' } as any)
+
+      expect(state.render).toHaveBeenCalledWith(
+        expect.anything(),
+        'douyin/live',
+        expect.anything()
+      )
+    })
   })
 
-  it('does not render Bilibili live info card when only video content is enabled', async () => {
-    const event = { reply: vi.fn(), bot: { account: { name: 'bot', selfId: 'bot' } } } as any
+  it.each(['none', 'info', 'video', 'invalid-episode', 'missing-stream'] as const)('honors Bilibili bangumi output and episode choice (%s)', async mode => {
+    state.config.bilibili.sendContent = mode === 'none' ? [] : mode === 'info' ? ['info'] : ['video']
+    const reply = vi.fn()
+    const event = { reply, contact: { peer: 'group-1' }, sender: { userId: 'user-1' } } as unknown as ConstructorParameters<typeof Bilibili>[0]
+    const handler = new Bilibili(event, { type: 'bangumi_video_info' })
+    const getVideo = vi.spyOn(handler, 'getvideo').mockResolvedValue(undefined)
+    state.fetchBangumiInfo.mockResolvedValue({
+      data: { result: {
+        season_id: 12,
+        rights: { copyright: '1' },
+        episodes: [{ cid: 34, ep_id: 56, share_copy: 'EP', badge: '' }]
+      } }
+    })
+    state.ctx.mockResolvedValue({ msg: mode === 'invalid-episode' ? '第2集' : '1' })
+    state.networkGetData.mockResolvedValue(mode === 'missing-stream' ? {} : {
+      result: {
+        accept_description: [],
+        dash: {
+          video: [{ id: 80, base_url: 'https://example.com/80.m4s' }, { id: 16, base_url: 'https://example.com/16.m4s' }],
+          audio: [{ id: 30280, base_url: 'https://example.com/audio.m4s' }]
+        }
+      }
+    })
 
-    await new Bilibili(event, { type: 'live_room_detail' }, {
-      plainVideoTitle: createContext(true, 'B站')
-    }).BilibiliHandler({ room_id: '8139918' } as any)
+    await handler.BilibiliHandler({ realid: '12', isEpid: false } as Parameters<Bilibili['BilibiliHandler']>[0])
 
-    expect(state.render).not.toHaveBeenCalledWith(
-      expect.anything(),
-      'bilibili/dynamic/DYNAMIC_TYPE_LIVE_RCMD',
-      expect.anything()
-    )
-    expect(state.recordBilibiliLiveStream).toHaveBeenCalled()
+    if (mode === 'none') {
+      expect(state.fetchBangumiInfo).not.toHaveBeenCalled()
+      expect(reply).not.toHaveBeenCalled()
+    } else {
+      expect(state.render).toHaveBeenCalledWith(event, 'bilibili/bangumi', expect.objectContaining({ length: 1 }))
+    }
+    const selectsEpisode = mode !== 'info' && mode !== 'none'
+    expect(state.ctx).toHaveBeenCalledTimes(Number(selectsEpisode))
+    if (selectsEpisode) {
+      expect(state.ctx).toHaveBeenCalledWith(event, { reply: false, time: 120, throwOnTimeout: false })
+      expect(reply).toHaveBeenCalledWith(['rendered-image', { type: 'text', text: expect.stringContaining('选择集数') }])
+    } else if (mode === 'info') {
+      expect(reply).toHaveBeenCalledExactlyOnceWith(['rendered-image'])
+    }
+    if (mode === 'invalid-episode') {
+      expect(reply).toHaveBeenCalledWith(expect.stringContaining('集数超出范围'))
+      expect(state.networkGetData).not.toHaveBeenCalled()
+    }
+    if (mode === 'missing-stream') expect(reply).toHaveBeenCalledWith(expect.stringContaining('未获取到可用'))
+    if (mode === 'video') {
+      expect(getVideo).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        playUrlData: { result: expect.objectContaining({ dash: expect.objectContaining({
+          video: [expect.objectContaining({ id: 16 })]
+        }) }) }
+      }))
+    } else expect(getVideo).not.toHaveBeenCalled()
   })
 
-  it('renders Bilibili live info card when info content is enabled', async () => {
-    state.config.bilibili.sendContent = ['info', 'video']
-    const event = { reply: vi.fn(), bot: { account: { name: 'bot', selfId: 'bot' } } } as any
+  it.each(['no-info', 'empty-display'] as const)('suppresses Douyin article output (%s)', async mode => {
+    state.config.douyin.sendContent = mode === 'no-info' ? [] : ['info']
+    state.config.douyin.videoInfoMode = mode === 'no-info' ? 'image' : 'text'
+    state.config.douyin.displayContent = []
+    state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
+      aweme_id: 'article-silent',
+      aweme_type: 163,
+      article_info: { article_title: '文章标题', article_content: JSON.stringify({ markdown: '正文' }) }
+    }))
+    const reply = vi.fn()
+    const event = { reply } as unknown as ConstructorParameters<typeof DouYin>[0]
+    const id = { type: 'one_work', aweme_id: 'article-silent' } as const
+    await new DouYin(event, id).DouyinHandler(id)
 
-    await new Bilibili(event, { type: 'live_room_detail' }, {
-      plainVideoTitle: createContext(true, 'B站')
-    }).BilibiliHandler({ room_id: '8139918' } as any)
-
-    expect(state.render).toHaveBeenCalledWith(
-      expect.anything(),
-      'bilibili/dynamic/DYNAMIC_TYPE_LIVE_RCMD',
-      expect.anything()
-    )
-  })
-
-  it('does not render Douyin live info card when only video content is enabled', async () => {
-    const event = { messageId: 'msg-1', reply: vi.fn() } as any
-
-    await new DouYin(event, { type: 'live_room_detail', room_id: '717267717594' } as any, {
-      plainVideoTitle: createContext(true, '抖音')
-    }).DouyinHandler({ type: 'live_room_detail', room_id: '717267717594' } as any)
-
-    expect(state.render).not.toHaveBeenCalledWith(
-      expect.anything(),
-      'douyin/live',
-      expect.anything()
-    )
-    expect(state.recordDouyinLiveStream).toHaveBeenCalled()
-  })
-
-  it('renders Douyin live info card when info content is enabled', async () => {
-    state.config.douyin.sendContent = ['info', 'video']
-    const event = { messageId: 'msg-1', reply: vi.fn() } as any
-
-    await new DouYin(event, { type: 'live_room_detail', room_id: '717267717594' } as any, {
-      plainVideoTitle: createContext(true, '抖音')
-    }).DouyinHandler({ type: 'live_room_detail', room_id: '717267717594' } as any)
-
-    expect(state.render).toHaveBeenCalledWith(
-      expect.anything(),
-      'douyin/live',
-      expect.anything()
-    )
+    expect(state.render).not.toHaveBeenCalled()
+    expect(reply).not.toHaveBeenCalled()
   })
 
   it('replies Douyin title only when the video branch downloads media', async () => {
@@ -1116,6 +1338,9 @@ describe('plain title replies in platform video handlers', () => {
 
   it('resolves wrapped-only Douyin video urls to direct links before downloading', async () => {
     const wrappedUrl = 'https://aweme.snssdk.com/aweme/v1/playwm/?line=0&ratio=720p&video_id=v1e00fgi0000wrapped'
+    const normalizedPlayUrl = 'https://aweme.snssdk.com/aweme/v1/play/?video_id=v1e00fgi0000wrapped&ratio=1080p&line=0'
+    const resolvedDirectUrl = 'https://v3-web.douyinvod.com/v1e00fgi0000wrapped/direct.mp4'
+    state.networkGetLongLink.mockResolvedValueOnce(resolvedDirectUrl)
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       video: {
         play_addr: {
@@ -1143,10 +1368,11 @@ describe('plain title replies in platform video handlers', () => {
       plainVideoTitle: createContext(true, '抖音')
     }).DouyinHandler({ type: 'one_work', aweme_id: '123' } as any)
 
-    expect(state.networkGetLongLink).not.toHaveBeenCalled()
+    expect(state.networkGetLongLink).toHaveBeenCalledWith(normalizedPlayUrl)
+    expect(state.networkGetLongLink).toHaveBeenCalledWith(wrappedUrl)
     expect(state.downloadVideo).toHaveBeenCalledWith(event, expect.objectContaining({
-      video_url: 'https://aweme.snssdk.com/aweme/v1/play/?video_id=v1e00fgi0000wrapped&ratio=1080p&line=0',
-      backupUrls: [wrappedUrl],
+      video_url: resolvedDirectUrl,
+      backupUrls: [normalizedPlayUrl, wrappedUrl],
       networkOptions: { proxy: false }
     }), expect.anything())
   })
@@ -1182,6 +1408,68 @@ describe('plain title replies in platform video handlers', () => {
     expect(event.reply).toHaveBeenCalledWith('【抖音】抖音图集作者：抖音图集正文')
   })
 
+  it('跳过坏 HEIC，向 OneBot 发送 JPEG 且不把 data URL 交给图片下载器', async () => {
+    state.config.douyin.sendContent = ['image']
+    state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
+      aweme_type: 68,
+      images: [
+        { clip_type: 2, url_list: ['data:image/heic;base64,YmFk'] },
+        { clip_type: 2, url_list: [douyinHeicDataUrl] }
+      ],
+      music: undefined
+    }))
+    const reply = vi.fn(async () => ({ messageId: 'image-1' }))
+    const event = { messageId: 'msg-1', reply } as unknown as Message
+    const task = { type: 'one_work', aweme_id: '123' } as const
+    await new DouYin(event, task).DouyinHandler(task)
+    expect(reply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'image', url: expect.stringMatching(/^base64:\/\/\/9j\//) }))
+    expect(processImageUrl).not.toHaveBeenCalled()
+  })
+
+  it('选档先满足画质和大小，再在同档优先 H.264，并保留原数组', () => {
+    const variants = [
+      { gear_name: 'normal_1080', is_bytevc1: 1, play_addr: { data_size: 4 * 1024 * 1024 } },
+      { gear_name: 'normal_1080', is_bytevc1: 0, play_addr: { data_size: 5 * 1024 * 1024 } },
+      { gear_name: 'normal_720', is_bytevc1: 0, play_addr: { data_size: 2 * 1024 * 1024 } }
+    ].map((entry, index) => ({
+      ...entry, format: 'mp4',
+      play_addr: { ...entry.play_addr, url_list: [`https://example.com/v${index}.mp4`] }
+    })) as Parameters<typeof douyinProcessVideos>[0]
+    const before = [...variants]
+    expect(douyinProcessVideos(variants, '1080p', 5)).toEqual([variants[1]])
+    expect(douyinProcessVideos(variants, 'adapt', 4)).toEqual([variants[0]])
+    expect(variants).toEqual(before)
+  })
+
+  it('同源 CDN 镜像使用相同缓存身份，换编码或画质时更换身份', async () => {
+    const event = { messageId: 'msg-1', reply: vi.fn() } as unknown as Message
+    const task = { type: 'one_work', aweme_id: '123' } as const
+    const handler = new DouYin(event, task)
+    const variants = [
+      ['https://first.example.com/media.mp4', 'normal_720', 0],
+      ['https://mirror.example.com/media.mp4', 'normal_720', 0],
+      ['https://mirror.example.com/media.mp4', 'normal_720', 1],
+      ['https://mirror.example.com/media.mp4', 'normal_1080', 0]
+    ] as const
+    for (const [url, gear_name, is_bytevc1] of variants) {
+      state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
+        video: {
+          bit_rate: [{
+            gear_name, is_bytevc1, format: 'mp4', bit_rate: 1000,
+            play_addr: { url_list: [url], uri: url, data_size: 1024 }
+          }]
+        }
+      }))
+      await handler.DouyinHandler(task)
+    }
+    const calls = state.downloadVideo.mock.calls
+    expect(calls.map(call => call[1].video_url)).toEqual(variants.map(variant => variant[0]))
+    const [first, mirror, hevc, high] = calls.map(call => call[1].cacheIdentity.key)
+    expect(first).toBe(mirror)
+    expect(new Set([first, hevc, high]).size).toBe(3)
+    expect(calls.every(call => call[2].forceH264)).toBe(true)
+  })
+
   it('does not reply Douyin title for image works when image type is disabled', async () => {
     const event = {
       messageId: 'msg-1',
@@ -1213,9 +1501,10 @@ describe('plain title replies in platform video handlers', () => {
     expect(event.reply).not.toHaveBeenCalledWith('【抖音】抖音图集作者：抖音图集正文')
   })
 
-  it('keeps live-photo derived artifacts when a long slide title uses the paragraph card', async () => {
+  it.each([true, false])('keeps live-photo artifacts with a paragraph card and respects the save tip switch (%s)', async tip => {
     const longLivePhotoText = '这是一条超过二十五个字的抖音实况图说明，用来确认卡片切换后派生的实况照片仍然完整发送'
     state.config.app.livePhotoMode = 'livephoto_only'
+    state.config.app.livePhotoTip = tip
     state.config.douyin.sendContent = ['info']
     state.config.douyin.longTitleFullText = true
     state.buildGoogleMotionPhoto.mockResolvedValueOnce(true)
@@ -1272,16 +1561,14 @@ describe('plain title replies in platform video handlers', () => {
       imagePath: '/tmp/file',
       videoPath: '/tmp/file'
     }))
-    expect(event.bot.sendForwardMsg).toHaveBeenCalledWith(
-      event.contact,
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: 'image',
-          url: expect.stringMatching(/^file:\/\/.*MVIMG_/)
-        })
-      ]),
-      expect.anything()
-    )
+    const livePhoto = expect.objectContaining({ type: 'image', url: expect.stringMatching(/^file:\/\/.*MVIMG_/) })
+    if (tip) {
+      expect(event.bot.sendForwardMsg).toHaveBeenCalledWith(event.contact, expect.arrayContaining([livePhoto]), expect.anything())
+      expect(state.render).toHaveBeenCalledWith(event, 'other/live-photo-tip', expect.anything())
+    } else {
+      expect(event.reply).toHaveBeenCalledWith(livePhoto)
+      expect(state.render).not.toHaveBeenCalledWith(event, 'other/live-photo-tip', expect.anything())
+    }
     expect(state.render).toHaveBeenCalledWith(
       event,
       'douyin/long-text-work',
@@ -1438,7 +1725,7 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it('replies Douyin article works with article render card in image mode', async () => {
-    state.config.douyin.sendContent = []
+    state.config.douyin.sendContent = ['info']
     state.config.douyin.videoInfoMode = 'image'
     state.render.mockResolvedValue(['rendered-article-card'])
     const event = {
@@ -1467,7 +1754,7 @@ describe('plain title replies in platform video handlers', () => {
       },
       video: {
         origin_cover: {
-          url_list: ['https://example.com/article-cover.jpg'],
+          url_list: [douyinHeicDataUrl],
           width: 1080,
           height: 1440
         },
@@ -1499,6 +1786,7 @@ describe('plain title replies in platform video handlers', () => {
       expect.objectContaining({
         title: '文章标题',
         markdown: '正文内容',
+        cover_url: expect.stringMatching(/^data:image\/jpeg;base64,/),
         images: [
           expect.objectContaining({
             high_image_url: 'https://example.com/article-image-1.jpg',
@@ -1514,7 +1802,7 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it('passes normalized markdown to Douyin article render cards for html-first article payloads', async () => {
-    state.config.douyin.sendContent = []
+    state.config.douyin.sendContent = ['info']
     state.config.douyin.videoInfoMode = 'image'
     state.render.mockResolvedValue(['rendered-article-card'])
     const rawMarkdown = '# 一级标题\n\n第一段正文\n\n第二段正文\n\n![配图](https://example.com/article-md-image.jpg width=1080 height=1440)'
@@ -1584,7 +1872,7 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it('falls back to article head poster when rendering Douyin article cards', async () => {
-    state.config.douyin.sendContent = []
+    state.config.douyin.sendContent = ['info']
     state.config.douyin.videoInfoMode = 'image'
     state.render.mockResolvedValue(['rendered-article-head-poster-card'])
     const event = {
@@ -1651,6 +1939,7 @@ describe('plain title replies in platform video handlers', () => {
       expect.anything(),
       'douyin/article-work',
       expect.objectContaining({
+        cover_url: 'https://example.com/article-head-poster.jpg',
         images: [
           expect.objectContaining({
             high_image_url: 'https://example.com/article-head-poster.jpg',
@@ -1663,7 +1952,7 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it('replies Douyin article works with text content in text mode and always includes body text', async () => {
-    state.config.douyin.sendContent = []
+    state.config.douyin.sendContent = ['info']
     state.config.douyin.videoInfoMode = 'text'
     state.config.douyin.displayContent = ['title', 'author', 'stats']
     const event = {
@@ -1862,6 +2151,28 @@ describe('plain title replies in platform video handlers', () => {
       share_url: noteVideoUrl
     })
     expect(String(commentRenderCall?.[2]?.share_url)).not.toContain('video_id=http')
+  })
+
+  it.each([[68, 'note'], [163, 'article']] as const)('使用抖音非视频评论二维码的规范 %s / %s 链接', async (workType, route) => {
+    state.config.douyin.sendContent = ['comment']
+    const awemeId = '7491234567890000001'
+    state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
+      aweme_id: awemeId,
+      aweme_type: workType,
+      share_url: 'https://v.douyin.com/raw-share/?query=unneeded',
+      video: { bit_rate: [] },
+      ...(route === 'article' ? { article_info: { article_title: '标题', article_content: '文章正文' } } : {
+        images: [{ url_list: ['https://example.com/note.jpg'] }]
+      })
+    }))
+    type HandlerEvent = ConstructorParameters<typeof DouYin>[0]
+    const event = { reply: vi.fn() } as unknown as HandlerEvent
+    const id = { type: 'one_work' as const, aweme_id: awemeId }
+    await new DouYin(event, id, { plainVideoTitle: createContext(false, '抖音') }).DouyinHandler(id)
+
+    expect(state.render.mock.calls.find(call => call[1] === 'douyin/comment')?.[2]).toMatchObject({
+      share_url: `https://www.douyin.com/${route}/${awemeId}`
+    })
   })
 
   it('uses the unwrapped direct video url for Douyin note-video downloads', async () => {
@@ -2219,6 +2530,203 @@ describe('plain title replies in platform video handlers', () => {
       'bilibili/dynamic/DYNAMIC_TYPE_DRAW',
       expect.anything()
     )
+  })
+
+  it('skips Bilibili dynamic info card when sendDynamicInfoCard is false while keeping draw images, plain title, and comments', async () => {
+    const dynamicId = `dynamic-draw-no-card-${Date.now()}`
+    const event = {
+      reply: vi.fn(),
+      bot: { account: { name: 'bot', selfId: 'bot' } },
+      sender: { userId: 'u1', nick: 'nick' }
+    } as any
+    state.config.bilibili.sendDynamicInfoCard = false
+    state.config.bilibili.sendContent = ['comment']
+    state.render.mockResolvedValue([{ type: 'image', file: 'comment-card.png' }])
+    state.fetchBiliDynamicDetail.mockReset()
+    state.fetchBiliDynamicDetail.mockResolvedValue(createBilibiliDrawDynamicDetailResult(dynamicId))
+
+    await new Bilibili(event, { type: 'dynamic_info' }, {
+      plainVideoTitle: createContext(true, 'B站')
+    }).BilibiliHandler({ dynamic_id: dynamicId } as any)
+
+    expect(event.reply).toHaveBeenCalledWith('【B站】主播：B站图文标题')
+    expect(event.reply).toHaveBeenCalledWith({ type: 'image', url: 'https://example.com/bili-draw.jpg' })
+    expect(state.render).not.toHaveBeenCalledWith(event, 'bilibili/dynamic/DYNAMIC_TYPE_DRAW', expect.anything())
+    expect(state.render).toHaveBeenCalledWith(event, 'bilibili/comment', expect.anything())
+  })
+
+  it.each([[true, 842, '842'], [true, 0, '0'], [false, 842, '1']] as const)(
+    'renders Bilibili dynamic comment count with realCommentCount=%s and API count %s', async (realCount, count, expected) => {
+      const dynamicId = `dynamic-count-${realCount}-${count}`
+      state.config.bilibili.sendContent = ['comment']
+      state.config.bilibili.sendDynamicInfoCard = false
+      state.config.bilibili.realCommentCount = realCount
+      state.fetchBiliDynamicDetail.mockResolvedValue(createBilibiliDrawDynamicDetailResult(dynamicId, count))
+      const reply = vi.fn()
+      const event = { reply } as unknown as ConstructorParameters<typeof Bilibili>[0]
+      await new Bilibili(event, { type: 'dynamic_info' }).BilibiliHandler({ dynamic_id: dynamicId } as Parameters<Bilibili['BilibiliHandler']>[0])
+      expect(state.render).toHaveBeenCalledWith(event, 'bilibili/comment', expect.objectContaining({ CommentLength: expected }))
+    }
+  )
+
+  it('skips Bilibili dynamic info cards for word, forward, av, live, and article dynamics when sendDynamicInfoCard is false', async () => {
+    const runId = Date.now()
+    state.config.bilibili.sendDynamicInfoCard = false
+    state.config.bilibili.sendContent = []
+
+    const createEvent = () => ({
+      reply: vi.fn(),
+      bot: { account: { name: 'bot', selfId: 'bot' } },
+      sender: { userId: 'u1', nick: 'nick' }
+    }) as any
+
+    const baseAuthor = {
+      mid: 123,
+      face: 'https://example.com/bili-author.jpg',
+      pendant: { image: '' },
+      pub_ts: 1780000000,
+      decoration_card: null
+    }
+    const baseStat = {
+      like: { count: 1 },
+      comment: { count: 2 },
+      forward: { count: 3 }
+    }
+
+    const wordId = `dynamic-word-no-card-${runId}`
+    const forwardId = `dynamic-forward-no-card-${runId}`
+    const avId = `dynamic-av-no-card-${runId}`
+    const liveId = `dynamic-live-no-card-${runId}`
+    const articleId = `dynamic-article-no-card-${runId}`
+
+    const payloads = new Map<string, any>([
+      [wordId, {
+        data: {
+          item: {
+            id_str: wordId,
+            type: 'DYNAMIC_TYPE_WORD',
+            modules: {
+              module_author: baseAuthor,
+              module_dynamic: {
+                major: { opus: { title: '纯文动态标题', summary: { text: '纯文正文', rich_text_nodes: [] } } },
+                additional: null
+              },
+              module_stat: baseStat
+            }
+          }
+        }
+      }],
+      [forwardId, {
+        data: {
+          item: {
+            id_str: forwardId,
+            type: 'DYNAMIC_TYPE_FORWARD',
+            modules: {
+              module_author: baseAuthor,
+              module_dynamic: { desc: { text: '转发内容', rich_text_nodes: [] } },
+              module_stat: baseStat
+            },
+            orig: { type: 'DYNAMIC_TYPE_WORD', modules: {} }
+          }
+        }
+      }],
+      [avId, {
+        data: {
+          item: {
+            id_str: avId,
+            type: 'DYNAMIC_TYPE_AV',
+            modules: {
+              module_author: baseAuthor,
+              module_dynamic: {
+                major: {
+                  type: 'MAJOR_TYPE_ARCHIVE',
+                  archive: { bvid: 'BV1xx411c7mD', title: '视频动态标题', duration_text: '01:00' }
+                }
+              },
+              module_stat: baseStat
+            }
+          }
+        }
+      }],
+      [liveId, {
+        data: {
+          item: {
+            id_str: liveId,
+            type: 'DYNAMIC_TYPE_LIVE_RCMD',
+            modules: {
+              module_author: baseAuthor,
+              module_dynamic: {
+                major: {
+                  live_rcmd: {
+                    content: JSON.stringify({
+                      live_play_info: {
+                        title: '直播动态标题',
+                        cover: 'https://example.com/live.jpg',
+                        area_name: '游戏',
+                        room_id: 888
+                      }
+                    })
+                  }
+                }
+              },
+              module_stat: baseStat
+            }
+          }
+        }
+      }],
+      [articleId, {
+        data: {
+          item: {
+            id_str: articleId,
+            type: 'DYNAMIC_TYPE_ARTICLE',
+            basic: { rid_str: '1' },
+            modules: {
+              module_author: baseAuthor,
+              module_dynamic: {},
+              module_stat: baseStat
+            }
+          }
+        }
+      }]
+    ])
+
+    state.fetchBiliDynamicDetail.mockReset()
+    state.fetchBiliDynamicDetail.mockImplementation(async (params: { dynamic_id?: string }) => {
+      return payloads.get(String(params?.dynamic_id ?? '')) ?? createBilibiliDrawDynamicDetailResult(String(params?.dynamic_id ?? ''))
+    })
+
+    const wordEvent = createEvent()
+    await new Bilibili(wordEvent, { type: 'dynamic_info' }, {
+      plainVideoTitle: createContext(true, 'B站')
+    }).BilibiliHandler({ dynamic_id: wordId } as any)
+    expect(wordEvent.reply).toHaveBeenCalledWith('【B站】主播：纯文动态标题')
+
+    const forwardEvent = createEvent()
+    await new Bilibili(forwardEvent, { type: 'dynamic_info' }, {
+      plainVideoTitle: createContext(true, 'B站')
+    }).BilibiliHandler({ dynamic_id: forwardId } as any)
+
+    const avEvent = createEvent()
+    await new Bilibili(avEvent, { type: 'dynamic_info' }, {
+      plainVideoTitle: createContext(true, 'B站')
+    }).BilibiliHandler({ dynamic_id: avId } as any)
+    expect(avEvent.reply).toHaveBeenCalledWith('【B站】主播：视频动态标题')
+    expect(state.fetchBiliVideoInfo).not.toHaveBeenCalled()
+
+    const liveEvent = createEvent()
+    await new Bilibili(liveEvent, { type: 'dynamic_info' }, {
+      plainVideoTitle: createContext(true, 'B站')
+    }).BilibiliHandler({ dynamic_id: liveId } as any)
+    expect(liveEvent.reply).toHaveBeenCalledWith('B站标题：直播动态标题')
+
+    const articleEvent = createEvent()
+    await new Bilibili(articleEvent, { type: 'dynamic_info' }, {
+      plainVideoTitle: createContext(true, 'B站')
+    }).BilibiliHandler({ dynamic_id: articleId } as any)
+    expect(articleEvent.reply).toHaveBeenCalledWith('【B站】主播：B站专栏标题')
+    expect(articleEvent.reply).toHaveBeenCalledWith({ type: 'image', url: 'https://example.com/article-img.jpg' })
+
+    expect(state.render).not.toHaveBeenCalled()
   })
 
   it('deduplicates article images and uses HTML only when opus contains no valid image', () => {

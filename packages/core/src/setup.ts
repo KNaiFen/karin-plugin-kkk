@@ -6,7 +6,9 @@ import { karinPathBase } from 'node-karin/root'
 
 import { Common, Render, Root } from '@/module'
 import { initAllDatabases } from '@/module/db'
+import { Config } from '@/module/utils/Config'
 import { getConfiguredMasters } from '@/module/utils/master'
+import { warmupDouyinShareCommandPatterns } from '@/platform/douyin/shareCommand'
 
 import { guestCookieManager } from './module/utils/GuestCookieManager'
 import { isSemverGreater } from './module/utils/semver'
@@ -87,3 +89,4 @@ mkdirSync(Common.tempDri.cache.renderAssets)
 mkdirSync(Common.tempDri.cache.derived)
 
 guestCookieManager.start()
+if (Config.douyin.switch && Config.douyin.shareCommandParse) void warmupDouyinShareCommandPatterns()

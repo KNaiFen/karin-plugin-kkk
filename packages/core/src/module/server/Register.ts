@@ -9,9 +9,9 @@ app.use(express.json())
 app.use(express.urlencoded({ extended: true }))
 
 // 视频流服务
-app.get('/stream/:filename', videoStreamRouter)
-app.get('/video/:filename', getVideoRouter)
-app.get('/video/:filename/events', videoPreviewEventsRouter)
+app.get('/stream/:token', videoStreamRouter)
+app.get('/video/:token', getVideoRouter)
+app.get('/video/:token/events', videoPreviewEventsRouter)
 
 // v1 API 路由
 app.use('/v1', apiRouter)

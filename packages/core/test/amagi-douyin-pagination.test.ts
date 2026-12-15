@@ -10,7 +10,7 @@ vi.mock('amagi/model/networks', async () => {
   const actual = await vi.importActual<any>('amagi/model/networks')
   return {
     ...actual,
-    fetchData: state.fetchData,
+    fetchResponse: async (...args: unknown[]) => ({ status: 200, data: await state.fetchData(...args) }),
     isNetworkErrorResult: vi.fn(() => false)
   }
 })

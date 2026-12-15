@@ -3,11 +3,42 @@ import { Window } from 'happy-dom'
 import jpeg from 'jpeg-js'
 import { logger } from 'node-karin'
 import { PNG } from 'pngjs'
-import QRCodeStyling from 'qr-code-styling'
+import QRCodeStyling, { type Options } from 'qr-code-styling'
 import type { Plugin } from 'template/server'
+
+import { executeSafeAxiosRequest } from '../OutboundRequest'
 
 type BeforeRenderContext = Parameters<NonNullable<Plugin['beforeRender']>>[0]
 type ApplyRequest = Parameters<NonNullable<Plugin['apply']>>[0]
+
+const qrAvatarComments = new Set(['bilibili', 'douyin', 'kuaishou', 'xiaohongshu'])
+const maxQrAvatarBytes = 512 * 1024
+const avatarMimePattern = /^image\/(?:png|jpe?g|gif|webp|avif)$/
+
+const prefetchQrAvatar = async (url: string): Promise<string | undefined> => {
+  if (url.startsWith('data:')) {
+    const separator = url.indexOf(',')
+    const metadata = url.slice(5, separator)
+    const bytes = url.slice(separator + 1)
+    if (metadata.endsWith(';base64') && avatarMimePattern.test(metadata.slice(0, -7)) &&
+      Buffer.byteLength(bytes, 'base64') <= maxQrAvatarBytes && /^[a-z0-9+/]+={0,2}$/i.test(bytes)) return url
+    return
+  }
+
+  try {
+    const { response } = await executeSafeAxiosRequest<ArrayBuffer>({
+      url: url.startsWith('//') ? `https:${url}` : url,
+      responseType: 'arraybuffer',
+      signal: AbortSignal.timeout(3000)
+    }, { maxBytes: maxQrAvatarBytes })
+    const mime = String(response.headers['content-type'] ?? '').split(';', 1)[0].trim().toLowerCase()
+    if (response.status === 200 && avatarMimePattern.test(mime) && response.data.byteLength > 0 && response.data.byteLength <= maxQrAvatarBytes) {
+      return `data:${mime};base64,${Buffer.from(response.data).toString('base64')}`
+    }
+  } catch {
+    // 头像不可用时保留纯二维码。
+  }
+}
 
 /**
  * 二维码插件工厂
@@ -21,42 +52,41 @@ export const createQrCodePlugin = (): Plugin => {
     enforce: 'pre',
     async beforeRender (ctx: BeforeRenderContext) {
       const data = ctx.request.data || {}
-      const useDarkTheme = Boolean(data.useDarkTheme)
+      const { templateType, templateName } = ctx.request
+      const isMusic = templateType === 'douyin' && templateName === 'musicinfo'
+      const wantsAvatar = isMusic || (templateName === 'comment' && qrAvatarComments.has(templateType))
+      const avatar = isMusic ? data.avater_url : data.AuthorAvatar
+      const useDarkTheme = Boolean(ctx.request.useDarkTheme ?? data.useDarkTheme)
+      const color = wantsAvatar ? '#171717' : useDarkTheme ? '#C3C3C3' : '#3A3A3A'
 
-      const toDataUrl = async (url: string): Promise<string> => {
+      const toDataUrl = async (url: string, hasAvatar: boolean): Promise<string> => {
         const qrCode = new QRCodeStyling({
-          // @ts-ignore
-          jsdom: Window,
+          jsdom: Window as unknown as Options['jsdom'],
           type: 'svg',
           shape: 'square',
           width: 2000,
           height: 2000,
           data: url,
-          margin: 0,
+          margin: wantsAvatar ? 220 : 0,
           qrOptions: {
             typeNumber: 0,
             mode: 'Byte',
-            errorCorrectionLevel: 'L'
-          },
-          imageOptions: {
-            hideBackgroundDots: false,
-            imageSize: 0.4,
-            margin: 0
+            errorCorrectionLevel: hasAvatar ? 'H' : 'L'
           },
           dotsOptions: {
-            type: 'rounded',
-            color: useDarkTheme ? '#C3C3C3' : '#3A3A3A',
+            type: wantsAvatar ? 'square' : 'rounded',
+            color,
             roundSize: false
           },
           backgroundOptions: {
-            color: 'transparent'
+            color: wantsAvatar ? '#ffffff' : 'transparent'
           },
           cornersSquareOptions: {
-            type: 'extra-rounded',
-            color: useDarkTheme ? '#C3C3C3' : '#3A3A3A'
+            type: wantsAvatar ? 'square' : 'extra-rounded',
+            color
           },
           cornersDotOptions: {
-            color: useDarkTheme ? '#C3C3C3' : '#3A3A3A'
+            color
           }
         })
 
@@ -76,7 +106,9 @@ export const createQrCodePlugin = (): Plugin => {
       }
 
       if (typeof data.share_url === 'string' && data.share_url.length > 0) {
-        const dataUrl = await toDataUrl(data.share_url)
+        const qrAvatarDataUrl = wantsAvatar && typeof avatar === 'string' && avatar ? await prefetchQrAvatar(avatar) : undefined
+        const dataUrl = await toDataUrl(data.share_url, Boolean(qrAvatarDataUrl))
+        if (qrAvatarDataUrl) props.qrAvatarDataUrl = qrAvatarDataUrl
         const qrCodes = props.qrCodes as Record<string, string>
         qrCodes.share_url = dataUrl
         if (!props.qrCodeDataUrl) {

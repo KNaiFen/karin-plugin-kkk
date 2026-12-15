@@ -23,7 +23,7 @@ type ConfigWithHeybox = typeof Config & {
 
 const getHeyboxSendContent = (): HeyboxSendContent[] => {
   const config = Config as ConfigWithHeybox
-  return config.heybox?.sendContent?.length
+  return Array.isArray(config.heybox?.sendContent)
     ? config.heybox.sendContent
     : ['info', 'image', 'video', 'comment']
 }
@@ -47,7 +47,9 @@ const countText = (value: number): string => {
 const buildCommentText = (detail: HeyboxDetail): string => {
   if (detail.comments.length === 0) return '这个小黑盒帖子没有评论 ~'
   const lines = [`小黑盒热评（${detail.comments.length}）`]
-  for (const [index, comment] of detail.comments.slice(0, 5).entries()) {
+  const configuredLimit = Config.heybox?.numcomment
+  const limit = Number.isInteger(configuredLimit) && configuredLimit > 0 ? configuredLimit : 5
+  for (const [index, comment] of detail.comments.slice(0, limit).entries()) {
     const text = comment.content
       .filter(part => part.type === 'text')
       .map(part => part.text)

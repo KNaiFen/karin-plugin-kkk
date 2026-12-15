@@ -1,16 +1,19 @@
 import { exactImageIdentity } from '../imageDedupe'
 import { normalizeDouyinArticleContent } from './articleContent'
+import { pickChromiumImageUrl } from './image'
 import { resolveDouyinPlayableMusicUrls } from './workType'
 
 export type DouyinGraphicBaseImage = {
   index: number
   url: string
+  backupUrls?: string[]
 }
 
 export type DouyinGraphicLiveItem = {
   index: number
   clipType: number
   imageUrl: string
+  backupUrls?: string[]
   video: Record<string, any>
 }
 
@@ -33,13 +36,17 @@ const pickFirstString = (...values: unknown[]): string => {
   return ''
 }
 
-const pickGraphicImageUrl = (item: Record<string, any>): string => {
-  return pickFirstString(
-    item.url_list?.[2],
-    item.url_list?.[1],
-    item.url_list?.[0],
-    item.download_url_list?.[0]
-  )
+const graphicImageCandidates = (item: Record<string, any>): string[] => [
+  item.url_list?.[2],
+  item.url_list?.[1],
+  item.url_list?.[0],
+  item.download_url_list?.[0]
+].filter(Boolean)
+
+const selectGraphicImage = (...urls: string[]): Pick<DouyinGraphicBaseImage, 'url' | 'backupUrls'> => {
+  const url = pickChromiumImageUrl(...urls) ?? pickFirstString(...urls)
+  const backupUrls = [...new Set(urls)].filter(candidate => candidate && candidate !== url)
+  return { url, ...(backupUrls.length && { backupUrls }) }
 }
 
 const dedupeBaseImages = (images: DouyinGraphicBaseImage[]): DouyinGraphicBaseImage[] => {
@@ -75,7 +82,7 @@ export const buildDouyinGraphicReplyPlan = (
     const baseImages = article.images
       .map((image, index) => ({
         index,
-        url: image.high_image_url || image.origin_image_url
+        ...selectGraphicImage(image.high_image_url, image.origin_image_url)
       }))
 
     return {
@@ -93,7 +100,7 @@ export const buildDouyinGraphicReplyPlan = (
   const baseImages = rawImages
     .map((item, index) => ({
       index,
-      url: pickGraphicImageUrl(item ?? {})
+      ...selectGraphicImage(...graphicImageCandidates(item ?? {}))
     }))
     .filter((item) => Boolean(item.url))
 
@@ -102,10 +109,12 @@ export const buildDouyinGraphicReplyPlan = (
       const clipType = Number(item?.clip_type ?? 2)
       if (clipType === 2 || !item?.video) return null
 
+      const { url, backupUrls } = selectGraphicImage(item?.url_list?.[0], ...graphicImageCandidates(item ?? {}))
       return {
         index,
         clipType,
-        imageUrl: pickFirstString(item?.url_list?.[0], pickGraphicImageUrl(item ?? {})),
+        imageUrl: url,
+        ...(backupUrls && { backupUrls }),
         video: item.video as Record<string, any>
       }
     })

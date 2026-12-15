@@ -61,7 +61,7 @@ vi.mock('@/module/utils/Config', () => ({
 vi.mock('@/module/utils', () => ({
   baseHeaders: {},
   Common: {
-    registerVideoPreview: vi.fn(),
+    registerVideoPreview: vi.fn(() => ({ token: 'preview-token' })),
     removeFile: vi.fn(async () => true),
     tempDri: {
       video: '/tmp/'
@@ -99,7 +99,7 @@ vi.mock('@/module/utils', () => ({
 
 vi.mock('@/module/utils/Common', () => ({
   Common: {
-    registerVideoPreview: vi.fn(),
+    registerVideoPreview: vi.fn(() => ({ token: 'preview-token' })),
     removeFile: vi.fn(async () => true),
     tempDri: {
       video: '/tmp/'
@@ -116,7 +116,8 @@ vi.mock('@/module/utils/Network/constants', () => ({
   BASE_HEADERS: {}
 }))
 
-vi.mock('@/module/utils/Network/helpers', () => ({
+vi.mock('@/module/utils/Network/helpers', async importOriginal => ({
+  ...await importOriginal<typeof import('@/module/utils/Network/helpers')>(),
   extractTotalBytesFromHeaders: vi.fn(() => state.headerSizeBytes)
 }))
 

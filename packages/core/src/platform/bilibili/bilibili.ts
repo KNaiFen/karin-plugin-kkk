@@ -17,7 +17,7 @@ import {
 import type { DecorationCardData } from '@kkk/template-contracts'
 import { format, formatDistanceToNow, fromUnixTime } from 'date-fns'
 import { zhCN } from 'date-fns/locale'
-import karin, {
+import {
   common,
   ElementTypes,
   ImageElement,
@@ -49,12 +49,14 @@ import {
   uploadFile } from '@/module/utils'
 import { SOFT_ERROR_CODES } from '@/module/utils/amagiClient'
 import { Config } from '@/module/utils/Config'
+import { parseEpisodeSelectionNumber, waitForEpisodeSelection } from '@/module/utils/EpisodeSelection'
 import { recordFailureTraceStep } from '@/module/utils/ErrorTrace'
 import { decodeHtmlEntities, normalizeExternalPostUrl } from '@/module/utils/html'
 import {
   replyAndRecordLongTaskCompletionAnchor,
   sendForwardAndRecordLongTaskCompletionAnchor
 } from '@/module/utils/LongTaskCompletionNotify'
+import { normalizeAxiosProxy } from '@/module/utils/RequestConfig'
 import {
   fetchBilibiliDynamicBundle,
   fetchBilibiliOneVideoBundle
@@ -95,7 +97,7 @@ import { BilibiliDataTypes } from '@/types'
 
 let img: ElementTypes[]
 type videoDownloadUrlList = BiliVideoPlayurlIsLogin['data']['dash']['video']
-const bilibiliCdnNetworkOptions = { proxy: false as const }
+const bilibiliCdnNetworkOptions = () => ({ proxy: normalizeAxiosProxy(Config.request?.proxy) })
 
 const buildBilibiliMediaCacheIdentity = (key: string) => ({
   scope: 'media' as const,
@@ -186,7 +188,7 @@ export class Bilibili extends Base {
         const playUrlData = oneVideoBundle.playUrlData! as Result<BiliVideoPlayurlIsLogin>
         logStage('playurl')
         // const playUrl = bilibiliApiUrls.视频流信息({ avid: infoData.data.aid, cid: infoData.data.cid })
-        const needsDashPath = Config.bilibili.videoQuality > 64 || Config.bilibili.videoQuality === 0
+        const needsDashPath = Config.bilibili.videoQuality >= 64 || Config.bilibili.videoQuality === 0
         const hasDashStreams = Boolean(
           playUrlData.data.data.dash?.video?.length &&
           playUrlData.data.data.dash?.audio?.length
@@ -342,6 +344,7 @@ export class Bilibili extends Base {
 
               img = await Render(this.e, 'bilibili/comment', {
                 Type: '视频',
+                AuthorAvatar: infoData.data.data.owner.face,
                 CommentsData: commentsdata,
                 CommentLength: Config.bilibili.realCommentCount ? Count(infoData.data.data.stat.reply) : String(commentsdata.length),
                 share_url: 'https://b23.tv/' + infoData.data.data.bvid,
@@ -420,12 +423,15 @@ export class Bilibili extends Base {
         break
       }
       case 'bangumi_video_info': {
+        const needsInfo = Config.bilibili.sendContent.includes('info')
+        const needsVideo = Config.bilibili.sendContent.includes('video')
+        if (!needsInfo && !needsVideo) return true
+
         const videoInfo = await this.amagi.bilibili.fetcher.fetchBangumiInfo({ [iddata.isEpid ? 'ep_id' : 'season_id']: iddata.realid, typeMode: 'strict' })
-        this.islogin = (await checkCk()).Status === 'isLogin'
-        this.isVIP = (await checkCk()).isVIP
+        const episodes = videoInfo.data.result.episodes
 
         const Episodes = []
-        for (const item of videoInfo.data.result.episodes) {
+        for (const item of episodes) {
           Episodes.push({
             cover: item.cover,
             bvid: item.bvid,
@@ -450,29 +456,36 @@ export class Bilibili extends Base {
           Copyright: videoInfo.data.result.rights.copyright,
           Stat: videoInfo.data.result.stat,
           Episodes,
-          length: videoInfo.data.result.episodes.length
+          length: episodes.length
         })
-        this.e.reply([...img, segment.text('请在120秒内输入 第?集 选择集数')])
-        const context = await karin.ctx(this.e, { reply: true, throwOnTimeout: false })
-        if (!context) return true
-        const regex = /第([一二三四五六七八九十百千万0-9]+)集/.exec(context.msg)
-        let Episode
-        if (regex && regex[1]) {
-          Episode = regex[1]
-          // 检查是否为中文数字，如果是则转换为阿拉伯数字
-          if (/^[一二三四五六七八九十百千万]+$/.test(Episode)) {
-            Episode = Common.chineseToArabic(Episode).toString()
-          }
-          this.downloadfilename = videoInfo.data.result.episodes[Number(Episode) - 1].share_copy.substring(0, 50).replace(/[\\/:*?"<>|\r\n\s]/g, ' ')
-          this.e.reply(`收到请求，第${Episode}集\n${this.downloadfilename}\n正在下载中`)
-        } else {
-          logger.debug(Episode)
-          this.e.reply('匹配内容失败，请重新发送链接再次解析')
+        if (!needsVideo) {
+          await replyRenderedImages(this.e, img)
+          return true
+        }
+
+        const selection = await waitForEpisodeSelection(this.e, {
+          timeoutSeconds: 120,
+          prompt: async () => this.e.reply([...img, segment.text('请在 120 秒内选择集数，例如回复 12 或 第十二集')])
+        })
+        if (selection.status !== 'replied') return true
+        const episodeNumber = parseEpisodeSelectionNumber(selection.message, episodes.length)
+        if (episodeNumber === null) {
+          await this.e.reply(`集数超出范围或格式无效，请重新发送链接，选择第 1 至 ${episodes.length} 集`)
+          return true
+        }
+        const episode = episodes[episodeNumber - 1]
+        this.downloadfilename = episode.share_copy.substring(0, 50).replace(/[\\/:*?"<>|\r\n\s]/g, ' ')
+        await this.e.reply(`收到请求，第${episodeNumber}集\n${this.downloadfilename}\n正在下载中`)
+        const cookieStatus = await checkCk()
+        this.islogin = cookieStatus.Status === 'isLogin'
+        this.isVIP = cookieStatus.isVIP
+        if (episode.badge === '会员' && !this.isVIP) {
+          logger.warn('该CK不是大会员，无法获取视频流')
           return true
         }
         const bangumidataBASEURL = bilibiliApiUrls.getBangumiStream({
-          cid: videoInfo.data.result.episodes[Number(Episode) - 1].cid,
-          ep_id: videoInfo.data.result.episodes[Number(Episode) - 1].ep_id.toString()
+          cid: episode.cid,
+          ep_id: episode.ep_id.toString()
         })
         const Params = await genParams(bangumidataBASEURL)
         if (!this.islogin) this.e.reply('B站ck未配置或已失效，无法获取视频流，可尝试【#B站登录】以配置新ck')
@@ -480,36 +493,28 @@ export class Bilibili extends Base {
           url: bangumidataBASEURL + Params,
           headers: this.headers
         }).getData()
-        if (videoInfo.data.result.episodes[Number(Episode) - 1].badge === '会员' && !this.isVIP) {
-          logger.warn('该CK不是大会员，无法获取视频流')
+        const dash = playUrlData?.result?.dash
+        if (!dash?.video?.length || !dash?.audio?.length) {
+          await this.e.reply('未获取到可用的B站番剧视频流')
           return true
         }
-        if (Config.bilibili.videoQuality === 0) {
-          /** 提取出视频流信息对象，并排除清晰度重复的视频流 */
-          const simplify = playUrlData.result.dash.video.filter((item: { id: number }, index: any, self: any[]) => {
-            return self.findIndex((t: { id: any }) => {
-              return t.id === item.id
-            }) === index
-          }).map(preferBilibiliNonMcdnUrls)
-          playUrlData.result.dash.audio = playUrlData.result.dash.audio.map(preferBilibiliNonMcdnUrls)
-          /** 替换原始的视频信息对象 */
-          playUrlData.result.dash.video = simplify
-          /** 给视频信息对象删除不符合条件的视频流 */
-          const correctList = await bilibiliProcessVideos({
-            accept_description: playUrlData.result.accept_description,
-            bvid: videoInfo.data.result.season_id.toString(),
-            qn: Config.bilibili.videoQuality
-          }, simplify, playUrlData.result.dash.audio[0].base_url)
-          playUrlData.result.dash.video = correctList.videoList
-          playUrlData.result.accept_description = correctList.accept_description
-        }
+        this.islogin = true // getvideo 通过该标记选择 DASH 下载分支。
+        const streams: videoDownloadUrlList = dash.video
+        const uniqueStreams = streams.filter((item, index) => streams.findIndex(stream => stream.id === item.id) === index)
+        dash.audio = dash.audio.map(preferBilibiliNonMcdnUrls)
+        const correctList = await bilibiliProcessVideos({
+          accept_description: playUrlData.result.accept_description,
+          bvid: videoInfo.data.result.season_id.toString()
+        }, uniqueStreams, dash.audio[0].base_url)
+        dash.video = correctList.videoList
+        playUrlData.result.accept_description = correctList.accept_description
         await this.getvideo({
           infoData: videoInfo.data,
           playUrlData,
           mediaBaseKey: buildBilibiliBangumiMediaBaseKey(
             videoInfo.data.result.season_id ?? iddata.realid ?? '',
-            videoInfo.data.result.episodes[Number(Episode) - 1].ep_id ?? '',
-            videoInfo.data.result.episodes[Number(Episode) - 1].cid ?? ''
+            episode.ep_id,
+            episode.cid
           )
         })
         break
@@ -531,12 +536,13 @@ export class Bilibili extends Base {
             data: dynamicDetail
           }
         } as any
+        const sendDynamicInfoCard = Config.bilibili.sendDynamicInfoCard !== false
         const userProfileData = dynamicBundle.userCardData
         const replyDynamicPlainTitle = async (title: unknown, type: 'video' | 'image' | 'article' | 'live' | 'text') => replyPlainVideoTitle(
           this.e,
           this.plainVideoTitle,
           title,
-          userProfileData.data.data.card.name,
+          userProfileData?.data?.data?.card?.name,
           type
         )
 
@@ -653,7 +659,7 @@ export class Bilibili extends Base {
             }
 
             // 如果生成了实况图，添加提示文字
-            if (hasGeneratedLivePhoto) {
+            if (hasGeneratedLivePhoto && Config.app.livePhotoTip !== false) {
               const tipImg = await Render(this.e, 'other/live-photo-tip', {
                 title: '实况照片已生成',
                 description: '保存原图到相册即可识别为实况图'
@@ -681,6 +687,8 @@ export class Bilibili extends Base {
                 }
               }
             }
+
+            if (!sendDynamicInfoCard) break
 
             const md = dynamicInfo.data.data.item.modules.module_dynamic
             const summaryText = md.major?.opus?.summary?.text ?? md.desc?.text ?? ''
@@ -740,11 +748,13 @@ export class Bilibili extends Base {
               summary.text = summary.text ? `${name}\n\n${summary.text}` : name
             }
 
+            await replyDynamicPlainTitle(dynamicInfo.data.data.item.modules.module_dynamic.major.opus?.title ?? dynamicInfo.data.data.item.modules.module_dynamic.major.opus?.summary?.text, 'text')
+            if (!sendDynamicInfoCard) break
+
             const text = buildBilibiliDynamicRichText(
               dynamicInfo.data.data.item.modules.module_dynamic.major.opus?.summary?.text ?? '',
               dynamicInfo.data.data.item.modules.module_dynamic.major.opus?.summary?.rich_text_nodes ?? []
             )
-            await replyDynamicPlainTitle(dynamicInfo.data.data.item.modules.module_dynamic.major.opus?.title ?? dynamicInfo.data.data.item.modules.module_dynamic.major.opus?.summary?.text, 'text')
 
             this.e.reply(
               await Render(this.e, 'bilibili/dynamic/DYNAMIC_TYPE_WORD', {
@@ -772,6 +782,8 @@ export class Bilibili extends Base {
           }
           /** 转发动态 */
           case DynamicType.FORWARD: {
+            if (!sendDynamicInfoCard) break
+
             // 处理话题
             const md = dynamicInfo.data.data.item.modules.module_dynamic
             if (md.topic) {
@@ -921,6 +933,10 @@ export class Bilibili extends Base {
           case DynamicType.AV: {
             if (dynamicInfo.data.data.item.modules.module_dynamic.major.type === 'MAJOR_TYPE_ARCHIVE') {
               const bvid = dynamicInfo.data.data.item.modules.module_dynamic.major.archive.bvid
+              if (!sendDynamicInfoCard) {
+                await replyDynamicPlainTitle(dynamicInfo.data.data.item.modules.module_dynamic.major.archive.title, 'video')
+                break
+              }
               const avBundle = await fetchBilibiliDynamicBundle(dynamicBundleIdData, {
                 dynamicDetail: true,
                 avVideoInfo: true
@@ -1002,6 +1018,7 @@ export class Bilibili extends Base {
             const userINFO = userProfileData
             const liveInfo = JSON.parse(dynamicInfo.data.data.item.modules.module_dynamic.major.live_rcmd.content)
             await replyDynamicPlainTitle(liveInfo.live_play_info.title, 'live')
+            if (!sendDynamicInfoCard) break
             img = await Render(this.e, 'bilibili/dynamic/DYNAMIC_TYPE_LIVE_RCMD',
               {
                 image_url: liveInfo.live_play_info.cover,
@@ -1080,6 +1097,8 @@ export class Bilibili extends Base {
                 news: [{ text: '点击查看解析结果' }]
               })
             }
+
+            if (!sendDynamicInfoCard) break
 
             // 构建渲染数据
             const img = await Render(this.e, 'bilibili/dynamic/DYNAMIC_TYPE_ARTICLE',
@@ -1163,11 +1182,15 @@ export class Bilibili extends Base {
                 })
               }
 
+              const commentCount = dynamicInfo.data.data.item.modules.module_stat?.comment?.count
               // 渲染评论图
               const img = await Render(this.e, 'bilibili/comment', {
                 Type: '动态',
+                AuthorAvatar: dynamicInfo.data.data.item.modules.module_author.face,
                 CommentsData: commentsdata,
-                CommentLength: String(commentsdata.length),
+                CommentLength: Config.bilibili.realCommentCount && commentCount !== undefined && commentCount !== null
+                  ? Count(commentCount)
+                  : String(commentsdata.length),
                 share_url: dynamicInfo.data.data.item.type === DynamicType.AV
                   ? `https://www.bilibili.com/video/${dynamicInfo.data.data.item.modules.module_dynamic.major.archive.bvid}`
                   : `https://t.bilibili.com/${dynamicInfo.data.data.item.id_str}`,
@@ -1185,25 +1208,21 @@ export class Bilibili extends Base {
         break
       }
       case 'live_room_detail': {
+        const needsInfoContent = Config.bilibili.sendContent.includes('info')
+        const needsVideoContent = Config.bilibili.sendContent.includes('video')
+        if (!needsInfoContent && !needsVideoContent) return true
+
         const [liveInfo, roomInitInfo] = await Promise.all([
           this.amagi.bilibili.fetcher.fetchLiveRoomInfo({ room_id: iddata.room_id, typeMode: 'strict' }),
           this.amagi.bilibili.fetcher.fetchLiveRoomInitInfo({ room_id: iddata.room_id, typeMode: 'strict' })
         ])
-        let userProfileDataPromise: Promise<any> | undefined
-        const getUserProfileData = () => {
-          userProfileDataPromise ??= this.amagi.bilibili.fetcher.fetchUserCard({ host_mid: roomInitInfo.data.data.uid, typeMode: 'strict' })
-          return userProfileDataPromise
-        }
-
+        const userProfileData = await this.amagi.bilibili.fetcher.fetchUserCard({ host_mid: roomInitInfo.data.data.uid, typeMode: 'strict' })
         if (roomInitInfo.data.data.live_status === 0) {
-          const userProfileData = await getUserProfileData()
           await this.e.reply(`「${userProfileData.data.data.card.name}」\n未开播，正在休息中~`)
           return true
         }
-        const needsInfoContent = Config.bilibili.sendContent.includes('info')
-        const needsVideoContent = Config.bilibili.sendContent.includes('video')
+        await replyPlainVideoTitle(this.e, this.plainVideoTitle, liveInfo.data.data.title, userProfileData.data.data.card.name, 'live')
         if (needsInfoContent) {
-          const userProfileData = await getUserProfileData()
           const img = await Render(this.e, 'bilibili/dynamic/DYNAMIC_TYPE_LIVE_RCMD',
             {
               image_url: liveInfo.data.data.user_cover,
@@ -1231,20 +1250,17 @@ export class Bilibili extends Base {
           const apiHeaders = buildBilibiliLiveApiHeaders(headerOptions)
           const recordHeaders = buildBilibiliLiveRecordHeaders(headerOptions)
 
+          const safeTitle = String(liveInfo.data.data.title ?? '').substring(0, 50).replace(/[\\/:*?"<>|\r\n\s]/g, ' ')
+          const outputPath = Common.tempDri.video + `Bil_Live_${liveInfo.data.data.room_id}_${Date.now()}.mp4`
+          let stats: fs.Stats
           try {
-            const [playInfo, userProfileData] = await Promise.all([
-              fetchBilibiliLivePlayInfo(liveInfo.data.data.room_id, liveQuality, apiHeaders),
-              getUserProfileData()
-            ])
+            const playInfo = await fetchBilibiliLivePlayInfo(liveInfo.data.data.room_id, liveQuality, apiHeaders)
             const stream = selectBilibiliLiveStream(playInfo)
             if (!stream) {
               await this.e.reply('未获取到可用的B站直播流，已跳过直播片段录制。')
               return true
             }
 
-            await replyPlainVideoTitle(this.e, this.plainVideoTitle, liveInfo.data.data.title, userProfileData.data.data.card.name, 'live')
-            const safeTitle = String(liveInfo.data.data.title ?? '').substring(0, 50).replace(/[\\/:*?"<>|\r\n\s]/g, ' ')
-            const outputPath = Common.tempDri.video + `Bil_Live_${liveInfo.data.data.room_id}_${Date.now()}.mp4`
             await this.e.reply(`开始录制B站直播片段，时长 ${durationSeconds} 秒，清晰度 ${stream.currentQn ?? liveQuality}。`)
             const success = await recordBilibiliLiveStream({
               streamUrl: stream.url,
@@ -1257,18 +1273,24 @@ export class Bilibili extends Base {
               await this.e.reply('B站直播片段录制失败，请稍后再试。')
               return true
             }
-
-            const stats = fs.statSync(outputPath)
-            const fileSizeInMB = Number((stats.size / (1024 * 1024)).toFixed(2))
-            await uploadFile(this.e, {
-              filepath: outputPath,
-              totalBytes: fileSizeInMB,
-              originTitle: `B站直播_${safeTitle || liveInfo.data.data.room_id}`
-            }, '')
+            stats = fs.statSync(outputPath)
           } catch (error) {
             logger.warn(`[Bilibili] 直播片段录制失败: ${error instanceof Error ? error.message : String(error)}`)
             await this.e.reply('B站直播片段录制失败，请稍后再试。')
+            return true
           }
+
+          const fileSizeInMB = Number((stats.size / (1024 * 1024)).toFixed(2))
+          if (Config.upload.usefilelimit && !Config.upload.compress && stats.size > Number(Config.upload.filelimit) * 1024 * 1024) {
+            await Common.removeFile(outputPath, true)
+            await this.e.reply(`直播片段大小为 ${fileSizeInMB} MB，超过上传上限 ${Config.upload.filelimit} MB，已跳过上传。`)
+            return true
+          }
+          await uploadFile(this.e, {
+            filepath: outputPath,
+            totalBytes: fileSizeInMB,
+            originTitle: `B站直播_${safeTitle || liveInfo.data.data.room_id}`
+          }, '')
         }
         return true
       }
@@ -1322,8 +1344,9 @@ export class Bilibili extends Base {
               title: `Bil_V_${mediaId}_${workId}.m4s`,
               headers: downloadHeaders,
               backupUrls: collectBilibiliCdnBackupUrls(videoStream),
-              networkOptions: bilibiliCdnNetworkOptions,
-              cacheIdentity: mediaBaseKey ? buildBilibiliMediaCacheIdentity(`${mediaBaseKey}:dash-video:0`) : undefined
+              bilibiliCdn: true,
+              networkOptions: bilibiliCdnNetworkOptions(),
+              cacheIdentity: mediaBaseKey ? buildBilibiliMediaCacheIdentity(`${mediaBaseKey}:dash-video:${videoStream.id}`) : undefined
             }
           )
           ownedPaths.add(bmp4Raw.filepath)
@@ -1346,8 +1369,9 @@ export class Bilibili extends Base {
               title: `Bil_A_${mediaId}_${workId}.m4s`,
               headers: downloadHeaders,
               backupUrls: collectBilibiliCdnBackupUrls(audioStream),
-              networkOptions: bilibiliCdnNetworkOptions,
-              cacheIdentity: mediaBaseKey ? buildBilibiliMediaCacheIdentity(`${mediaBaseKey}:dash-audio:0`) : undefined
+              bilibiliCdn: true,
+              networkOptions: bilibiliCdnNetworkOptions(),
+              cacheIdentity: mediaBaseKey ? buildBilibiliMediaCacheIdentity(`${mediaBaseKey}:dash-audio:${audioStream.id}`) : undefined
             }
           )
           ownedPaths.add(bmp3Raw.filepath)
@@ -1443,7 +1467,8 @@ export class Bilibili extends Base {
             title: `Bil_V_tmp_${Date.now()}.mp4`,
             headers: this.headers,
             backupUrls: durlBackupUrls,
-            networkOptions: bilibiliCdnNetworkOptions,
+            bilibiliCdn: true,
+            networkOptions: bilibiliCdnNetworkOptions(),
             cacheIdentity: mediaBaseKey ? buildBilibiliMediaCacheIdentity(`${mediaBaseKey}:durl-video:0`) : undefined
           })
           if (videoFile.filepath) {
@@ -1481,7 +1506,8 @@ export class Bilibili extends Base {
             video_url: durlStream.url,
             backupUrls: durlBackupUrls,
             knownFileSizeBytes: durlStream.size,
-            networkOptions: bilibiliCdnNetworkOptions,
+            bilibiliCdn: true,
+            networkOptions: bilibiliCdnNetworkOptions(),
             cacheIdentity: mediaBaseKey ? buildBilibiliMediaCacheIdentity(`${mediaBaseKey}:durl-video:0`) : undefined,
             title: {
               timestampTitle: `tmp_${Date.now()}.mp4`,
@@ -1728,9 +1754,8 @@ export const bilibiliProcessVideos = async (qualityOptions: qualityOptions, vide
   videoList = videoList.map(preferBilibiliNonMcdnUrls) as videoDownloadUrlList
 
   // 如果不是自动选择模式，直接根据配置的清晰度选择视频
-  if (qualityOptions.qn !== 0 || Config.bilibili.videoQuality !== 0) {
-    const targetQuality = qualityOptions.qn ?? Config.bilibili.videoQuality
-
+  const targetQuality = qualityOptions.qn ?? Config.bilibili.videoQuality
+  if (targetQuality !== 0) {
     // 尝试找到完全匹配的清晰度
     let matchedVideo = videoList.find(video => video.id === targetQuality)
 
@@ -1842,8 +1867,8 @@ export const getvideosize = async (videourl: string, audiourl: string, bvid: str
     const [videoheaders, audioheaders] = await Promise.all([videourl, audiourl].map(url => new Networks({
       url,
       headers,
-      networkOptions: bilibiliCdnNetworkOptions
-    }).getHeaders()))
+      networkOptions: bilibiliCdnNetworkOptions()
+    }).getHeaders(true)))
 
     const videoSize = extractTotalBytesFromHeaders(videoheaders)
     const audioSize = extractTotalBytesFromHeaders(audioheaders)

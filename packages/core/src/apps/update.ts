@@ -168,11 +168,6 @@ const Handler = async () => {
     }
   } catch { }
 
-  // 设置锁为当前远程版本，确保只推送一次
-  try {
-    await db.set(UPDATE_LOCK_KEY, upd.remote)
-  } catch { }
-
   const masters = getNonConsoleMasters()
   if (masters.length === 0) return true
 
@@ -228,17 +223,20 @@ const Handler = async () => {
     if (!bot) continue
     const elements = botToImage.get(bot.account.selfId)
     if (!elements) continue
-    const msg = await karin.sendMaster(bot.account.selfId, owner, elements)
-    if (!storedMsgId && msg?.messageId) {
-      storedMsgId = msg.messageId
+    try {
+      const msg = await karin.sendMaster(bot.account.selfId, owner, elements)
+      if (!storedMsgId && msg?.messageId) {
+        storedMsgId = msg.messageId
+      }
+    } catch (error) {
+      logger.warn(`向主人 ${owner} 发送更新通知失败：${String(error)}`)
     }
   }
 
   // 记录首条提醒消息ID用于后续 Hook 的「更新」响应
   if (storedMsgId) {
-    try {
-      await db.set(UPDATE_MSGID_KEY, storedMsgId)
-    } catch { }
+    await db.set(UPDATE_MSGID_KEY, storedMsgId)
+    await db.set(UPDATE_LOCK_KEY, upd.remote)
   }
   return true
 }
@@ -282,9 +280,9 @@ export const kkkUpdate = hooks.message.friend(async (e, next) => {
     return
   }
 
-  if (e.msg.includes('更新')) {
-    const msgId = (await db.get(UPDATE_MSGID_KEY)) as string
-    if (e.replyId === msgId) {
+  if (e.msg.includes('更新') && getNonConsoleMasters().includes(e.sender.userId)) {
+    const msgId = await db.get(UPDATE_MSGID_KEY)
+    if (msgId && e.replyId === msgId) {
       await handleUpdateHook(e)
     }
   }
@@ -345,14 +343,14 @@ const handleKkkUpdate = wrapWithErrorHandler(async (e: Message) => {
   businessName: 'KKK更新'
 })
 
-export const kkkUpdateCommand = karin.command(/^#?kkk更新$/, handleKkkUpdate, { name: 'kkk-更新' })
+export const kkkUpdateCommand = karin.command(/^#?kkk更新$/, handleKkkUpdate, { name: 'kkk-更新', perm: 'master' })
 
 export const kkkUpdateTest = process.env.NODE_ENV === 'development' && karin.command('test', async (_e: Message, next) => {
   await db.del(UPDATE_MSGID_KEY)
   await db.del(UPDATE_LOCK_KEY)
-  await Handler()  
+  await Handler()
   next()
-}, { name: 'kkk-更新检测-测试' })
+}, { name: 'kkk-更新检测-测试', perm: 'master' })
 
 export const update = karin.task('kkk-更新检测', '*/3 * * * *', Handler, {
   name: 'kkk-更新检测',
