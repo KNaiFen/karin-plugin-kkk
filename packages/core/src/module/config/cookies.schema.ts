@@ -1,12 +1,16 @@
 /**
  * Cookies 配置 Schema
  */
+import { GUEST_COOKIE_PLATFORM_LABELS, type GuestCookiePlatform } from '../utils/guestCookiePolicy'
 import type { SectionSchema } from './schema'
+
+export const describeManualGuestCookie = (platform: GuestCookiePlatform, settings = '「游客 Cookie 自动获取」中') =>
+  `请填写${GUEST_COOKIE_PLATFORM_LABELS[platform]} Cookies；如需自动获取游客 ${platform === 'heybox' ? 'Token' : 'Cookie'}，可在${settings}开启总开关和对应平台的开关`
 
 export const cookiesConfigSchema: SectionSchema = {
   key: 'cookies',
   title: '平台 Cookies',
-  subtitle: '建议配置，否则大部分功能无法使用',
+  subtitle: '按平台配置手动 Cookies；支持的平台也可开启游客 Cookie 自动获取',
   fields: [
     { type: 'divider', title: '核心平台 Cookies' },
     {
@@ -14,7 +18,7 @@ export const cookiesConfigSchema: SectionSchema = {
       type: 'input',
       inputType: 'text',
       label: '抖音',
-      description: '请输入你的抖音Cookies，不输入则无法使用抖音相关功能噢'
+      description: describeManualGuestCookie('douyin')
     },
     {
       key: 'bilibili',
@@ -28,7 +32,7 @@ export const cookiesConfigSchema: SectionSchema = {
       type: 'input',
       inputType: 'text',
       label: '小红书',
-      description: '请输入你的小红书Cookies，不输入则无法使用小红书相关功能噢'
+      description: describeManualGuestCookie('xiaohongshu')
     },
     {
       key: 'kuaishou',
@@ -43,28 +47,28 @@ export const cookiesConfigSchema: SectionSchema = {
       type: 'input',
       inputType: 'text',
       label: 'TikTok',
-      description: '请输入你的 TikTok Cookies，不输入时将尝试使用游客 Cookie'
+      description: describeManualGuestCookie('tiktok')
     },
     {
       key: 'weibo',
       type: 'input',
       inputType: 'text',
       label: '微博',
-      description: '请输入你的微博 Cookies，公开微博通常可不填'
+      description: describeManualGuestCookie('weibo')
     },
     {
       key: 'zhihu',
       type: 'input',
       inputType: 'text',
       label: '知乎',
-      description: '请输入你的知乎 Cookies，不输入时将尝试使用游客 Cookie'
+      description: describeManualGuestCookie('zhihu')
     },
     {
       key: 'heybox',
       type: 'input',
       inputType: 'text',
       label: '小黑盒',
-      description: '请输入你的小黑盒 Cookies，不输入时将尝试使用游客 Token'
+      description: describeManualGuestCookie('heybox')
     },
     {
       key: 'tieba',

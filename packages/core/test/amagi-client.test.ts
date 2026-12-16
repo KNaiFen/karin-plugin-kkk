@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   douyinCookie: 'douyin-secret-cookie-value',
+  xiaohongshuCookie: 'xhs-secret-cookie-value',
   debug: vi.fn(),
   warn: vi.fn(),
   refreshPlatform: vi.fn(async () => true),
@@ -55,7 +56,9 @@ vi.mock('../src/module/utils/Config', () => ({
         return state.douyinCookie
       },
       kuaishou: '',
-      xiaohongshu: 'xhs-secret-cookie-value'
+      get xiaohongshu () {
+        return state.xiaohongshuCookie
+      }
     },
     request: {}
   }
@@ -72,7 +75,7 @@ vi.mock('../src/module/utils/sharedCache', () => ({ buildSharedCachePath: vi.fn(
 vi.mock('../src/module/utils/LongTaskCompletionNotify', () => ({ recordLongTaskCompletionAnchor: vi.fn() }))
 vi.mock('../src/module/utils/Network/Network', () => ({ Network: vi.fn() }))
 
-const { AmagiBase, amagiClient, bilibiliFetcher, douyinFetcher, kuaishouFetcher, reloadAmagiConfig, runWithoutGuestCookieRecovery, xiaohongshuFetcher } = await import('../src/module/utils/amagiClient')
+const { AmagiBase, amagiClient, AmagiError, bilibiliFetcher, douyinFetcher, kuaishouFetcher, reloadAmagiConfig, runWithoutGuestCookieRecovery, xiaohongshuFetcher } = await import('../src/module/utils/amagiClient')
 const { Base } = await import('../src/module/utils/Base')
 const { resetGuestCookieRecoveryState } = await import('../src/module/utils/GuestCookieRecovery')
 
@@ -98,10 +101,25 @@ const createMockAmagiClient = (overrides: {
   }
 })
 
+const xiaohongshuNoteOptions = { note_id: 'note-1', xsec_token: 'token' }
+const xiaohongshu461Message = '小红书请求被风控拒绝（HTTP 461，verifyType=301）'
+const xiaohongshu461 = {
+  success: false,
+  code: 461,
+  message: xiaohongshu461Message,
+  error: {
+    code: 461,
+    data: null,
+    amagiMessage: xiaohongshu461Message,
+    amagiError: { reason: 'risk_control', responseCode: '461', errorDescription: xiaohongshu461Message }
+  }
+}
+
 describe('Amagi client config reload logging', () => {
   beforeEach(() => {
     resetGuestCookieRecoveryState()
     state.douyinCookie = 'douyin-secret-cookie-value'
+    state.xiaohongshuCookie = 'xhs-secret-cookie-value'
     state.debug.mockReset()
     state.warn.mockReset()
     state.refreshPlatform.mockReset()
@@ -273,14 +291,13 @@ describe('Amagi client config reload logging', () => {
   it.each([
     { code: 403, reason: 'signature_rejected', message: '抖音签名拒绝（HTTP 403）：uifid not found' },
     { code: 10000, reason: 'risk_control', message: '抖音请求触发人机验证风控（10000）' },
-    { code: 461, reason: 'risk_control', message: '小红书请求被风控拒绝（HTTP 461）' },
     { code: 471, reason: 'risk_control', message: '小红书请求被风控拒绝（HTTP 471）' }
   ])('does not refresh guest cookies for explicit failure $code ($reason)', async ({ code, reason, message }) => {
     const error = { amagiError: { reason, errorDescription: message }, amagiMessage: message }
     const fetch = vi.fn().mockResolvedValue({ success: false, code, message, error })
     state.amagiClientFactory.mockImplementation(() => createMockAmagiClient({ parseWork: fetch, fetchNoteDetail: fetch }))
     const { amagi } = new AmagiBase()
-    const invoke = code === 461 || code === 471
+    const invoke = code === 471
       ? () => amagi.xiaohongshu.fetcher.fetchNoteDetail({ note_id: 'note-1', xsec_token: 'token' })
       : () => amagi.douyin.fetcher.parseWork({ aweme_id: '7657916175708779685' })
 
@@ -339,5 +356,60 @@ describe('Amagi client config reload logging', () => {
     expect(state.amagiClientFactory).toHaveBeenCalledTimes(2)
     expect(state.refreshPlatform).toHaveBeenCalledWith('xiaohongshu', 'ensure')
     expect(result.data.data.items[0].note_card.note_id).toBe('note-1')
+  })
+
+  it('refreshes once after a Xiaohongshu HTTP 461 and retries on a client with the new cookie', async () => {
+    const staleNoteDetail = vi.fn().mockResolvedValue(xiaohongshu461)
+    const success = {
+      success: true,
+      code: 200,
+      message: '获取成功',
+      data: { data: { items: [{ note_card: { note_id: 'note-1' } }] } }
+    }
+    const freshNoteDetail = vi.fn().mockResolvedValue(success)
+    state.amagiClientFactory
+      .mockImplementationOnce(() => createMockAmagiClient({ fetchNoteDetail: staleNoteDetail }))
+      .mockImplementationOnce(() => createMockAmagiClient({ fetchNoteDetail: freshNoteDetail }))
+    state.refreshPlatform.mockImplementationOnce(async () => {
+      state.xiaohongshuCookie = 'xhs-fresh-cookie'
+      return true
+    })
+
+    const { amagi } = new AmagiBase()
+    await expect(amagi.xiaohongshu.fetcher.fetchNoteDetail(xiaohongshuNoteOptions)).resolves.toBe(success)
+    expect(staleNoteDetail).toHaveBeenCalledExactlyOnceWith(xiaohongshuNoteOptions)
+    expect(freshNoteDetail).toHaveBeenCalledExactlyOnceWith(xiaohongshuNoteOptions)
+    expect(state.refreshPlatform).toHaveBeenCalledExactlyOnceWith('xiaohongshu', 'ensure')
+    expect(state.amagiClientFactory).toHaveBeenCalledTimes(2)
+    expect(state.amagiClientFactory).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      cookies: expect.objectContaining({ xiaohongshu: 'xhs-secret-cookie-value' })
+    }))
+    expect(state.amagiClientFactory).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      cookies: expect.objectContaining({ xiaohongshu: 'xhs-fresh-cookie' })
+    }))
+  })
+
+  it('surfaces the retry AmagiError after another Xiaohongshu HTTP 461 and skips refresh during cooldown', async () => {
+    const retryError = { ...xiaohongshu461.error, amagiMessage: '刷新后的请求仍被拒绝' }
+    const staleNoteDetail = vi.fn().mockResolvedValue(xiaohongshu461)
+    const freshNoteDetail = vi.fn().mockResolvedValue({ ...xiaohongshu461, error: retryError })
+    state.amagiClientFactory
+      .mockImplementationOnce(() => createMockAmagiClient({ fetchNoteDetail: staleNoteDetail }))
+      .mockImplementationOnce(() => createMockAmagiClient({ fetchNoteDetail: freshNoteDetail }))
+
+    const { amagi } = new AmagiBase()
+    const fetch = () => amagi.xiaohongshu.fetcher.fetchNoteDetail(xiaohongshuNoteOptions)
+    const first = fetch()
+    await expect(first).rejects.toBeInstanceOf(AmagiError)
+    await expect(first).rejects.toMatchObject({ code: 461, rawError: retryError })
+    expect(staleNoteDetail).toHaveBeenCalledTimes(1)
+    expect(freshNoteDetail).toHaveBeenCalledTimes(1)
+    expect(state.refreshPlatform).toHaveBeenCalledExactlyOnceWith('xiaohongshu', 'ensure')
+    expect(state.amagiClientFactory).toHaveBeenCalledTimes(2)
+
+    await expect(fetch()).rejects.toMatchObject({ code: 461, rawError: retryError })
+    expect(freshNoteDetail).toHaveBeenCalledTimes(2)
+    expect(state.refreshPlatform).toHaveBeenCalledTimes(1)
+    expect(state.amagiClientFactory).toHaveBeenCalledTimes(2)
   })
 })

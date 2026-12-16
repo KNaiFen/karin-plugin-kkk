@@ -18,11 +18,14 @@ import {
   type GuestCookieAuditEvent,
   GuestCookieAuditLogger,
   summarizeCookieHeader } from './GuestCookieAuditLogger'
+import { GUEST_COOKIE_PLATFORMS as guestCookiePlatforms, type GuestCookiePlatform } from './guestCookiePolicy'
 
 export type { GuestCookieAuditEvent } from './GuestCookieAuditLogger'
+export type { GuestCookiePlatform } from './guestCookiePolicy'
 
-export const GUEST_COOKIE_PLATFORMS = ['douyin', 'xiaohongshu', 'tiktok', 'heybox', 'zhihu', 'weibo'] as const
-export type GuestCookiePlatform = typeof GUEST_COOKIE_PLATFORMS[number]
+// 保留刷新器及其调用方现有的平台遍历顺序。
+const [douyin, xiaohongshu, tiktok, weibo, zhihu, heybox] = guestCookiePlatforms
+export const GUEST_COOKIE_PLATFORMS = [douyin, xiaohongshu, tiktok, heybox, zhihu, weibo] as const
 
 type GuestCookieRefreshReason = 'startup' | 'scheduled' | 'manual' | 'ensure'
 

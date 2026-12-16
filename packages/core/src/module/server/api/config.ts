@@ -6,6 +6,7 @@ import type { Request, Response } from 'node-karin/express'
 
 import { Config } from '@/module/utils/Config'
 import { mergeConfigObjects, normalizeDottedConfigObject } from '@/module/utils/configPath'
+import { buildGuestCookieManagedErrorMessage, type GuestCookiePlatform, isGuestCookieAutoManaged } from '@/module/utils/guestCookiePolicy'
 import { publicConfig, updatePublicCookies } from '@/module/utils/publicCookieConfig'
 import type { ConfigType } from '@/types'
 
@@ -45,6 +46,23 @@ const stripHttpMethodOverride = (body: unknown): unknown => {
 
   const { _method: _ignored, ...configBody } = body as Record<string, unknown>
   return configBody
+}
+
+const isCookieUnchanged = (submitted: unknown, current: unknown) => (submitted ?? '') === (current ?? '')
+
+const filterCookieUpdates = (
+  submitted: Partial<ConfigType['cookies']>,
+  allConfig: ConfigType,
+  guestCookie = allConfig.guestCookie
+) => {
+  const writableCookies = { ...submitted }
+  const blocked: GuestCookiePlatform[] = []
+  for (const [field, value] of Object.entries(submitted)) {
+    if (!isGuestCookieAutoManaged(guestCookie, field)) continue
+    if (!isCookieUnchanged(value, allConfig.cookies[field])) blocked.push(field)
+    delete writableCookies[field]
+  }
+  return { blocked, writableCookies }
 }
 
 /**
@@ -145,10 +163,21 @@ export const updateConfigModule = async (req: Request, res: Response) => {
     }
 
     const normalizedConfig = validation.normalized
-    const success = isAppAliasModule(module)
-      ? await Config.ModifyPro('app', mergeAppAliasIntoAppConfig(allConfig.app, module, normalizedConfig))
-      : module === 'cookies'
-        ? await updatePublicCookies(normalizedConfig as Partial<ConfigType['cookies']>)
+    const cookieUpdate = module === 'cookies'
+      ? filterCookieUpdates(normalizedConfig as Partial<ConfigType['cookies']>, allConfig)
+      : undefined
+    if (cookieUpdate?.blocked.length) {
+      return res.status(400).json({
+        success: false,
+        message: buildGuestCookieManagedErrorMessage(cookieUpdate.blocked),
+        data: null
+      })
+    }
+    const skipCookieWrite = cookieUpdate && Object.keys(cookieUpdate.writableCookies).length === 0
+    const success = cookieUpdate
+      ? skipCookieWrite || await updatePublicCookies(cookieUpdate.writableCookies)
+      : isAppAliasModule(module)
+        ? await Config.ModifyPro('app', mergeAppAliasIntoAppConfig(allConfig.app, module, normalizedConfig))
         : await Config.ModifyPro(module, normalizedConfig as ConfigType[typeof module])
 
     if (success) {
@@ -166,7 +195,7 @@ export const updateConfigModule = async (req: Request, res: Response) => {
       }
 
       // 返回更新后的配置
-      const updatedConfig = await Config.All()
+      const updatedConfig = skipCookieWrite ? allConfig : await Config.All()
       res.json({
         success: true,
         message: '配置更新成功',
@@ -272,6 +301,21 @@ export const patchConfigItem = async (req: Request, res: Response) => {
           })
         }
       } else if (module === 'cookies') {
+        const field = String(key)
+        if (isGuestCookieAutoManaged(allConfig.guestCookie, field)) {
+          if (!isCookieUnchanged(value, allConfig.cookies[field])) {
+            return res.status(400).json({
+              success: false,
+              message: buildGuestCookieManagedErrorMessage([field]),
+              data: null
+            })
+          }
+          return res.json({
+            success: true,
+            message: '配置项更新成功',
+            data: publicConfig(allConfig).cookies
+          })
+        }
         if (!await updatePublicCookies(validation.normalized as Partial<ConfigType['cookies']>)) {
           return res.status(500).json({
             success: false,
@@ -362,6 +406,17 @@ export const updateAllConfig = async (req: Request, res: Response) => {
       normalizedModules[module as keyof ConfigType] = normalizedConfig
     }
 
+    const { guestCookie } = normalizedModules
+    const effectiveGuestCookie = guestCookie
+      ? mergeConfigObjects(allConfig.guestCookie, guestCookie as Partial<ConfigType['guestCookie']>)
+      : allConfig.guestCookie
+    const cookieUpdate = normalizedModules.cookies
+      ? filterCookieUpdates(normalizedModules.cookies as Partial<ConfigType['cookies']>, allConfig, effectiveGuestCookie)
+      : undefined
+    if (cookieUpdate?.blocked.length) {
+      validationErrors.push(buildGuestCookieManagedErrorMessage(cookieUpdate.blocked))
+    }
+
     if (validationErrors.length > 0) {
       return res.status(400).json({
         success: false,
@@ -370,8 +425,23 @@ export const updateAllConfig = async (req: Request, res: Response) => {
       })
     }
 
+    const writableFields = Object.keys(cookieUpdate?.writableCookies ?? {})
+    const cookiesNeedUnlock = writableFields.some(field => isGuestCookieAutoManaged(allConfig.guestCookie, field))
+    if (cookieUpdate) normalizedModules.cookies = cookieUpdate.writableCookies
+    // 先保存自动获取开关，再写可能依赖本次解锁的 Cookie。
+    const modulesToWrite = guestCookie && writableFields.length > 0 ? { guestCookie, ...normalizedModules } : normalizedModules
     const results: { module: string; success: boolean; error?: string }[] = []
-    for (const [module, config] of Object.entries(normalizedModules) as Array<[keyof ConfigType, unknown]>) {
+    for (const [module, config] of Object.entries(modulesToWrite) as Array<[keyof ConfigType, unknown]>) {
+      if (module === 'cookies') {
+        if (writableFields.length === 0) {
+          results.push({ module, success: true })
+          continue
+        }
+        if (cookiesNeedUnlock && !results.some(result => result.module === 'guestCookie' && result.success)) {
+          results.push({ module, success: false, error: '游客 Cookie 自动获取开关保存失败，已跳过对应平台 Cookie 写入' })
+          continue
+        }
+      }
       try {
         const success = module === 'cookies'
           ? await updatePublicCookies(config as Partial<ConfigType['cookies']>)

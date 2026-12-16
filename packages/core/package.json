@@ -1,6 +1,6 @@
 {
   "name": "karin-plugin-kkk",
-  "version": "4.0.64",
+  "version": "4.0.65",
   "description": "Karin 的「抖音」「B 站」视频解析/动态推送插件",
   "keywords": [
     "karin-plugin",
@@ -116,5 +116,5 @@
     "web": "./lib/web.config.js",
     "ts-web": "./src/web.config.ts"
   },
-  "timestamp": "2026-12-15T05:45:00.000Z"
+  "timestamp": "2026-12-16T05:02:00.000Z"
 }

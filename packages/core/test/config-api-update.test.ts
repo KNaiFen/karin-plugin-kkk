@@ -184,7 +184,12 @@ const state = vi.hoisted(() => ({
       bilibili: []
     },
     douyin: { switch: true },
-    cookies: { bilibili: 'bili-current', bilibiliRefreshToken: 'private-token', douyin: 'douyin-current' },
+    cookies: {
+      bilibili: 'bili-current',
+      bilibiliRefreshToken: 'private-token',
+      douyin: 'douyin-current',
+      xiaohongshu: undefined as string | null | undefined
+    },
     xiaohongshu: { subCommentCount: 0 },
     bilibili: {
       push: {
@@ -254,7 +259,8 @@ const createResponse = () => {
 describe('config api update', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    Object.assign(state.allConfig.cookies, { bilibili: 'bili-current', bilibiliRefreshToken: 'private-token', douyin: 'douyin-current' })
+    state.allConfig.guestCookie.douyin.switch = true
+    Object.assign(state.allConfig.cookies, { bilibili: 'bili-current', bilibiliRefreshToken: 'private-token', douyin: 'douyin-current', xiaohongshu: undefined })
     state.modifyPro.mockReset().mockResolvedValue(true)
     state.syncConfigToDatabase.mockResolvedValue(undefined)
   })
@@ -274,6 +280,7 @@ describe('config api update', () => {
   }
 
   it('never includes the private token in GET, PUT, or PATCH config responses, and keeps it when the Bilibili Cookie is unchanged', async () => {
+    state.allConfig.guestCookie.douyin.switch = false
     writeCookiePatch()
     const responses = [
       await configRequest(getAllConfig),
@@ -308,6 +315,183 @@ describe('config api update', () => {
       expect(response.statusCode).toBe(400)
       expect(JSON.stringify(response.payload)).not.toMatch(/bilibiliRefreshToken|private-token|injected-token/)
     }
+    expect(state.modifyPro).not.toHaveBeenCalled()
+    expect(state.modify).not.toHaveBeenCalled()
+  })
+
+  it('rejects a PATCH that changes a managed Cookie and explains how to unlock it', async () => {
+    const response = await configRequest(patchConfigItem, 'cookies', { key: 'douyin', value: 'douyin-current ' })
+
+    expect(response.statusCode).toBe(400)
+    expect(response.payload).toEqual({
+      success: false,
+      message: '抖音已开启游客 Cookie 自动获取，无法手动修改，请先关闭对应平台的自动获取开关',
+      data: null
+    })
+    expect(state.modifyPro).not.toHaveBeenCalled()
+    expect(state.modify).not.toHaveBeenCalled()
+  })
+
+  it('returns the current public Cookies without writing a same-value managed PATCH', async () => {
+    const response = await configRequest(patchConfigItem, 'cookies', { key: 'douyin', value: 'douyin-current' })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.payload.success).toBe(true)
+    expect(response.payload.data.douyin).toBe('douyin-current')
+    expect(response.payload.data).not.toHaveProperty('bilibiliRefreshToken')
+    expect(state.modifyPro).not.toHaveBeenCalled()
+    expect(state.modify).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { current: null, submitted: '' },
+    { current: '', submitted: undefined },
+    { current: undefined, submitted: null }
+  ])('treats managed PATCH empty values as equal: $current and $submitted', async ({ current, submitted }) => {
+    state.allConfig.cookies.xiaohongshu = current
+    const response = await configRequest(patchConfigItem, 'cookies', { key: 'xiaohongshu', value: submitted })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.payload.success).toBe(true)
+    expect(response.payload.data.xiaohongshu).toBe(current)
+    expect(state.modifyPro).not.toHaveBeenCalled()
+    expect(state.modify).not.toHaveBeenCalled()
+  })
+
+  it('rejects the entire Cookie module update and lists every changed managed platform', async () => {
+    const response = await configRequest(updateConfigModule, 'cookies', {
+      bilibili: 'bili-next',
+      douyin: 'manual-douyin',
+      xiaohongshu: 'manual-xiaohongshu'
+    })
+
+    expect(response.statusCode).toBe(400)
+    expect(response.payload.message).toBe('抖音、小红书已开启游客 Cookie 自动获取，无法手动修改，请先关闭对应平台的自动获取开关')
+    expect(state.modifyPro).not.toHaveBeenCalled()
+  })
+
+  it('writes only editable Cookie fields in a module update with unchanged managed values', async () => {
+    state.allConfig.cookies.xiaohongshu = null
+    writeCookiePatch()
+    const response = await configRequest(updateConfigModule, 'cookies', {
+      bilibili: 'bili-next', douyin: 'douyin-current', xiaohongshu: ''
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.payload.success).toBe(true)
+    expect(response.payload.data).toEqual({ bilibili: 'bili-next', douyin: 'douyin-current', xiaohongshu: null })
+    expect(state.modifyPro).toHaveBeenCalledExactlyOnceWith('cookies', expect.any(Function))
+    const [, changes] = state.modifyPro.mock.calls[0]
+    expect(changes({ bilibili: 'bili-current', douyin: 'douyin-refreshed', xiaohongshu: 'xiaohongshu-refreshed' }))
+      .toEqual({ bilibili: 'bili-next', bilibiliRefreshToken: '' })
+    expect(state.allConfig.cookies.bilibiliRefreshToken).toBe('')
+    expect(state.allConfig.cookies.xiaohongshu).toBeNull()
+  })
+
+  it('does not rewrite Cookies when a module update contains only unchanged managed fields', async () => {
+    const response = await configRequest(updateConfigModule, 'cookies', { douyin: 'douyin-current', xiaohongshu: null })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.payload.success).toBe(true)
+    expect(response.payload.data).not.toHaveProperty('bilibiliRefreshToken')
+    expect(state.modifyPro).not.toHaveBeenCalled()
+  })
+
+  it('saves the guest switch before the unlocked Cookie in a bulk request with Cookies listed first', async () => {
+    writeCookiePatch()
+    state.modifyPro.mockImplementationOnce(async (module: string, patch: { douyin: { switch: boolean } }) => {
+      expect(module).toBe('guestCookie')
+      state.allConfig.guestCookie.douyin.switch = patch.douyin.switch
+      return true
+    })
+    const response = await configRequest(updateAllConfig, undefined, {
+      cookies: { douyin: 'manual-douyin', xiaohongshu: '' },
+      guestCookie: { 'douyin.switch': false }
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.payload.success).toBe(true)
+    expect(state.modifyPro.mock.calls).toEqual([
+      ['guestCookie', { douyin: { switch: false } }],
+      ['cookies', expect.any(Function)]
+    ])
+    expect(response.payload.data.results).toEqual([
+      { module: 'guestCookie', success: true },
+      { module: 'cookies', success: true }
+    ])
+    expect(response.payload.data.config.cookies.douyin).toBe('manual-douyin')
+    expect(state.allConfig.cookies.xiaohongshu).toBeUndefined()
+  })
+
+  it.each(['false', 'throw'] as const)('skips dependent Cookie writes if saving the unlock returns %s', async failure => {
+    if (failure === 'false') state.modifyPro.mockResolvedValueOnce(false)
+    else state.modifyPro.mockRejectedValueOnce(new Error('write failed'))
+
+    const response = await configRequest(updateAllConfig, undefined, {
+      cookies: { douyin: 'manual-douyin', bilibili: 'bili-next' },
+      guestCookie: { douyin: { switch: false } },
+      app: { removeCache: false }
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.payload.success).toBe(false)
+    expect(state.modifyPro.mock.calls).toEqual([
+      ['guestCookie', { douyin: { switch: false } }],
+      ['app', { removeCache: false }]
+    ])
+    expect(response.payload.data.results).toEqual([
+      { module: 'guestCookie', success: false, ...(failure === 'throw' ? { error: 'write failed' } : {}) },
+      { module: 'cookies', success: false, error: '游客 Cookie 自动获取开关保存失败，已跳过对应平台 Cookie 写入' },
+      { module: 'app', success: true }
+    ])
+  })
+
+  it('still writes independent Cookies if an unrelated guest setting fails to save', async () => {
+    writeCookiePatch()
+    state.modifyPro.mockResolvedValueOnce(false)
+    const response = await configRequest(updateAllConfig, undefined, {
+      cookies: { bilibili: 'bili-next' },
+      guestCookie: { 'douyin.switch': false }
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.payload.success).toBe(false)
+    expect(state.modifyPro.mock.calls).toEqual([
+      ['guestCookie', { douyin: { switch: false } }],
+      ['cookies', expect.any(Function)]
+    ])
+    expect(response.payload.data.results).toEqual([
+      { module: 'guestCookie', success: false },
+      { module: 'cookies', success: true }
+    ])
+    expect(state.allConfig.cookies.bilibili).toBe('bili-next')
+  })
+
+  it('keeps a successful result without writing the Cookie module when all managed values are unchanged', async () => {
+    const response = await configRequest(updateAllConfig, undefined, {
+      cookies: { douyin: 'douyin-current', xiaohongshu: '' },
+      app: { removeCache: false }
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.payload.success).toBe(true)
+    expect(response.payload.data.results).toEqual([
+      { module: 'cookies', success: true },
+      { module: 'app', success: true }
+    ])
+    expect(state.modifyPro).toHaveBeenCalledExactlyOnceWith('app', { removeCache: false })
+  })
+
+  it.each([false, true])('rejects a bulk managed Cookie change before any write, even if management is newly enabled: %s', async newlyEnabled => {
+    state.allConfig.guestCookie.douyin.switch = !newlyEnabled
+    const response = await configRequest(updateAllConfig, undefined, {
+      app: { removeCache: false },
+      cookies: { douyin: 'manual-douyin' },
+      guestCookie: newlyEnabled ? { 'douyin.switch': true } : { 'xiaohongshu.switch': false }
+    })
+
+    expect(response.statusCode).toBe(400)
+    expect(response.payload).toMatchObject({ success: false, message: expect.stringContaining('抖音已开启游客 Cookie 自动获取') })
     expect(state.modifyPro).not.toHaveBeenCalled()
     expect(state.modify).not.toHaveBeenCalled()
   })

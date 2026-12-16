@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createGuestCookieWebConfig, normalizeGuestCookieFrontendConfig } from '../src/module/utils/guestCookieWebConfig'
 
 describe('guest cookie web config helpers', () => {
-  it('does not expose required cookie inputs in the web settings form', () => {
+  it('explains input locking on every auto acquisition switch without exposing required cookie inputs', () => {
     const config = createGuestCookieWebConfig({
       switch: true,
       refreshIntervalHours: 12,
@@ -28,6 +28,20 @@ describe('guest cookie web config helpers', () => {
     })
 
     expect(JSON.stringify(config)).not.toContain('requiredCookies')
+    const controls = config.children!.flatMap(panel => panel.children)
+    expect(controls.find(control => control.key === 'guestCookie:switch')).toMatchObject({
+      componentType: 'switch',
+      defaultSelected: true,
+      description: expect.stringContaining('锁定上方对应平台的手动 Cookie 输入框')
+    })
+    for (const platform of ['douyin', 'xiaohongshu', 'tiktok', 'weibo', 'zhihu', 'heybox']) {
+      expect(controls.find(control => control.key === `guestCookie:${platform}:switch`)).toMatchObject({
+        componentType: 'switch',
+        defaultSelected: true,
+        isDisabled: false,
+        description: expect.stringMatching(/总开关和此开关均开启时，系统自动维护.*锁定上方的手动 Cookie 输入框/)
+      })
+    }
   })
 
   it('drops legacy required cookie fields submitted by cached web forms', () => {

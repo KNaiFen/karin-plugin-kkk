@@ -1,6 +1,7 @@
 import { components } from 'node-karin'
 
 import type { guestCookieConfig } from '../../types/config/guestCookie'
+import { GUEST_COOKIE_PLATFORMS } from './guestCookiePolicy'
 
 export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
   return components.accordion.create('guestCookie', {
@@ -15,7 +16,7 @@ export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
         children: [
           components.switch.create('guestCookie:switch', {
             label: '自动获取',
-            description: '开启后会自动获取并写入抖音/小红书/TikTok/微博等游客 Cookie',
+            description: '开启后，系统会为下方已启用的平台自动获取并维护游客凭证，同时锁定上方对应平台的手动 Cookie 输入框',
             defaultSelected: guestCookie.switch
           }),
           components.input.number('refreshIntervalHours', {
@@ -52,7 +53,7 @@ export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
           }),
           components.switch.create('guestCookie:douyin:switch', {
             label: '抖音自动获取',
-            description: '开启后自动访问抖音游客页面获取 Cookie',
+            description: '总开关和此开关均开启时，系统自动维护抖音游客 Cookie，并锁定上方的手动 Cookie 输入框',
             defaultSelected: guestCookie.douyin.switch,
             isDisabled: !guestCookie.switch
           }),
@@ -80,7 +81,7 @@ export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
           }),
           components.switch.create('guestCookie:xiaohongshu:switch', {
             label: '小红书自动获取',
-            description: '开启后自动访问小红书游客页面获取 Cookie',
+            description: '总开关和此开关均开启时，系统自动维护小红书游客 Cookie，并锁定上方的手动 Cookie 输入框',
             defaultSelected: guestCookie.xiaohongshu.switch,
             isDisabled: !guestCookie.switch
           }),
@@ -108,7 +109,7 @@ export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
           }),
           components.switch.create('guestCookie:tiktok:switch', {
             label: 'TikTok 自动获取',
-            description: '开启后自动访问 TikTok 游客页面获取 Cookie',
+            description: '总开关和此开关均开启时，系统自动维护 TikTok 游客 Cookie，并锁定上方的手动 Cookie 输入框',
             defaultSelected: guestCookie.tiktok.switch,
             isDisabled: !guestCookie.switch
           }),
@@ -136,7 +137,7 @@ export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
           }),
           components.switch.create('guestCookie:weibo:switch', {
             label: '微博自动获取',
-            description: '开启后自动访问微博游客页面获取 Cookie',
+            description: '总开关和此开关均开启时，系统自动维护微博游客 Cookie，并锁定上方的手动 Cookie 输入框',
             defaultSelected: guestCookie.weibo.switch,
             isDisabled: !guestCookie.switch
           }),
@@ -164,7 +165,7 @@ export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
           }),
           components.switch.create('guestCookie:zhihu:switch', {
             label: '知乎自动获取',
-            description: '开启后自动访问知乎游客页面获取 Cookie',
+            description: '总开关和此开关均开启时，系统自动维护知乎游客 Cookie，并锁定上方的手动 Cookie 输入框',
             defaultSelected: guestCookie.zhihu.switch,
             isDisabled: !guestCookie.switch
           }),
@@ -192,7 +193,7 @@ export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
           }),
           components.switch.create('guestCookie:heybox:switch', {
             label: '小黑盒自动获取',
-            description: '开启后自动访问小黑盒页面获取游客 Token',
+            description: '总开关和此开关均开启时，系统自动维护小黑盒游客 Token，并锁定上方的手动 Cookie 输入框',
             defaultSelected: guestCookie.heybox.switch,
             isDisabled: !guestCookie.switch
           }),
@@ -289,7 +290,7 @@ export const createGuestCookieWebConfig = (guestCookie: guestCookieConfig) => {
 }
 
 export const normalizeGuestCookieFrontendConfig = (config: Record<string, any>) => {
-  for (const platform of ['douyin', 'xiaohongshu', 'tiktok', 'heybox', 'zhihu', 'weibo']) {
+  for (const platform of GUEST_COOKIE_PLATFORMS) {
     const platformConfig = config[platform]
     if (!platformConfig || typeof platformConfig !== 'object') continue
     delete platformConfig.requiredCookies

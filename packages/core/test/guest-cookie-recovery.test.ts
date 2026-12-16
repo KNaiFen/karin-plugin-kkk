@@ -23,7 +23,8 @@ const {
   GUEST_COOKIE_ERROR_RECOVERY_COOLDOWN_MS,
   getGuestCookieRecoveryStatus,
   resetGuestCookieRecoveryState,
-  retryWithGuestCookieRecovery
+  retryWithGuestCookieRecovery,
+  shouldRefreshGuestCookieAfterError
 } = await import('../src/module/utils/GuestCookieRecovery')
 
 describe('guest cookie recovery', () => {
@@ -185,6 +186,15 @@ describe('guest cookie recovery', () => {
     await expect(secondResult).resolves.toBe('second-ok')
     expect(second).toHaveBeenCalledTimes(2)
     expect(state.refreshPlatform).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([[461, true], [471, false]])('classifies Xiaohongshu HTTP %i as refreshable: %s', (code, shouldRefresh) => {
+    const error = {
+      code,
+      rawError: { amagiError: { reason: 'risk_control' } }
+    }
+
+    expect(shouldRefreshGuestCookieAfterError('xiaohongshu', error)).toBe(shouldRefresh)
   })
 
   it('refreshes and retries suspicious xiaohongshu success results once', async () => {
