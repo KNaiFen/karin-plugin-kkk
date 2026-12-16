@@ -209,7 +209,8 @@ export const shouldRefreshGuestCookieAfterError = (
 ): boolean => {
   const { code, rawError } = (error ?? {}) as { code?: unknown, rawError?: { amagiError?: { reason?: string } } }
   const reason = rawError?.amagiError?.reason
-  if (platform === 'xiaohongshu' && (code === 461 || code === 471)) return false
+  if (platform === 'xiaohongshu' && code === 461) return true
+  if (platform === 'xiaohongshu' && code === 471) return false
   if (platform === 'douyin' && (reason === 'signature_rejected' || reason === 'risk_control')) return false
 
   const text = stringifyGuestCookieRecoveryError(error)

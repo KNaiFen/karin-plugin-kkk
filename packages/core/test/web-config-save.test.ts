@@ -277,6 +277,8 @@ vi.mock('@/module/utils/Config', () => ({
 
 const { webConfig } = await import('../src/web.config')
 
+const guestCookiePlatforms = ['douyin', 'xiaohongshu', 'tiktok', 'weibo', 'zhihu', 'heybox'] as const
+
 interface SettingsComponent {
   kind: string
   key: string
@@ -752,10 +754,10 @@ describe('web config save normalization', () => {
     const result = await webConfig.save(getComponentResult(values))
 
     const expected = structuredClone(defaults)
-    // Karin 把 YAML 中未填写的公开 Cookie 初始化为空字符串；B 站原样提交的值不参与写入。
-    const { bilibiliRefreshToken: _token, bilibili: _untouched, ...publicCookies } = defaults.cookies
-    const expectedCookieForm = Object.fromEntries(Object.keys(publicCookies).map(key => [key, '']))
-    const expectedMergedCookies = { ...expectedCookieForm, bilibili: defaults.cookies.bilibili }
+    // Karin 把未填写的字段初始化为空字符串；托管平台和原样提交的 B 站凭证保留保存时的值。
+    const { bilibiliRefreshToken: _token, ...publicCookies } = defaults.cookies
+    const expectedCookieForm = { kuaishou: '', tieba: '' }
+    const expectedMergedCookies = { ...publicCookies, ...expectedCookieForm }
     expected.app.EmojiReply = false
     expected.app.livePhotoTip = false
     expected.app.sharedCacheTtlHours = 36
@@ -788,6 +790,7 @@ describe('web config save normalization', () => {
 
   it('does not return or accept the internal token and only saves changed public Cookie fields', async () => {
     const defaults = loadDefaults()
+    defaults.guestCookie.douyin.switch = false
     Object.assign(defaults.cookies, { bilibili: 'bili-current', bilibiliRefreshToken: 'private-token', douyin: 'douyin-current' })
     state.renderedConfig = defaults
     const result = await webConfig.save({ cookies: [{ bilibili: 'bili-current', douyin: 'douyin-next', bilibiliRefreshToken: 'injected' }] })
@@ -800,6 +803,7 @@ describe('web config save normalization', () => {
 
   it('preserves freshly renewed credentials when a previously opened Karin form is saved unchanged', async () => {
     const defaults = loadDefaults()
+    defaults.guestCookie.douyin.switch = false
     Object.assign(defaults.cookies, { bilibili: 'bili-before', bilibiliRefreshToken: 'token-before', douyin: 'douyin-before' })
     state.renderedConfig = defaults
     const cookieSection = (await getSettingsComponents()).find(section => section.key === 'cookies')!
@@ -812,6 +816,107 @@ describe('web config save normalization', () => {
     expect(state.modifyPro).toHaveBeenCalledExactlyOnceWith('cookies', { douyin: 'douyin-next' })
     expect(result.mergeCfg.cookies?.bilibili).toBe('bili-renewed')
     expect(JSON.stringify(result)).not.toMatch(/bilibiliRefreshToken|token-before|token-renewed/)
+  })
+
+  it.each(['none', 'global', 'xiaohongshu'] as const)('renders Cookie inputs with %s auto acquisition disabled', async disabled => {
+    const defaults = loadDefaults()
+    if (disabled === 'global') defaults.guestCookie.switch = false
+    if (disabled === 'xiaohongshu') defaults.guestCookie.xiaohongshu.switch = false
+    defaults.cookies.douyin = 'guest-cookie'
+    state.renderedConfig = defaults
+
+    const section = (await getSettingsComponents()).find(section => section.key === 'cookies')!
+    const inputs = (section.children as SettingsComponent[]).flatMap(panelControls)
+    for (const platform of guestCookiePlatforms) {
+      const locked = disabled !== 'global' && disabled !== platform
+      const input = inputs.find(input => input.key === platform)
+      expect(input).toMatchObject({
+        kind: 'stringInput',
+        defaultValue: defaults.cookies[platform],
+        isDisabled: locked,
+        placeholder: locked ? '由系统自动获取并维护' : '',
+        description: locked
+          ? '已开启游客 Cookie 自动获取，当前由系统自动维护；如需手动填写，请先在下方关闭对应平台的自动获取开关并保存，重新打开设置后再填写'
+          : expect.stringContaining(`如需自动获取游客 ${platform === 'heybox' ? 'Token' : 'Cookie'}，可在下方开启总开关和对应平台的开关`)
+      })
+    }
+    for (const platform of ['bilibili', 'kuaishou', 'tieba']) {
+      const input = inputs.find(input => input.key.split(':')[0] === platform)
+      expect(input).toMatchObject({ kind: 'stringInput' })
+      expect(input).not.toHaveProperty('isDisabled')
+    }
+  })
+
+  it('preserves refreshed guest Cookies when a cached form saves unrelated settings', async () => {
+    const defaults = loadDefaults()
+    defaults.cookies.douyin = 'guest-before'
+    state.renderedConfig = defaults
+    const sections = (await getSettingsComponents()).filter(section => ['cookies', 'app'].includes(section.key))
+    const values = getComponentValue(sections)
+    values.app[0].EmojiReply.value = !defaults.app.EmojiReply
+    defaults.cookies.douyin = 'guest-refreshed'
+    defaults.cookies.weibo = 'weibo-refreshed'
+
+    const result = await webConfig.save(getComponentResult(values))
+
+    expect(state.modifyPro).toHaveBeenCalledExactlyOnceWith('app', { ...defaults.app, EmojiReply: !defaults.app.EmojiReply })
+    expect(result.success).toBe(true)
+    expect(result.formatCfg.cookies).toEqual({ kuaishou: '', tieba: '' })
+    expect(result.mergeCfg.cookies).toMatchObject({ douyin: 'guest-refreshed', weibo: 'weibo-refreshed' })
+  })
+
+  it('preserves the refreshed Cookie on the save that disables its automatic acquisition', async () => {
+    const defaults = loadDefaults()
+    state.renderedConfig = defaults
+    const sections = (await getSettingsComponents()).filter(section => ['cookies', 'guestCookie'].includes(section.key))
+    const values = getComponentValue(sections)
+    values.guestCookie[1]['guestCookie:xiaohongshu:switch'].value = false
+    defaults.cookies.xiaohongshu = 'guest-refreshed'
+
+    const result = await webConfig.save(getComponentResult(values))
+
+    expect(state.modifyPro).toHaveBeenCalledExactlyOnceWith('guestCookie', {
+      ...defaults.guestCookie,
+      xiaohongshu: { ...defaults.guestCookie.xiaohongshu, switch: false }
+    })
+    expect(result.success).toBe(true)
+    expect(result.formatCfg.cookies).not.toHaveProperty('xiaohongshu')
+    expect(result.mergeCfg.cookies?.xiaohongshu).toBe('guest-refreshed')
+  })
+
+  it('ignores a manual Cookie submitted in the same save that enables automatic acquisition', async () => {
+    const defaults = loadDefaults()
+    defaults.guestCookie.xiaohongshu.switch = false
+    defaults.cookies.xiaohongshu = 'previous-manual'
+    state.renderedConfig = defaults
+
+    const result = await webConfig.save({
+      cookies: [{ xiaohongshu: 'new-manual' }],
+      guestCookie: [{ 'guestCookie:xiaohongshu:switch': true }]
+    })
+
+    expect(state.modifyPro).toHaveBeenCalledExactlyOnceWith('guestCookie', {
+      ...defaults.guestCookie,
+      xiaohongshu: { ...defaults.guestCookie.xiaohongshu, switch: true }
+    })
+    expect(result.success).toBe(true)
+    expect(result.formatCfg.cookies).not.toHaveProperty('xiaohongshu')
+    expect(result.mergeCfg.cookies?.xiaohongshu).toBe('previous-manual')
+  })
+
+  it('returns no changes when only a managed Cookie is manually submitted', async () => {
+    const defaults = loadDefaults()
+    defaults.cookies.douyin = 'current-guest'
+    state.renderedConfig = defaults
+
+    const result = await webConfig.save({ cookies: [{ douyin: 'manual' }] })
+
+    expect(state.modifyPro).not.toHaveBeenCalled()
+    expect(state.reloadAmagiConfig).not.toHaveBeenCalled()
+    expect(result.success).toBe(false)
+    expect(result.message).toContain('配置无变化')
+    expect(result.formatCfg.cookies).not.toHaveProperty('douyin')
+    expect(result.mergeCfg.cookies?.douyin).toBe('current-guest')
   })
 
   it.each(['manual-cookie', ''])('clears the token when a user edits the Bilibili Cookie to %j in the form', async newCookie => {

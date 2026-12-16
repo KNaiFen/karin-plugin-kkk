@@ -5,10 +5,11 @@ import { components, defineConfig } from 'node-karin'
 import _ from 'node-karin/lodash'
 
 import { Root } from '@/module'
-import { cookiesConfigSchema } from '@/module/config/cookies.schema'
+import { cookiesConfigSchema, describeManualGuestCookie } from '@/module/config/cookies.schema'
 import { isValidXiaohongshuSubCommentCount } from '@/module/config/xiaohongshu.schema'
 import { reloadAmagiConfig } from '@/module/utils/amagiClient'
 import { Config } from '@/module/utils/Config'
+import { GUEST_COOKIE_PLATFORM_LABELS, type GuestCookiePlatform, isGuestCookieAutoManaged } from '@/module/utils/guestCookiePolicy'
 import { createGuestCookieWebConfig, normalizeGuestCookieFrontendConfig } from '@/module/utils/guestCookieWebConfig'
 import { publicConfig, updatePublicCookies } from '@/module/utils/publicCookieConfig'
 import { BilibiliWeb } from '@/platform/bilibili/web.config'
@@ -652,6 +653,20 @@ export const webConfig = defineConfig({
   },
   components: async () => {
     const all = await Config.All()
+    const guestCookieInput = (platform: GuestCookiePlatform) => {
+      const isAutoManaged = isGuestCookieAutoManaged(all.guestCookie, platform)
+      return components.input.string(platform, {
+        label: GUEST_COOKIE_PLATFORM_LABELS[platform],
+        type: 'text',
+        description: isAutoManaged
+          ? '已开启游客 Cookie 自动获取，当前由系统自动维护；如需手动填写，请先在下方关闭对应平台的自动获取开关并保存，重新打开设置后再填写'
+          : describeManualGuestCookie(platform, '下方'),
+        defaultValue: all.cookies[platform],
+        placeholder: isAutoManaged ? '由系统自动获取并维护' : '',
+        isRequired: false,
+        isDisabled: isAutoManaged
+      })
+    }
 
     return [
       components.divider.create('divider-section-core', {
@@ -994,15 +1009,7 @@ export const webConfig = defineConfig({
             className: 'ml-4 mr-4',
             subtitle: '推荐配置 · 抖音、B站、小红书、快手（缺省将导致部分解析或高画质受限）',
             children: [
-              components.input.string('douyin', {
-                label: '抖音',
-                type: 'text',
-                description: '请输入你的抖音Cookies，不输入则无法使用抖音相关功能噢',
-                defaultValue: all.cookies.douyin,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
-              }),
+              guestCookieInput('douyin'),
               components.input.string(`bilibili:${cookieFormRevision(all.cookies.bilibili ?? '')}`, {
                 label: 'B站',
                 type: 'text',
@@ -1012,15 +1019,7 @@ export const webConfig = defineConfig({
                 rules: undefined,
                 isRequired: false
               }),
-              components.input.string('xiaohongshu', {
-                label: '小红书',
-                type: 'text',
-                description: '请输入你的小红书Cookies，不输入则无法使用小红书相关功能噢',
-                defaultValue: all.cookies.xiaohongshu,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
-              }),
+              guestCookieInput('xiaohongshu'),
               components.input.string('kuaishou', {
                 label: '快手',
                 type: 'text',
@@ -1035,44 +1034,12 @@ export const webConfig = defineConfig({
           components.accordion.createItem('cfg:cookies:extra', {
             title: '其他平台 Cookies（可选）',
             className: 'ml-4 mr-4',
-            subtitle: '按需配置 · 留空时优先尝试游客态或公开接口',
+            subtitle: '按需配置 · 支持的平台可在下方开启游客 Cookie 自动获取',
             children: [
-              components.input.string('tiktok', {
-                label: 'TikTok',
-                type: 'text',
-                description: '请输入你的 TikTok Cookies，不输入时将尝试使用游客 Cookie',
-                defaultValue: all.cookies.tiktok,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
-              }),
-              components.input.string('weibo', {
-                label: '微博',
-                type: 'text',
-                description: '请输入你的微博 Cookies，公开微博通常可不填',
-                defaultValue: all.cookies.weibo,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
-              }),
-              components.input.string('zhihu', {
-                label: '知乎',
-                type: 'text',
-                description: '请输入你的知乎 Cookies，不输入时将尝试使用游客 Cookie',
-                defaultValue: all.cookies.zhihu,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
-              }),
-              components.input.string('heybox', {
-                label: '小黑盒',
-                type: 'text',
-                description: '请输入你的小黑盒 Cookies，不输入时将尝试使用游客 Token',
-                defaultValue: all.cookies.heybox,
-                placeholder: '',
-                rules: undefined,
-                isRequired: false
-              }),
+              guestCookieInput('tiktok'),
+              guestCookieInput('weibo'),
+              guestCookieInput('zhihu'),
+              guestCookieInput('heybox'),
               components.input.string('tieba', {
                 label: '贴吧',
                 type: 'text',
@@ -1699,6 +1666,14 @@ export const webConfig = defineConfig({
       return { mergeCfg: publicConfig(oldAllCfg), formatCfg, success: false, message: '小红书子评论数量须为 0 到 50 的整数' }
     }
     const mergeCfg = _.mergeWith({}, oldAllCfg, formatCfg, customizer)
+    if (formatCfg.cookies) {
+      for (const field of Object.keys(formatCfg.cookies)) {
+        if (isGuestCookieAutoManaged(oldAllCfg.guestCookie, field) || isGuestCookieAutoManaged(mergeCfg.guestCookie, field)) {
+          delete formatCfg.cookies[field]
+          mergeCfg.cookies[field] = oldAllCfg.cookies[field]
+        }
+      }
+    }
 
     // 使用通用的扁平化字段清理方法
     cleanFlattenedFields(mergeCfg)
