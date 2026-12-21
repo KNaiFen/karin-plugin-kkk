@@ -42,7 +42,10 @@ it('migrates old YAML on disk and round trips complete GET payloads through PUT'
     },
     douyin: {
       retired: { tip: true, subCommentDepth: 3, realCommentCount: false, textMode: false },
-      keep: { subCommentLimit: 8 }
+      keep: {
+        subCommentLimit: 8, sendContent: ['video'], videoInfoMode: 'text', displayContent: [],
+        longTitleFullText: true, longTitleFullTextThreshold: 37, sendGraphicBgm: false
+      }
     },
     bilibili: { retired: { tip: true }, keep: { realCommentCount: true } },
     kuaishou: { retired: { tip: true }, keep: { switch: false } },
@@ -57,6 +60,7 @@ it('migrates old YAML on disk and round trips complete GET payloads through PUT'
     for (const [name, { retired, keep }] of Object.entries(fixtures)) {
       const file = path.join(userDir, name + '.yaml')
       const doc = YAML.parseDocument(readFileSync(file, 'utf8'))
+      if (name === 'douyin') doc.delete('nonVideo')
       for (const [key, value] of Object.entries({ ...retired, ...keep })) doc.set(key, value)
       writeFileSync(file, doc.toString())
     }
@@ -80,6 +84,14 @@ it('migrates old YAML on disk and round trips complete GET payloads through PUT'
         expect(migrated).not.toHaveProperty(key)
       }
       expect(data).toMatchObject(keep)
+      if (name === 'douyin') {
+        const nonVideo = {
+          sendContent: ['info', 'media'], infoMode: 'image', displayContent: ['cover', 'title', 'author', 'stats'],
+          longTitleFullText: false, longTitleFullTextThreshold: 25
+        }
+        expect(data.nonVideo).toEqual(nonVideo)
+        expect(migrated).toMatchObject({ ...keep, nonVideo })
+      }
 
       const put = await fetch(url, {
         method: 'PUT',

@@ -68,6 +68,8 @@ export type DouyinHtmlArticle = {
   title: string
   markdown: string
   images: Array<{ url: string }>
+  rawArticleContent?: string
+  rawFeData?: string
 }
 
 export type DouyinHtmlWork = {
@@ -612,62 +614,54 @@ const inferSubtype = (
   return 'video'
 }
 
+const parseArticleObject = (raw: unknown): Record<string, unknown> | undefined => {
+  if (typeof raw !== 'string' || !raw.trim()) return
+  const parsed = tryParseJson(raw)
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>
+}
+
+const pickArticleImageUrl = (image: unknown): string => {
+  const value = image as Record<string, unknown> | null
+  return pickFirstString(
+    value?.high_image_url,
+    value?.origin_image_url,
+    value?.ai_high_image_url,
+    value?.markdown_url,
+    value?.url,
+    Array.isArray(value?.url_list) ? value.url_list[0] : '',
+    Array.isArray(value?.download_url_list) ? value.download_url_list[0] : ''
+  )
+}
+
 const buildRouterArticle = (
   item: Record<string, any>,
   images: DouyinHtmlImage[]
 ): DouyinHtmlArticle | undefined => {
-  const parsedArticleContent = parseDouyinArticleContentValue(item.article_info?.article_content)
+  const rawArticleContent: unknown = item.article_info?.article_content
+  const rawFeData: unknown = item.article_info?.fe_data
+  const parsedArticleContent = parseDouyinArticleContentValue(rawArticleContent)
+  const feData = parseArticleObject(rawFeData)
   const title = pickFirstString(item.article_info?.article_title, item.preview_title, item.desc)
   const markdown = pickFirstString(parsedArticleContent.markdownOrText, item.desc)
-  const articleInfoImages = (() => {
-    const raw = item.article_info?.fe_data
-    if (typeof raw !== 'string' || !raw.trim()) return []
+  const bodyImageUrls = Array.isArray(feData?.image_list) ? feData.image_list.map(pickArticleImageUrl).filter(Boolean) : []
+  const headPoster = feData?.head_poster_list as { url_list?: unknown[] } | undefined
+  const posterUrl = pickFirstString(headPoster?.url_list?.[0], feData?.pre_cover, parsedArticleContent.headPosterUrl)
+  const imageUrls = bodyImageUrls.length ? bodyImageUrls : posterUrl ? [posterUrl] : images.map(image => image.urlList[0]).filter(Boolean)
 
-    try {
-      const parsed = JSON.parse(raw) as {
-        image_list?: Array<Record<string, unknown>>
-        head_poster_list?: { url_list?: unknown[] }
-        pre_cover?: unknown
-      }
-      const images = (parsed.image_list ?? [])
-        .map(image => pickFirstString(
-          image?.url,
-          Array.isArray(image?.url_list) ? image.url_list[0] : '',
-          Array.isArray(image?.download_url_list) ? image.download_url_list[0] : ''
-        ))
-        .filter(Boolean)
-        .map(url => ({ url }))
-      if (images.length > 0) return images
-
-      return [
-        pickFirstString(
-          parsed?.head_poster_list?.url_list?.[0],
-          parsed?.pre_cover,
-          parsedArticleContent.headPosterUrl
-        )
-      ]
-        .filter(Boolean)
-        .map(url => ({ url }))
-    } catch {
-      return parsedArticleContent.headPosterUrl ? [{ url: parsedArticleContent.headPosterUrl }] : []
-    }
-  })()
-  const htmlImages = (articleInfoImages.length > 0 ? articleInfoImages : images
-    .map(image => pickFirstString(image.urlList[0]))
-    .filter(Boolean)
-    .map(url => ({ url })))
-
-  if (!title && !markdown && htmlImages.length === 0) return undefined
+  if (!title && !markdown && imageUrls.length === 0) return undefined
 
   return {
     title,
     markdown,
-    images: htmlImages
+    images: imageUrls.map(url => ({ url })),
+    rawArticleContent: typeof rawArticleContent === 'string' &&
+      (parsedArticleContent.markdownOrText || parseArticleObject(rawArticleContent)) ? rawArticleContent : undefined,
+    rawFeData: feData && typeof rawFeData === 'string' ? rawFeData : undefined
   }
 }
 
 export const buildDouyinHtmlWorkFromAwemeDetail = (
-  item: Record<string, any>,
+  item: Record<string, any> | null | undefined,
   context: { url?: string, awemeId?: string, typeHint?: DouyinResolvedTypeHint } = {},
   options: {
     comments?: DouyinHtmlComment[]
@@ -675,7 +669,8 @@ export const buildDouyinHtmlWorkFromAwemeDetail = (
     rawPayload?: unknown
   } = {}
 ): DouyinHtmlWork | null => {
-  const awemeId = pickFirstString(item?.aweme_id, context.awemeId)
+  if (!item || typeof item !== 'object') return null
+  const awemeId = pickFirstString(item.aweme_id, context.awemeId)
   if (!awemeId) return null
 
   const images = normalizeRouterImages(item.images)
@@ -931,10 +926,10 @@ export const buildDouyinWorkCandidateUrls = (
 
 const buildPseudoArticleInfo = (work: DouyinHtmlWork) => ({
   article_title: pickFirstString(work.article?.title, work.title, work.previewTitle),
-  article_content: JSON.stringify({
+  article_content: work.article?.rawArticleContent ?? JSON.stringify({
     markdown: pickFirstString(work.article?.markdown, work.desc, work.title)
   }),
-  fe_data: JSON.stringify({
+  fe_data: work.article?.rawFeData ?? JSON.stringify({
     image_list: (work.article?.images ?? work.images.map(image => ({ url: pickFirstString(image.urlList[0]) })))
       .filter(item => item.url)
   })
@@ -1121,6 +1116,37 @@ const mergeNested = (baseValue: any, enrichmentValue: any) => {
   return merged
 }
 
+const mergeArticleJson = (base: unknown, enrichment: unknown, field: 'article_content' | 'fe_data'): string => {
+  if (base === enrichment) return pickFirstString(base)
+  const baseObject = parseArticleObject(base)
+  const enrichmentObject = parseArticleObject(enrichment)
+
+  if (field === 'article_content' && (baseObject || enrichmentObject)) {
+    const merged = mergeNested(enrichmentObject, baseObject)
+    const preferredText = parseDouyinArticleContentValue(enrichment).markdownOrText ||
+      parseDouyinArticleContentValue(base).markdownOrText
+    if (preferredText) merged.markdown = preferredText
+    if (!(Number(enrichmentObject?.read_time) > 0) && Number(baseObject?.read_time) > 0) merged.read_time = baseObject?.read_time
+    return JSON.stringify(merged)
+  }
+
+  if (field === 'article_content') return pickFirstString(enrichment, base)
+  if (!baseObject || !enrichmentObject) {
+    return pickFirstString(enrichmentObject && enrichment, baseObject && base)
+  }
+
+  const merged = mergeNested(enrichmentObject, baseObject)
+  if (!(Number(enrichmentObject.read_time) > 0) && Number(baseObject.read_time) > 0) merged.read_time = baseObject.read_time
+  const baseImages = Array.isArray(baseObject.image_list) ? baseObject.image_list.filter(pickArticleImageUrl) : []
+  const enrichmentImages = Array.isArray(enrichmentObject.image_list) ? enrichmentObject.image_list.filter(pickArticleImageUrl) : []
+  // 仅有 URL 的兜底列表缺少 Markdown 到高清原图的映射。
+  if (baseImages.length > enrichmentImages.length || (baseImages.length === enrichmentImages.length &&
+    baseImages.some(image => image?.markdown_url) && !enrichmentImages.some(image => image?.markdown_url))) {
+    merged.image_list = baseObject.image_list
+  }
+  return JSON.stringify(merged)
+}
+
 export const mergeDouyinWorkResults = (
   base: DouyinWorkResult,
   enrichment?: DouyinWorkResult | null
@@ -1145,14 +1171,8 @@ export const mergeDouyinWorkResults = (
         baseArticleInfo?.article_title,
         enrichmentArticleInfo?.article_title
       ),
-      article_content: pickFirstString(
-        enrichmentArticleInfo?.article_content,
-        baseArticleInfo?.article_content
-      ),
-      fe_data: pickFirstString(
-        enrichmentArticleInfo?.fe_data,
-        baseArticleInfo?.fe_data
-      )
+      article_content: mergeArticleJson(baseArticleInfo?.article_content, enrichmentArticleInfo?.article_content, 'article_content'),
+      fe_data: mergeArticleJson(baseArticleInfo?.fe_data, enrichmentArticleInfo?.fe_data, 'fe_data')
     }
   }
 

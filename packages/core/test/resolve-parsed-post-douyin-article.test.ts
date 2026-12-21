@@ -1,4 +1,10 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import DouyinArticleWork from '../../template/src/components/platforms/douyin/ArticleWork'
+import { normalizeDouyinArticleContent } from '../src/platform/douyin/articleContent'
+import { buildDouyinHtmlWorkFromAwemeDetail, buildDouyinWorkResultFromHtmlWork, mergeDouyinWorkResults, parseDouyinHtmlWork } from '../src/platform/douyin/html'
 
 const state = vi.hoisted(() => ({
   fetchDouyinOneWork: vi.fn(),
@@ -141,7 +147,7 @@ vi.mock('@/module/summaryParse/bilibiliSubtitles', () => ({
   fetchBilibiliSubtitleReferences: vi.fn(async () => [])
 }))
 
-const { resolveDouyinParsedPost } = await import('../src/platform/resolveParsedPost')
+const { resolveDouyinParsedPost, resolveDouyinParsedPostFromWorkData } = await import('../src/platform/resolveParsedPost')
 
 const createArticleWorkData = (overrides: Partial<any> = {}) => ({
   data: {
@@ -194,6 +200,83 @@ describe('resolveDouyinParsedPost article fallback', () => {
       aweme_id: 'article-123'
     })
     state.fetchDouyinOneWork.mockResolvedValue(createFetchDouyinOneWorkResult())
+  })
+
+  it('renders HTML fallback article images at their high-quality URLs and retains the full body after merging incomplete API data', async () => {
+    const awemeId = '7720176174617365786'
+    const url = 'https://www.douyin.com/article/' + awemeId
+    const detailUrl = (name: string) => 'https://example.com/' + name + '.jpg'
+    const first = {
+      high_image_url: detailUrl('high-first'),
+      origin_image_url: detailUrl('origin-first'),
+      markdown_url: detailUrl('markdown-first')
+    }
+    const second = {
+      high_image_url: detailUrl('high-second'),
+      origin_image_url: detailUrl('origin-second'),
+      markdown_url: detailUrl('markdown-second')
+    }
+    const markdown = '文章首段\n\n![图片描述](' + first.markdown_url + ' width=1200 height=800)\n\n' +
+      '![第二张图片](' + second.markdown_url + ' width=600 height=900)'
+    const articleContent = {
+      markdown, head_poster_list: { url_list: [detailUrl('content-poster')] }
+    }
+    const feData = {
+      image_list: [first, second],
+      head_poster_list: { url_list: [detailUrl('cover')] },
+      pre_cover: detailUrl('pre-cover'),
+      read_time: 3
+    }
+    const articleInfo = {
+      article_title: '文章标题',
+      article_content: JSON.stringify(articleContent),
+      fe_data: JSON.stringify(feData)
+    }
+    const item = { aweme_id: awemeId, aweme_type: 163, desc: '分享摘要', article_info: articleInfo }
+    const loader = { loaderData: { 'article_(id)/page': { aweme_detail: item } } }
+    const context = { url, awemeId, typeHint: 'article' } as const
+    const direct = buildDouyinHtmlWorkFromAwemeDetail(item, context)
+    const html = parseDouyinHtmlWork('<script>window._ROUTER_DATA = ' + JSON.stringify(loader) + '</script>', context)
+    expect(html.article).toEqual(direct?.article)
+    expect(html.article?.images).toEqual([{ url: first.high_image_url }, { url: second.high_image_url }])
+    const base = buildDouyinWorkResultFromHtmlWork(html)
+    expect(base.data.aweme_detail.article_info).toEqual(articleInfo)
+
+    const api = buildDouyinWorkResultFromHtmlWork({
+      ...html,
+      article: {
+        ...html.article!,
+        rawArticleContent: '{}',
+        rawFeData: JSON.stringify({ image_list: [first], read_time: 0, head_poster_list: { url_list: [] }, pre_cover: '' })
+      }
+    })
+    const merged = mergeDouyinWorkResults(base, api)
+    const detail = merged.data.aweme_detail
+    expect(JSON.parse(detail.article_info!.article_content)).toEqual(articleContent)
+    expect(JSON.parse(detail.article_info!.fe_data)).toEqual(feData)
+    const urlOnly = buildDouyinWorkResultFromHtmlWork({
+      ...html,
+      article: { ...html.article!, rawFeData: undefined }
+    })
+    expect(JSON.parse(mergeDouyinWorkResults(base, urlOnly).data.aweme_detail.article_info!.fe_data)).toEqual(feData)
+
+    const article = normalizeDouyinArticleContent(detail)
+    expect(article.readTime).toBe(3)
+    expect(article.coverUrl).toBe(feData.head_poster_list.url_list[0])
+    const rendered = renderToStaticMarkup(createElement(DouyinArticleWork, { data: {
+      title: article.title, markdown: article.markdownOrText, images: article.images, cover_url: article.coverUrl,
+      read_time: article.readTime, create_time: '2026-12-21', avater_url: '', username: '作者',
+      dianzan: '0', pinglun: '0', shouchang: '0', share: '0', 抖音号: '', 获赞: '0', 关注: '0', 粉丝: '0', share_url: url
+    } }))
+    expect(rendered).toContain('阅读 3 分钟')
+    expect(rendered).toContain('src="' + first.high_image_url + '" alt="图片描述"')
+    expect(rendered).toContain('src="' + second.high_image_url + '" alt="第二张图片"')
+    expect(rendered).not.toContain('src="' + first.markdown_url + '"')
+
+    const post = await resolveDouyinParsedPostFromWorkData(url, merged, { type: 'one_work', aweme_id: awemeId })
+    expect(post.summary).toBe(markdown)
+    expect(post.images).toEqual([{ url: first.high_image_url }, { url: second.high_image_url }])
+    expect(post.contentBlocks.filter(block => block.type === 'image').map(block => block.url)).toEqual(post.images.map(image => image.url))
   })
 
   it('falls back to description text when article_content is dirty json', async () => {

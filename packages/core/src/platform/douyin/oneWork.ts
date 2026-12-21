@@ -529,7 +529,7 @@ export const fetchDouyinOneWork = async (idData: DouyinIdData): Promise<DouyinOn
 
   const { value } = await resolveSharedJsonCache({
     scope: 'work-bundle',
-    key: `douyin:one_work:v6:${awemeId}`
+    key: `douyin:one_work:v7:${awemeId}`
   }, async () => await loadDouyinOneWork(idData))
 
   return value

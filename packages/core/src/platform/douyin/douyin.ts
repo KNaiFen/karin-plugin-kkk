@@ -63,9 +63,17 @@ import {
 import { buildDouyinMixPosterPage, DOUYIN_MIX_MAX_EPISODES, DOUYIN_MIX_PAGE_SIZE, normalizeDouyinMix } from '@/platform/douyin/mix'
 import { fetchDouyinOneWork } from '@/platform/douyin/oneWork'
 import { getDouyinShareableVideoUrl, getWorkCoverCandidates, getWorkCoverUrl, getWorkTypeInfo, isDouyinHevcSource, isDouyinVideoWorkType, normalizeDouyinVideoUri } from '@/platform/douyin/workType'
+import type { ParsedPost } from '@/platform/parsedPost'
 import { buildParsedPostTextModeReply } from '@/platform/parsedPostAdapters'
 import { resolveDouyinParsedPostFromWorkData } from '@/platform/resolveParsedPost'
 import { DouyinDataTypes, DouyinIdData } from '@/types'
+import { defaultDouyinNonVideo, type douyinConfig } from '@/types/config/douyin'
+
+type DouyinDiagnosticReplyOptions = {
+  parseTip?: boolean
+  sendContent?: douyinConfig['sendContent']
+  nonVideoSendContent?: douyinConfig['nonVideo']['sendContent']
+}
 
 const douyinCdnNetworkOptions = { proxy: false as const }
 
@@ -407,7 +415,8 @@ export class DouYin extends Base {
 
   private async replyDouyinArticlePrimary (
     aweme: Record<string, any>,
-    parsedPost?: { title?: unknown, author?: { name?: unknown }, summary?: unknown }
+    parsedPost: ParsedPost,
+    policy: douyinConfig['nonVideo']
   ): Promise<DouyinNormalizedArticleContent> {
     const article = this.buildNormalizedArticleContent(aweme, parsedPost)
     const statsText = formatVideoStats(
@@ -418,14 +427,14 @@ export class DouYin extends Base {
       Number(aweme.statistics?.recommend_count ?? 0)
     )
 
-    if (Config.douyin.videoInfoMode === 'text') {
-      if (Config.douyin.displayContent?.length === 0) return article
-      const displayContent = Array.from(new Set([...(Config.douyin.displayContent ?? []), 'desc']))
+    if (policy.infoMode === 'text') {
+      if (policy.displayContent.length === 0) return article
+      const displayContent = [...policy.displayContent, 'desc']
       const cover = displayContent.includes('cover')
         ? await resolveDouyinImageForRender([article.coverUrl, article.images[0]?.origin_image_url], { output: 'onebot' })
         : undefined
       const coverUrl = cover && !cover.startsWith('base64://') ? await processImageUrl(cover, article.title) : cover
-      const replyContent = buildParsedPostTextModeReply(parsedPost as any, displayContent, {
+      const replyContent = buildParsedPostTextModeReply(parsedPost, displayContent, {
         coverUrl,
         statsText,
         descText: article.markdownOrText,
@@ -466,10 +475,7 @@ export class DouYin extends Base {
   }
 
   private getDiagnosticReplyOptions () {
-    return (this.e as any)?.__kkkDiagnosticOptions as {
-      parseTip?: boolean
-      sendContent?: string[]
-    } | undefined
+    return (this.e as Message & { __kkkDiagnosticOptions?: DouyinDiagnosticReplyOptions }).__kkkDiagnosticOptions
   }
 
   private shouldSendParseTip () {
@@ -477,17 +483,32 @@ export class DouYin extends Base {
     return typeof diagnosticParseTip === 'boolean' ? diagnosticParseTip : Config.app.parseTip
   }
 
-  private getSendContentForCurrentRun () {
-    const diagnosticSendContent = this.getDiagnosticReplyOptions()?.sendContent
-    if (Array.isArray(diagnosticSendContent)) {
-      return diagnosticSendContent
+  private getReplyPolicies () {
+    const config = Config.douyin
+    const diagnostic = this.getDiagnosticReplyOptions()
+    const nonVideo = config.nonVideo ?? defaultDouyinNonVideo
+    return {
+      video: {
+        sendContent: diagnostic?.sendContent ?? config.sendContent,
+        infoMode: config.videoInfoMode,
+        displayContent: config.displayContent,
+        longTitleFullText: config.longTitleFullText,
+        longTitleFullTextThreshold: config.longTitleFullTextThreshold
+      },
+      nonVideo: {
+        ...nonVideo,
+        sendContent: diagnostic?.nonVideoSendContent ?? nonVideo.sendContent
+      }
     }
-    return Config.douyin.sendContent
   }
 
   async DouyinHandler (data: DouyinIdData) {
-    const sendContent = this.getSendContentForCurrentRun()
-    if (this.type === 'mix_work' && !sendContent.includes('info') && !sendContent.includes('video')) return
+    const policies = this.getReplyPolicies()
+    const nonVideoInfo = policies.nonVideo.sendContent.includes('info')
+    const nonVideoMedia = policies.nonVideo.sendContent.includes('media')
+    if (this.type === 'mix_work' && !nonVideoInfo && !nonVideoMedia) return
+    if (!nonVideoInfo && (this.type === 'user_dynamic' ||
+      (!nonVideoMedia && (this.type === 'music_work' || this.type === 'live_room_detail')))) return true
     this.shouldSendParseTip() && this.e.reply('检测到抖音链接，开始解析')
     recordFailureTraceStep('douyin.handler.start', {
       type: this.type,
@@ -507,7 +528,7 @@ export class DouYin extends Base {
         }
         const renderPage = async (page: number) =>
           Render(this.e, 'douyin/mix', await buildDouyinMixPosterPage(mix, page), { multiPage: false })
-        if (!sendContent.includes('video') || this.getDiagnosticReplyOptions()) {
+        if (!nonVideoMedia || this.getDiagnosticReplyOptions()) {
           await replyRenderedImages(this.e, await renderPage(1))
           return
         }
@@ -567,6 +588,8 @@ export class DouYin extends Base {
         const aweme_type = VideoData.data.aweme_detail.aweme_type
         const isArticle = aweme_type === 163
         const isVideo = isDouyinVideoWorkType(aweme_type)
+        const policy = isVideo ? policies.video : policies.nonVideo
+        const { sendContent } = policy
         const plainTitleType = isArticle ? 'article' : isVideo ? 'video' : 'image'
         await replyPlainVideoTitle(
           this.e,
@@ -590,7 +613,7 @@ export class DouYin extends Base {
         let imagenum = 0
         if (isArticle) {
           imagenum = sendContent.includes('info')
-            ? (await this.replyDouyinArticlePrimary(VideoData.data.aweme_detail, parsedPost)).images.length
+            ? (await this.replyDouyinArticlePrimary(VideoData.data.aweme_detail, parsedPost, policies.nonVideo)).images.length
             : parsedPost.images.length
         } else if (!isVideo) {
           const graphicPlan = buildDouyinGraphicReplyPlan(VideoData.data.aweme_detail as Record<string, any>, parsedPost)
@@ -599,20 +622,22 @@ export class DouYin extends Base {
             VideoData.data.aweme_detail.aweme_id ? `douyin_${VideoData.data.aweme_detail.aweme_id}` : 'douyin_graphic'
           )
           imagenum = graphicPlan.baseImages.length
-          await this.sendGraphicBaseImages(graphicPlan, g_title)
-          await this.sendGraphicBgm(
-            data.aweme_id,
-            g_title,
-            graphicPlan.bgmUrl || resolveDouyinMusicUrl(VideoData.data.aweme_detail.music),
-            graphicPlan.bgmBackupUrls
-          )
-          await this.sendGraphicDerivedArtifacts(
-            data.aweme_id,
-            g_title,
-            graphicPlan.liveItems,
-            graphicPlan.bgmUrl,
-            graphicPlan.bgmBackupUrls
-          )
+          if (nonVideoMedia) {
+            await this.sendGraphicBaseImages(graphicPlan, g_title)
+            await this.sendGraphicBgm(
+              data.aweme_id,
+              g_title,
+              graphicPlan.bgmUrl || resolveDouyinMusicUrl(VideoData.data.aweme_detail.music),
+              graphicPlan.bgmBackupUrls
+            )
+            await this.sendGraphicDerivedArtifacts(
+              data.aweme_id,
+              g_title,
+              graphicPlan.liveItems,
+              graphicPlan.bgmUrl,
+              graphicPlan.bgmBackupUrls
+            )
+          }
         }
 
         /** 视频 */
@@ -673,15 +698,15 @@ export class DouYin extends Base {
 
         const awemeDetail = VideoData.data.aweme_detail as Record<string, any>
         const longTitleText = resolveDouyinWorkDisplayText(awemeDetail, parsedPost.title)
-        const shouldSendLongTitleFullText = Config.douyin.longTitleFullText &&
+        const shouldSendLongTitleFullText = !isArticle && policy.longTitleFullText &&
           shouldUseDouyinLongTextCard(
             awemeDetail,
             longTitleText,
-            Config.douyin.longTitleFullTextThreshold
+            policy.longTitleFullTextThreshold
           )
 
         if (shouldSendLongTitleFullText) {
-          if (Config.douyin.videoInfoMode === 'text') {
+          if (policy.infoMode === 'text') {
             await this.e.reply(longTitleText)
           } else {
             const longTextCard = await Render(this.e, 'douyin/long-text-work', await resolveDouyinLongTextWorkData(
@@ -695,13 +720,13 @@ export class DouYin extends Base {
             await replyRenderedImages(this.e, longTextCard)
           }
         } else if (sendContent.includes('info') && !isArticle) {
-          if (Config.douyin.videoInfoMode === 'text') {
-            const cover = Config.douyin.displayContent.includes('cover')
+          if (policy.infoMode === 'text') {
+            const cover = policy.displayContent.includes('cover')
               ? await resolveDouyinImageForRender(getWorkCoverCandidates(getWorkTypeInfo(awemeDetail), awemeDetail), { output: 'onebot' })
               : undefined
             const coverUrl = cover && !cover.startsWith('base64://') ? await processImageUrl(cover, VideoData.data.aweme_detail.desc) : cover
             const { digg_count, share_count, collect_count, comment_count, recommend_count } = VideoData.data.aweme_detail.statistics
-            const replyContent = buildParsedPostTextModeReply(parsedPost, Config.douyin.displayContent, {
+            const replyContent = buildParsedPostTextModeReply(parsedPost, policy.displayContent, {
               coverUrl,
               statsText: formatVideoStats(digg_count, share_count, collect_count, comment_count, recommend_count)
             })
@@ -841,7 +866,7 @@ export class DouYin extends Base {
         }
 
         /** 发送视频 */
-        if (sendvideofile && isVideo && !isArticle && sendContent.includes('video')) {
+        if (sendvideofile && isVideo && policies.video.sendContent.includes('video')) {
           // 获取弹幕数据（如果开启弹幕烧录）
           let danmakuList: DouyinDanmakuElem[] = []
           if ((this.forceBurnDanmaku || Config.douyin.burnDanmaku) && video) {
@@ -929,8 +954,6 @@ export class DouYin extends Base {
       }
 
       case 'user_dynamic': {
-        if (!sendContent.includes('info')) return true
-
         const rawData = await this.amagi.douyin.fetcher.fetchUserVideoList({
           sec_uid: data.sec_uid,
           typeMode: 'strict'
@@ -992,6 +1015,7 @@ export class DouYin extends Base {
 
         await replyRenderedImages(this.e, img)
 
+        if (this.getDiagnosticReplyOptions()) return true
         logger.debug(`等待用户选择视频，开始计时，${timeoutSeconds}秒后终止等待...`)
         const context = await karin.ctx(this.e, { 
           throwOnTimeout: false, 
@@ -1041,17 +1065,13 @@ export class DouYin extends Base {
         return true
       }
       case 'music_work': {
-        const needsInfo = sendContent.includes('info')
-        const needsVideo = sendContent.includes('video')
-        if (!needsInfo && !needsVideo) return true
-
         const MusicData = await this.amagi.douyin.fetcher.fetchMusicInfo({
           music_id: data.music_id,
           typeMode: 'strict'
         })
         const music = MusicData.data.music_info
         const musicUrl = music.play_url?.uri
-        if (needsInfo) {
+        if (nonVideoInfo) {
           let user: DyUserInfo['user'] | undefined
           const secUid = music.sec_uid?.trim()
           if (secUid) {
@@ -1091,7 +1111,7 @@ export class DouYin extends Base {
           })
           await replyRenderedImages(this.e, img)
         }
-        if (!needsVideo) return true
+        if (!nonVideoMedia) return true
         if (!musicUrl) {
           await this.e.reply('解析错误！该音乐抖音未提供下载链接，无法下载', { reply: true })
           return true
@@ -1109,10 +1129,6 @@ export class DouYin extends Base {
         return true
       }
       case 'live_room_detail': {
-        const needsInfoContent = sendContent.includes('info')
-        const needsVideoContent = sendContent.includes('video')
-        if (!needsInfoContent && !needsVideoContent) return true
-
         const directRoomId = typeof data.room_id === 'string' ? data.room_id.trim() : ''
         const isWebcastReflow = data.source === 'webcast_reflow'
         let user: any
@@ -1217,7 +1233,7 @@ export class DouYin extends Base {
           ? roomViewerDisplay
           : Count(Number(roomViewerDisplay))
 
-        if (needsInfoContent) {
+        if (nonVideoInfo) {
           const img = await Render(this.e, 'douyin/live', {
             image_url: await resolveDouyinImageForRender(liveItem.cover?.url_list ?? []) ?? '',
             text: liveItem.title,
@@ -1253,7 +1269,7 @@ export class DouYin extends Base {
           })
           await replyRenderedImages(this.e, img)
         }
-        if (needsVideoContent) {
+        if (nonVideoMedia) {
           const durationSeconds = normalizeDouyinLiveRecordSeconds(Config.douyin.liveRecordSeconds)
           const liveQuality = normalizeDouyinLiveQuality(Config.douyin.liveQuality)
           const recordHeaders = buildDouyinLiveRecordHeaders({

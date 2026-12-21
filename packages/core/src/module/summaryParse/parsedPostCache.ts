@@ -135,6 +135,7 @@ const normalizeCacheIdentityPayload = async (
       if (idData.type === 'mix_work' || isRealtimeIdData(idData)) return null
       return {
         platform: link.platform,
+        ...(idData.type === 'one_work' ? { workVersion: 2 } : {}),
         idData: normalizeStructuredValue({
           type: idData.type,
           aweme_id: idData.aweme_id ?? null,

@@ -111,6 +111,7 @@ vi.mock('@/module/utils/Config', () => ({
     },
     douyin: {
       sendContent: ['info', 'comment', 'video'],
+      nonVideo: { sendContent: ['info', 'media'] },
       plainTitleReply: {
         switch: true,
         types: ['video', 'image', 'article', 'live']
@@ -313,6 +314,34 @@ describe('diagnostic parse-by-url', () => {
     expect(result.cache.parsedPostHit).toBe(true)
   })
 
+  it.each([
+    { subtype: 'article', nonVideo: ['info', 'media'], outputs: ['info', 'media'], downloads: false },
+    { subtype: 'image', nonVideo: [], outputs: [], downloads: false },
+    { subtype: 'image', nonVideo: ['media'], outputs: ['media'], downloads: true },
+    { subtype: 'video', nonVideo: ['comment'], outputs: ['video'], downloads: true }
+  ] as const)('plans Douyin $subtype outputs from its own policy: $outputs', async ({ subtype, nonVideo, outputs, downloads }) => {
+    const { Config } = await import('@/module/utils/Config')
+    const videoSendContent = Config.douyin.sendContent
+    const nonVideoSendContent = Config.douyin.nonVideo.sendContent
+    Config.douyin.sendContent = ['video']
+    Config.douyin.nonVideo.sendContent = [...nonVideo]
+    try {
+      state.getDouyinID.mockResolvedValue({ type: 'one_work', aweme_id: '123' })
+      const primaryVideo = subtype === 'image' && downloads ? { url: 'https://example.com/live-photo.mp4' } : undefined
+      state.resolveParsedPostWithCache.mockResolvedValue({
+        cacheHit: false,
+        parsedPost: createParsedPost({ subtype, primaryVideo, videos: primaryVideo ? [primaryVideo] : [] })
+      })
+      const result = await runDiagnosticParseByUrl('douyin', { input: 'https://v.douyin.com/Br9x2Q4WNfQ/' })
+      expect(result.replySummary.contentType).toBe(subtype)
+      expect(result.replySummary.plannedOutputs).toEqual(['plain-title', ...outputs])
+      expect(result.replySummary.fullHandlerDownloadsMedia).toBe(downloads)
+    } finally {
+      Config.douyin.sendContent = videoSendContent
+      Config.douyin.nonVideo.sendContent = nonVideoSendContent
+    }
+  })
+
   it('normalizes bilibili BV token inputs into shareable urls before parsing', async () => {
     state.getBilibiliID.mockResolvedValue({
       type: 'one_video',
@@ -379,6 +408,9 @@ describe('diagnostic parse-by-url', () => {
     })
 
     expect(state.ensureFreshCookie).not.toHaveBeenCalled()
+    expect(state.douyinHandler.mock.calls[0][0].__kkkDiagnosticOptions).toEqual({
+      parseTip: false, sendContent: ['video'], nonVideoSendContent: ['info', 'media']
+    })
     expect(result.idData).toMatchObject({
       type: 'one_work',
       aweme_id: '7655935692011496546',

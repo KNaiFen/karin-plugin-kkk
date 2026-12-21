@@ -4,11 +4,22 @@ switch: true
 # 免签匿名解析抖音分享口令，需同时开启抖音解析
 shareCommandParse: false
 
-# 解析时发送的内容，可选值：'info'(视频信息)、'comment'(评论图片)、'video'(视频文件/直播片段)
+# 视频作品发送的内容：'info'(视频信息)、'comment'(评论)、'video'(视频文件)
 sendContent:
   - info
   - comment
   - video
+
+# 图文、文章、主页、合集、音乐及直播的独立设置
+nonVideo:
+  # 'info'：图文信息、文章正文及其他卡片；'media'：图文媒体、音乐语音、直播片段及合集选集；'comment'：图文和文章评论
+  sendContent: ['info', 'media']
+  # 图文信息和文章正文的返回形式：'image' 或 'text'，下列显示字段仅在文本模式生效
+  infoMode: 'image'
+  displayContent: ['cover', 'title', 'author', 'stats']
+  # 仅图文作品标题超过阈值（1-10000）时独立发送全文
+  longTitleFullText: false
+  longTitleFullTextThreshold: 25
 
 # 解析抖音图集或图文时是否以语音消息发送背景音乐，不影响 Live Photo 合成视频的配乐
 sendGraphicBgm: true
@@ -36,7 +47,7 @@ commentImageCollection: true
 # - 'independent': 独立模式，每张图 BGM 从头开始
 liveImageMergeMode: continuous
 
-# 直播片段录制时长（秒），仅在 sendContent 包含 'video' 且直播中时生效
+# 直播片段录制时长（秒），仅在 nonVideo.sendContent 包含 'media' 且直播中时生效
 liveRecordSeconds: 10
 
 # 直播拉流清晰度，auto 会优先选择最高可用清晰度
@@ -58,7 +69,7 @@ loginPerm: master
 # - 'image'(图片模式)
 videoInfoMode: 'image'
 
-# 非文章、非直播作品标题超过配置阈值时，独立发送完整标题；图片模式渲染全文卡，文本模式直接发送全文
+# 视频作品标题超过配置阈值时，独立发送完整标题；图片模式渲染全文卡，文本模式直接发送全文
 longTitleFullText: false
 
 # 主动解析触发长标题全文输出的字素数阈值，标题长度必须大于该值；范围 1-10000

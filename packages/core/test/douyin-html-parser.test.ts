@@ -7,6 +7,19 @@ import {
 } from '../src/platform/douyin/html'
 
 describe('Douyin HTML parser', () => {
+  it('falls through to pace when router data has no item despite a known aweme ID', () => {
+    const awemeId = 'pace-001'
+    const router = { loaderData: { 'note_(id)/page': { videoInfoRes: { item_list: [] } } } }
+    const pace = '7:null,' + JSON.stringify({
+      awemeId, aweme: { detail: { desc: '备用图文' } }
+    })
+    const html = '<script>window._ROUTER_DATA = ' + JSON.stringify(router) + '</script>' +
+      '<script>self.__pace_f.push([1,' + JSON.stringify(pace) + '])</script>'
+
+    expect(parseDouyinHtmlWork(html, { awemeId })).toMatchObject({
+      awemeId, subtype: 'image', title: '备用图文', raw: { source: 'pace' }
+    })
+  })
   it('parses router video pages', () => {
     const routerData = {
       loaderData: {
