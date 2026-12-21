@@ -114,29 +114,52 @@ const baseConfig = {
   },
   douyin: {
     switch: true,
-    sendContent: ['video'],
+    shareCommandParse: false,
     plainTitleReply: {
       switch: true,
       types: ['video', 'image', 'article', 'live']
     },
-    numcomment: 5,
-    subCommentLimit: 5,
-    commentImageCollection: true,
-    liveImageMergeMode: 'continuous',
-    liveRecordSeconds: 10,
-    liveQuality: 'auto',
-    videoQuality: '4k',
-    maxAutoVideoSize: 50,
-    videoInfoMode: 'image',
-    displayContent: ['cover', 'title', 'author', 'stats'],
-    longTitleFullTextThreshold: 25,
-    burnDanmaku: false,
-    danmakuArea: 0.5,
-    danmakuFontSize: 'medium',
-    danmakuOpacity: 0.8,
-    verticalMode: 'off',
-    videoCodec: 'h265',
     loginPerm: 'master',
+    video: {
+      sendContent: ['video'],
+      infoMode: 'image',
+      textFields: ['cover', 'title', 'author', 'stats'],
+      longTitleFullText: false,
+      longTitleThreshold: 25,
+      quality: '4k',
+      maxAutoSize: 50,
+      danmaku: {
+        burn: false,
+        area: 0.5,
+        fontSize: 'medium',
+        opacity: 70,
+        verticalMode: 'off',
+        codec: 'h265'
+      }
+    },
+    gallery: {
+      sendContent: ['info', 'images'],
+      infoMode: 'image',
+      textFields: ['cover', 'title', 'author', 'stats'],
+      longTitleFullText: false,
+      longTitleThreshold: 25,
+      liveImageMergeMode: 'continuous'
+    },
+    article: {
+      sendContent: ['content', 'images'],
+      infoMode: 'image',
+      textFields: ['cover', 'title', 'author', 'stats']
+    },
+    live: {
+      sendContent: ['info'],
+      quality: 'auto',
+      recordSeconds: 10
+    },
+    mix: { mode: 'select' },
+    music: { sendContent: ['info', 'audio'] },
+    user: { enable: true },
+    textForward: { maxImages: 3, maxChars: 300 },
+    comment: { limit: 5, subLimit: 5, collectImages: true },
     push: {
       switch: true,
       permission: 'master',

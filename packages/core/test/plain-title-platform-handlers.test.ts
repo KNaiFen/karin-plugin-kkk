@@ -148,28 +148,46 @@ const state = vi.hoisted(() => {
       danmakuOpacity: 0.8
     },
     douyin: {
-      sendContent: ['video'],
-      nonVideo: {
-        sendContent: ['media'],
+      video: {
+        sendContent: ['video'],
         infoMode: 'image',
-        displayContent: ['title', 'author', 'stats'],
+        textFields: ['title', 'author', 'stats'],
         longTitleFullText: false,
-        longTitleFullTextThreshold: 25
+        longTitleThreshold: 25,
+        quality: 'adapt',
+        maxAutoSize: 100,
+        danmaku: {
+          burn: false,
+          area: 0.5,
+          fontSize: 'medium',
+          opacity: 70,
+          verticalMode: 'off',
+          codec: 'h264'
+        }
       },
-      videoInfoMode: 'image',
-      longTitleFullText: false,
-      longTitleFullTextThreshold: 25,
-      displayContent: ['title', 'author', 'stats'],
-      videoQuality: 'adapt',
-      maxAutoVideoSize: 100,
-      liveRecordSeconds: 10,
-      liveQuality: 'FULL_HD1',
-      burnDanmaku: false,
-      videoCodec: 'h264',
-      danmakuArea: 0,
-      verticalMode: false,
-      danmakuFontSize: 24,
-      danmakuOpacity: 0.8
+      gallery: {
+        sendContent: ['images'],
+        infoMode: 'image',
+        textFields: ['title', 'author', 'stats'],
+        longTitleFullText: false,
+        longTitleThreshold: 25,
+        liveImageMergeMode: 'continuous'
+      },
+      article: {
+        sendContent: ['content'],
+        infoMode: 'image',
+        textFields: ['title', 'author', 'stats']
+      },
+      live: {
+        sendContent: ['record'],
+        quality: 'FULL_HD1',
+        recordSeconds: 10
+      },
+      mix: { mode: 'select' },
+      music: { sendContent: ['info', 'audio'] },
+      user: { enable: true },
+      textForward: { maxImages: 3, maxChars: 300 },
+      comment: { limit: 5, subLimit: 5, collectImages: true }
     },
     xiaohongshu: {
       sendContent: ['video'],
@@ -721,18 +739,43 @@ describe('plain title replies in platform video handlers', () => {
     state.config.bilibili.realCommentCount = false
     state.config.bilibili.sendContent = ['video']
     state.config.bilibili.sendDynamicInfoCard = true
-    state.config.douyin.sendContent = ['video']
-    state.config.douyin.videoInfoMode = 'image'
-    state.config.douyin.longTitleFullText = false
-    state.config.douyin.longTitleFullTextThreshold = 25
-    state.config.douyin.displayContent = ['title', 'author', 'stats']
-    state.config.douyin.nonVideo = {
-      sendContent: ['media'],
+    state.config.douyin.video = {
+      sendContent: ['video'],
       infoMode: 'image',
-      displayContent: ['title', 'author', 'stats'],
+      textFields: ['title', 'author', 'stats'],
       longTitleFullText: false,
-      longTitleFullTextThreshold: 25
+      longTitleThreshold: 25,
+      quality: 'adapt',
+      maxAutoSize: 100,
+      danmaku: {
+        burn: false,
+        area: 0.5,
+        fontSize: 'medium',
+        opacity: 70,
+        verticalMode: 'off',
+        codec: 'h264'
+      }
     }
+    state.config.douyin.gallery = {
+      sendContent: ['images'],
+      infoMode: 'image',
+      textFields: ['title', 'author', 'stats'],
+      longTitleFullText: false,
+      longTitleThreshold: 25,
+      liveImageMergeMode: 'continuous'
+    }
+    state.config.douyin.article = {
+      sendContent: ['content'],
+      infoMode: 'image',
+      textFields: ['title', 'author', 'stats']
+    }
+    state.config.douyin.live = {
+      sendContent: ['record'],
+      quality: 'FULL_HD1',
+      recordSeconds: 10
+    }
+    state.config.douyin.textForward = { maxImages: 3, maxChars: 300 }
+    state.config.douyin.comment = { limit: 5, subLimit: 5, collectImages: true }
     state.buildGoogleMotionPhoto.mockResolvedValue(false)
     state.loopVideoWithTransition.mockResolvedValue({ success: true })
     state.downloadFile.mockResolvedValue({ filepath: '/tmp/file', totalBytes: 1024 })
@@ -806,7 +849,7 @@ describe('plain title replies in platform video handlers', () => {
     state.selectBilibiliLiveStream.mockReturnValue({ url: 'https://example.com/live.flv', currentQn: 10000 })
     state.selectDouyinLiveStream.mockReturnValue({ url: 'https://example.com/live.flv', quality: 'FULL_HD1' })
     state.config.bilibili.sendContent = ['video']
-    state.config.douyin.sendContent = ['video']
+    state.config.douyin.video.sendContent = ['video']
     state.config.xiaohongshu.sendContent = ['video']
   })
 
@@ -832,7 +875,7 @@ describe('plain title replies in platform video handlers', () => {
         : new DouYin(event, { type: 'live_room_detail' }, {
           plainVideoTitle: createContext(true, '抖音')
         }).DouyinHandler({ type: 'live_room_detail', room_id: '717267717594' })
-      const output = platform === 'douyin' ? state.config.douyin.nonVideo : state.config.bilibili
+      const output = platform === 'douyin' ? state.config.douyin.live : state.config.bilibili
       output.sendContent = []
       await parse()
       expect(reply).not.toHaveBeenCalled()
@@ -917,8 +960,9 @@ describe('plain title replies in platform video handlers', () => {
       )
     })
 
-    it('does not render Douyin live info card when only non-video media is enabled', async () => {
-      state.config.douyin.sendContent = ['info']
+    it('does not render Douyin live info card when only live record is enabled', async () => {
+      state.config.douyin.video.sendContent = ['info']
+      state.config.douyin.live.sendContent = ['record']
       const event = { messageId: 'msg-1', reply: vi.fn() } as any
 
       await new DouYin(event, { type: 'live_room_detail', room_id: '717267717594' } as any, {
@@ -933,9 +977,9 @@ describe('plain title replies in platform video handlers', () => {
       expect(state.recordDouyinLiveStream).toHaveBeenCalled()
     })
 
-    it('renders Douyin live info card when info content is enabled', async () => {
-      state.config.douyin.sendContent = []
-      state.config.douyin.nonVideo.sendContent = ['info', 'media']
+    it('renders Douyin live info card when live info content is enabled', async () => {
+      state.config.douyin.video.sendContent = []
+      state.config.douyin.live.sendContent = ['info', 'record']
       const event = { messageId: 'msg-1', reply: vi.fn() } as any
 
       await new DouYin(event, { type: 'live_room_detail', room_id: '717267717594' } as any, {
@@ -1004,11 +1048,9 @@ describe('plain title replies in platform video handlers', () => {
     } else expect(getVideo).not.toHaveBeenCalled()
   })
 
-  it.each(['no-info', 'empty-display'] as const)('suppresses Douyin article output (%s)', async mode => {
-    state.config.douyin.sendContent = ['info', 'video']
-    state.config.douyin.nonVideo.sendContent = mode === 'no-info' ? [] : ['info']
-    state.config.douyin.nonVideo.infoMode = mode === 'no-info' ? 'image' : 'text'
-    state.config.douyin.nonVideo.displayContent = []
+  it('suppresses Douyin article output when article sendContent is empty', async () => {
+    state.config.douyin.video.sendContent = ['info', 'video']
+    state.config.douyin.article.sendContent = []
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       aweme_id: 'article-silent',
       aweme_type: 163,
@@ -1038,8 +1080,8 @@ describe('plain title replies in platform video handlers', () => {
 
   it('renders long Douyin video text as a paragraph card and still downloads the video', async () => {
     const longTitle = `妈妈说其实当时我出生的时候爷爷不高兴因为我是个女孩。${'后来才知道这份记忆一直留在家里。'.repeat(3)}`
-    state.config.douyin.sendContent = ['info', 'video']
-    state.config.douyin.longTitleFullText = true
+    state.config.douyin.video.sendContent = ['info', 'video']
+    state.config.douyin.video.longTitleFullText = true
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       desc: longTitle,
       preview_title: longTitle,
@@ -1100,10 +1142,10 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it('renders a long title card when video info is disabled', async () => {
-    state.config.douyin.nonVideo.infoMode = 'text'
-    state.config.douyin.nonVideo.sendContent = ['info', 'comment']
+    state.config.douyin.gallery.infoMode = 'text'
+    state.config.douyin.gallery.sendContent = ['info', 'comment']
     const longTitle = '没有启用视频信息时，这段超过二十五个字的抖音标题也应该独立渲染全文卡片。'
-    state.config.douyin.longTitleFullText = true
+    state.config.douyin.video.longTitleFullText = true
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       desc: longTitle,
       preview_title: longTitle
@@ -1124,9 +1166,9 @@ describe('plain title replies in platform video handlers', () => {
 
   it('keeps titles below a raised custom threshold on the existing info card', async () => {
     const title = '字'.repeat(30)
-    state.config.douyin.sendContent = ['info']
-    state.config.douyin.longTitleFullText = true
-    state.config.douyin.longTitleFullTextThreshold = 40
+    state.config.douyin.video.sendContent = ['info']
+    state.config.douyin.video.longTitleFullText = true
+    state.config.douyin.video.longTitleThreshold = 40
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       desc: title,
       preview_title: title
@@ -1151,8 +1193,8 @@ describe('plain title replies in platform video handlers', () => {
 
   it('renders titles above a lowered custom threshold without video info enabled', async () => {
     const title = '跟我回去吧 小师弟#师妹 #古风 #剑修'
-    state.config.douyin.longTitleFullText = true
-    state.config.douyin.longTitleFullTextThreshold = 10
+    state.config.douyin.video.longTitleFullText = true
+    state.config.douyin.video.longTitleThreshold = 10
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       desc: title,
       preview_title: title
@@ -1172,7 +1214,7 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it('keeps short Douyin video titles on the existing info card', async () => {
-    state.config.douyin.sendContent = ['info']
+    state.config.douyin.video.sendContent = ['info']
     const event = { messageId: 'msg-short-video', reply: vi.fn() } as any
 
     await new DouYin(event, { type: 'one_work', aweme_id: '123' } as any, {
@@ -1193,7 +1235,7 @@ describe('plain title replies in platform video handlers', () => {
 
   it('keeps long titles on the existing info card when the full text switch is disabled', async () => {
     const longTitle = '完整标题开关关闭时，这段超过二十五个字的抖音作品仍然应走原有的视频信息卡。'
-    state.config.douyin.sendContent = ['info']
+    state.config.douyin.video.sendContent = ['info']
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       desc: longTitle,
       preview_title: longTitle
@@ -1219,7 +1261,7 @@ describe('plain title replies in platform video handlers', () => {
 
   it('does not request a profile for the reproduced 20-grapheme title when video info is disabled', async () => {
     const shortTitle = '跟我回去吧 小师弟#师妹 #古风 #剑修'
-    state.config.douyin.longTitleFullText = true
+    state.config.douyin.video.longTitleFullText = true
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       desc: shortTitle,
       preview_title: shortTitle
@@ -1240,9 +1282,9 @@ describe('plain title replies in platform video handlers', () => {
 
   it('keeps long Douyin titles in the configured text info mode when the full text switch is disabled', async () => {
     const longTitle = '文本模式下这段超过二十五个字的抖音作品标题仍然应该沿用现有文本输出配置'
-    state.config.douyin.sendContent = ['info']
-    state.config.douyin.videoInfoMode = 'text'
-    state.config.douyin.displayContent = ['title', 'author', 'stats']
+    state.config.douyin.video.sendContent = ['info']
+    state.config.douyin.video.infoMode = 'text'
+    state.config.douyin.video.textFields = ['title', 'author', 'stats']
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       desc: longTitle,
       preview_title: longTitle
@@ -1268,8 +1310,8 @@ describe('plain title replies in platform video handlers', () => {
 
   it('sends the complete long title directly in text mode without rendering or fetching a profile', async () => {
     const longTitle = '第一行是超过阈值的完整抖音标题内容，不能被文本模式压缩。\n第二行也必须原样保留。'
-    state.config.douyin.longTitleFullText = true
-    state.config.douyin.videoInfoMode = 'text'
+    state.config.douyin.video.longTitleFullText = true
+    state.config.douyin.video.infoMode = 'text'
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       desc: longTitle,
       preview_title: longTitle
@@ -1431,7 +1473,7 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it('跳过坏 HEIC，向 OneBot 发送 JPEG 且不把 data URL 交给图片下载器', async () => {
-    state.config.douyin.nonVideo.sendContent = ['media']
+    state.config.douyin.gallery.sendContent = ['images']
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       aweme_type: 68,
       images: [
@@ -1527,8 +1569,8 @@ describe('plain title replies in platform video handlers', () => {
     const longLivePhotoText = '这是一条超过二十五个字的抖音实况图说明，用来确认卡片切换后派生的实况照片仍然完整发送'
     state.config.app.livePhotoMode = 'livephoto_only'
     state.config.app.livePhotoTip = tip
-    state.config.douyin.nonVideo.sendContent = ['media']
-    state.config.douyin.nonVideo.longTitleFullText = true
+    state.config.douyin.gallery.sendContent = ['images']
+    state.config.douyin.gallery.longTitleFullText = true
     state.buildGoogleMotionPhoto.mockResolvedValueOnce(true)
     const event = {
       messageId: 'msg-1',
@@ -1600,8 +1642,8 @@ describe('plain title replies in platform video handlers', () => {
 
   it('uses the long text card for HTML-first notes without losing original images or bgm', async () => {
     const longGraphicText = '妈妈说其实当时我出生的时候爷爷不高兴因为我是个女孩。\n后来我才明白，她讲的是一段很长、也很真实的家庭记忆。'
-    state.config.douyin.nonVideo.sendContent = ['media', 'info']
-    state.config.douyin.nonVideo.longTitleFullText = true
+    state.config.douyin.gallery.sendContent = ['images', 'info', 'bgm']
+    state.config.douyin.gallery.longTitleFullText = true
     const tempDir = fs.mkdtempSync(join(tmpdir(), 'douyin-note-static-bgm-'))
     onTestFinished(() => fs.rmSync(tempDir, { recursive: true, force: true }))
     const audioPath = join(tempDir, 'audio.mp3')
@@ -1747,10 +1789,10 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it('replies Douyin article works with article render card in image mode', async () => {
-    state.config.douyin.sendContent = ['video']
-    state.config.douyin.videoInfoMode = 'text'
-    state.config.douyin.longTitleFullText = true
-    state.config.douyin.nonVideo.sendContent = ['info']
+    state.config.douyin.video.sendContent = ['video']
+    state.config.douyin.video.infoMode = 'text'
+    state.config.douyin.video.longTitleFullText = true
+    state.config.douyin.article.sendContent = ['content']
     state.render.mockResolvedValue(['rendered-article-card'])
     const event = {
       messageId: 'msg-article-1',
@@ -1826,7 +1868,7 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it('passes normalized markdown to Douyin article render cards for html-first article payloads', async () => {
-    state.config.douyin.nonVideo.sendContent = ['info']
+    state.config.douyin.article.sendContent = ['content']
     state.render.mockResolvedValue(['rendered-article-card'])
     const rawMarkdown = '# 一级标题\n\n第一段正文\n\n第二段正文\n\n![配图](https://example.com/article-md-image.jpg width=1080 height=1440)'
     const rawArticleContent = JSON.stringify({
@@ -1895,7 +1937,7 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it('falls back to article head poster when rendering Douyin article cards', async () => {
-    state.config.douyin.nonVideo.sendContent = ['info']
+    state.config.douyin.article.sendContent = ['content']
     state.render.mockResolvedValue(['rendered-article-head-poster-card'])
     const event = {
       messageId: 'msg-article-2',
@@ -1974,8 +2016,8 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it('replies Douyin article works with text content in text mode and always includes body text', async () => {
-    state.config.douyin.nonVideo.sendContent = ['info']
-    state.config.douyin.nonVideo.infoMode = 'text'
+    state.config.douyin.article.sendContent = ['content']
+    state.config.douyin.article.infoMode = 'text'
     const event = {
       messageId: 'msg-article-3',
       reply: vi.fn(async () => ({ messageId: 'reply-article-3' })),
@@ -2055,9 +2097,9 @@ describe('plain title replies in platform video handlers', () => {
     expect(textPayload).toContain('点赞')
   })
 
-  it('still sends a standalone bgm record for Douyin live-photo notes before any derived artifacts', async () => {
-    state.config.douyin.sendContent = []
-    state.config.douyin.nonVideo.sendContent = ['media']
+  it('still sends a standalone bgm record for Douyin live-photo notes when bgm is enabled', async () => {
+    state.config.douyin.video.sendContent = []
+    state.config.douyin.gallery.sendContent = ['images', 'bgm']
     state.config.app.livePhotoMode = 'livephoto_only'
     const tempDir = fs.mkdtempSync(join(tmpdir(), 'douyin-live-note-bgm-'))
     onTestFinished(() => fs.rmSync(tempDir, { recursive: true, force: true }))
@@ -2117,7 +2159,7 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it('starts Douyin video download before rendering comments when both are enabled', async () => {
-    state.config.douyin.sendContent = ['comment', 'video']
+    state.config.douyin.video.sendContent = ['comment', 'video']
     const order: string[] = []
     state.downloadVideo.mockImplementation(async () => {
       order.push('video')
@@ -2138,7 +2180,7 @@ describe('plain title replies in platform video handlers', () => {
 
   it('falls back to direct share urls in Douyin comment render when video uri is polluted by a cdn url', async () => {
     const noteVideoUrl = 'https://sf11-cdn-tos.douyinstatic.com/obj/tos-cn-ve-2774/test-video?is_ssr=1&temp=1'
-    state.config.douyin.sendContent = ['comment']
+    state.config.douyin.video.sendContent = ['comment']
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       share_url: 'https://www.douyin.com/note/123',
       video: {
@@ -2176,7 +2218,8 @@ describe('plain title replies in platform video handlers', () => {
   })
 
   it.each([[68, 'note'], [163, 'article']] as const)('使用抖音非视频评论二维码的规范 %s / %s 链接', async (workType, route) => {
-    state.config.douyin.nonVideo.sendContent = ['comment']
+    state.config.douyin.gallery.sendContent = ['comment']
+    state.config.douyin.article.sendContent = ['comment']
     const awemeId = '7491234567890000001'
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       aweme_id: awemeId,
@@ -2200,7 +2243,7 @@ describe('plain title replies in platform video handlers', () => {
   it('uses the unwrapped direct video url for Douyin note-video downloads', async () => {
     const directUrl = 'https://sf6-cdn-tos.douyinstatic.com/obj/tos-cn-ve-2774/oA1uoDVLXAUIrBiszAxMNjNQBCWmwvfELEYBi3'
     const wrappedUrl = `${'https://aweme.snssdk.com/aweme/v1/playwm/?video_id='}${directUrl}&ratio=720p&line=0`
-    state.config.douyin.sendContent = ['video']
+    state.config.douyin.video.sendContent = ['video']
     state.fetchDouyinOneWork.mockResolvedValueOnce(createDouyinOneWorkResult({
       share_url: 'https://www.douyin.com/note/123',
       video: {

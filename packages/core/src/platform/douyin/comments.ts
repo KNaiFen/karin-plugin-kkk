@@ -15,6 +15,7 @@ import type { DouyinCommentProps } from '@kkk/template-contracts'
 import { douyinFetcher } from '@/module/utils/amagiClient'
 import { Config } from '@/module/utils/Config'
 import { dedupeImageUrls } from '@/platform/imageDedupe'
+import { defaultDouyinComment } from '@/types/config/douyin'
 
 import { resolveDouyinImageForRender, toDouyinOneBotImage } from './image'
 
@@ -291,7 +292,7 @@ export const douyinComments = async (data: Result<DyWorkComments>, emojidata: an
       aweme_id,
       comment_id: cid,
       typeMode: 'strict',
-      number: Config.douyin.subCommentLimit
+      number: Config.douyin?.comment?.subLimit ?? defaultDouyinComment.subLimit
     })
 
     const replyComments: DouyinReplyCommentItem[] = []

@@ -127,30 +127,52 @@ const baseConfig = {
   },
   douyin: {
     switch: true,
-    sendContent: ['video'],
+    shareCommandParse: false,
     plainTitleReply: {
       switch: true,
       types: ['video', 'image', 'article', 'live']
     },
-    numcomment: 5,
-    subCommentLimit: 5,
-    commentImageCollection: true,
-    liveImageMergeMode: 'continuous',
-    liveRecordSeconds: 10,
-    liveQuality: 'auto',
-    videoQuality: '4k',
-    maxAutoVideoSize: 50,
-    videoInfoMode: 'image',
-    longTitleFullText: false,
-    longTitleFullTextThreshold: 25,
-    displayContent: ['cover', 'title', 'author', 'stats'],
-    burnDanmaku: false,
-    danmakuArea: 0.5,
-    danmakuFontSize: 'medium',
-    danmakuOpacity: 0.8,
-    verticalMode: 'off',
-    videoCodec: 'h265',
     loginPerm: 'master',
+    video: {
+      sendContent: ['video'],
+      infoMode: 'image',
+      textFields: ['cover', 'title', 'author', 'stats'],
+      longTitleFullText: false,
+      longTitleThreshold: 25,
+      quality: '4k',
+      maxAutoSize: 50,
+      danmaku: {
+        burn: false,
+        area: 0.5,
+        fontSize: 'medium',
+        opacity: 70,
+        verticalMode: 'off',
+        codec: 'h265'
+      }
+    },
+    gallery: {
+      sendContent: ['info', 'images'],
+      infoMode: 'image',
+      textFields: ['cover', 'title', 'author', 'stats'],
+      longTitleFullText: false,
+      longTitleThreshold: 25,
+      liveImageMergeMode: 'continuous'
+    },
+    article: {
+      sendContent: ['content', 'images'],
+      infoMode: 'image',
+      textFields: ['cover', 'title', 'author', 'stats']
+    },
+    live: {
+      sendContent: ['info'],
+      quality: 'auto',
+      recordSeconds: 10
+    },
+    mix: { mode: 'select' },
+    music: { sendContent: ['info', 'audio'] },
+    user: { enable: true },
+    textForward: { maxImages: 3, maxChars: 300 },
+    comment: { limit: 5, subLimit: 5, collectImages: true },
     push: {
       switch: false,
       permission: 'master',
@@ -285,33 +307,40 @@ describe('plain title reply settings', () => {
     }
   })
 
-  it('exposes the independent Douyin long title full text switch', () => {
+  it('exposes the independent Douyin video and gallery long title full text switches', () => {
     const keys = douyinConfigSchema.fields.map(field => 'key' in field ? field.key : '')
-    expect(keys).toContain('longTitleFullText')
-    expect(keys).toContain('longTitleFullTextThreshold')
+    expect(keys).toContain('video.longTitleFullText')
+    expect(keys).toContain('video.longTitleThreshold')
+    expect(keys).toContain('gallery.longTitleFullText')
+    expect(keys).toContain('gallery.longTitleThreshold')
 
     const page = DouyinWeb(baseConfig as any)
-    const switchComponent = findComponentByKey(page, 'douyin:longTitleFullText')
-    const thresholdComponent = findComponentByKey(page, 'longTitleFullTextThreshold')
-    expect(switchComponent?.defaultSelected).toBe(false)
-    expect(thresholdComponent).toMatchObject({
-      defaultValue: '25',
-      isDisabled: true,
-      rules: [{ min: 1, max: 10000 }]
-    })
+    for (const [switchKey, thresholdKey] of [
+      ['douyin:video:longTitleFullText', 'video:longTitleThreshold'],
+      ['douyin:gallery:longTitleFullText', 'gallery:longTitleThreshold']
+    ]) {
+      const switchComponent = findComponentByKey(page, switchKey)
+      const thresholdComponent = findComponentByKey(page, thresholdKey)
+      expect(switchComponent?.defaultSelected).toBe(false)
+      expect(thresholdComponent).toMatchObject({
+        defaultValue: '25',
+        isDisabled: true,
+        rules: [{ min: 1, max: 10000 }]
+      })
+    }
 
     const defaultConfig = fs.readFileSync(
       new URL('../config/default_config/douyin.yaml', import.meta.url),
       'utf8'
     )
-    expect(defaultConfig).toMatch(/^longTitleFullText: false$/m)
-    expect(defaultConfig).toMatch(/^longTitleFullTextThreshold: 25$/m)
+    expect(defaultConfig).toMatch(/^\s+longTitleFullText: false$/m)
+    expect(defaultConfig).toMatch(/^\s+longTitleThreshold: 25$/m)
   })
 
   it('keeps plain title reply switches enabled when video output is not selected', () => {
     const config = structuredClone(baseConfig)
     config.bilibili.sendContent = ['info']
-    config.douyin.sendContent = ['info']
+    config.douyin.video.sendContent = ['info']
     config.xiaohongshu.sendContent = ['image']
     config.heybox.sendContent = ['info']
     config.x.sendContent = ['info']

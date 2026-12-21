@@ -7,7 +7,7 @@ import { douyinComments } from '../src/platform/douyin/comments'
 
 const { fetchCommentReplies } = vi.hoisted(() => ({ fetchCommentReplies: vi.fn() }))
 vi.mock('@/module/utils/amagiClient', () => ({ douyinFetcher: { fetchCommentReplies } }))
-vi.mock('@/module/utils/Config', () => ({ Config: { douyin: { subCommentLimit: 30 } } }))
+vi.mock('@/module/utils/Config', () => ({ Config: { douyin: { comment: { subLimit: 30 } } } }))
 vi.mock('node-karin', () => ({ logger: { warn: vi.fn() } }))
 
 it('只有明确带视频的有效评论图片才在主评和回复中渲染实况角标', async () => {

@@ -110,8 +110,10 @@ vi.mock('@/module/utils/Config', () => ({
       parseTip: true
     },
     douyin: {
-      sendContent: ['info', 'comment', 'video'],
-      nonVideo: { sendContent: ['info', 'media'] },
+      video: { sendContent: ['info', 'comment', 'video'] },
+      gallery: { sendContent: ['info', 'images'] },
+      article: { sendContent: ['content', 'images'] },
+      live: { sendContent: ['info'] },
       plainTitleReply: {
         switch: true,
         types: ['video', 'image', 'article', 'live']
@@ -273,8 +275,8 @@ describe('diagnostic parse-by-url', () => {
 
   it('preserves an explicitly empty diagnostic sendContent selection', async () => {
     const { Config } = await import('@/module/utils/Config')
-    const original = Config.douyin.sendContent
-    Config.douyin.sendContent = []
+    const original = Config.douyin.video.sendContent
+    Config.douyin.video.sendContent = []
     try {
       state.getDouyinID.mockResolvedValue({ type: 'one_work', aweme_id: '123' })
       state.resolveParsedPostWithCache.mockResolvedValue({ cacheHit: false, parsedPost: createParsedPost() })
@@ -282,7 +284,7 @@ describe('diagnostic parse-by-url', () => {
       expect(result.replySummary.plannedOutputs).toEqual(['plain-title'])
       expect(result.replySummary.fullHandlerDownloadsMedia).toBe(false)
     } finally {
-      Config.douyin.sendContent = original
+      Config.douyin.video.sendContent = original
     }
   })
 
@@ -315,19 +317,29 @@ describe('diagnostic parse-by-url', () => {
   })
 
   it.each([
-    { subtype: 'article', nonVideo: ['info', 'media'], outputs: ['info', 'media'], downloads: false },
-    { subtype: 'image', nonVideo: [], outputs: [], downloads: false },
-    { subtype: 'image', nonVideo: ['media'], outputs: ['media'], downloads: true },
-    { subtype: 'video', nonVideo: ['comment'], outputs: ['video'], downloads: true }
-  ] as const)('plans Douyin $subtype outputs from its own policy: $outputs', async ({ subtype, nonVideo, outputs, downloads }) => {
+    { subtype: 'article', outputs: ['content', 'images'], downloads: false },
+    { subtype: 'image', outputs: [], downloads: false },
+    { subtype: 'image', outputs: ['images'], downloads: true },
+    { subtype: 'live', outputs: ['info'], downloads: false },
+    { subtype: 'live', outputs: ['info', 'record'], downloads: true },
+    { subtype: 'video', outputs: ['video'], downloads: true }
+  ] as const)('plans Douyin $subtype outputs from its own policy: $outputs', async ({ subtype, outputs, downloads }) => {
     const { Config } = await import('@/module/utils/Config')
-    const videoSendContent = Config.douyin.sendContent
-    const nonVideoSendContent = Config.douyin.nonVideo.sendContent
-    Config.douyin.sendContent = ['video']
-    Config.douyin.nonVideo.sendContent = [...nonVideo]
+    const prevVideo = Config.douyin.video.sendContent
+    const prevGallery = Config.douyin.gallery.sendContent
+    const prevArticle = Config.douyin.article.sendContent
+    const prevLive = Config.douyin.live.sendContent
+    Config.douyin.video.sendContent = ['video']
+    Config.douyin.gallery.sendContent = subtype === 'image' ? [...outputs] as any : []
+    Config.douyin.article.sendContent = subtype === 'article' ? [...outputs] as any : []
+    Config.douyin.live.sendContent = subtype === 'live' ? [...outputs] as any : []
     try {
       state.getDouyinID.mockResolvedValue({ type: 'one_work', aweme_id: '123' })
-      const primaryVideo = subtype === 'image' && downloads ? { url: 'https://example.com/live-photo.mp4' } : undefined
+      const primaryVideo = (subtype === 'image' || subtype === 'live') && downloads
+        ? { url: 'https://example.com/media.mp4' }
+        : subtype === 'video'
+          ? { url: 'https://example.com/video.mp4' }
+          : undefined
       state.resolveParsedPostWithCache.mockResolvedValue({
         cacheHit: false,
         parsedPost: createParsedPost({ subtype, primaryVideo, videos: primaryVideo ? [primaryVideo] : [] })
@@ -337,8 +349,10 @@ describe('diagnostic parse-by-url', () => {
       expect(result.replySummary.plannedOutputs).toEqual(['plain-title', ...outputs])
       expect(result.replySummary.fullHandlerDownloadsMedia).toBe(downloads)
     } finally {
-      Config.douyin.sendContent = videoSendContent
-      Config.douyin.nonVideo.sendContent = nonVideoSendContent
+      Config.douyin.video.sendContent = prevVideo
+      Config.douyin.gallery.sendContent = prevGallery
+      Config.douyin.article.sendContent = prevArticle
+      Config.douyin.live.sendContent = prevLive
     }
   })
 
@@ -409,7 +423,12 @@ describe('diagnostic parse-by-url', () => {
 
     expect(state.ensureFreshCookie).not.toHaveBeenCalled()
     expect(state.douyinHandler.mock.calls[0][0].__kkkDiagnosticOptions).toEqual({
-      parseTip: false, sendContent: ['video'], nonVideoSendContent: ['info', 'media']
+      parseTip: false,
+      videoSendContent: ['video'],
+      gallerySendContent: ['info', 'images'],
+      articleSendContent: ['content', 'images'],
+      liveSendContent: ['info'],
+      musicSendContent: ['info', 'audio']
     })
     expect(result.idData).toMatchObject({
       type: 'one_work',

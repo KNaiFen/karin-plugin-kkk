@@ -1460,7 +1460,6 @@ describe('config api update', () => {
   })
 
   it.each([
-    ['sendGraphicBgm', false], ['sendGraphicBgm', true],
     ['shareCommandParse', false], ['shareCommandParse', true]
   ])('accepts %s=%s in Douyin PUT and PATCH', async (key, value) => {
     const putRes = createResponse()
@@ -1483,21 +1482,21 @@ describe('config api update', () => {
     expect(state.modify).toHaveBeenCalledWith('douyin', key, value)
   })
 
-  it('rejects a string sendGraphicBgm in Douyin PUT and PATCH before persistence', async () => {
+  it('rejects a string user.enable in Douyin PUT and PATCH before persistence', async () => {
     const putRes = createResponse()
     await updateConfigModule({
       params: { module: 'douyin' },
-      body: { sendGraphicBgm: 'false' }
+      body: { user: { enable: 'false' } }
     } as Parameters<typeof updateConfigModule>[0], putRes as unknown as Parameters<typeof updateConfigModule>[1])
     const patchRes = createResponse()
     await patchConfigItem({
       params: { module: 'douyin' },
-      body: { key: 'sendGraphicBgm', value: 'false' }
+      body: { key: 'user.enable', value: 'false' }
     } as Parameters<typeof patchConfigItem>[0], patchRes as unknown as Parameters<typeof patchConfigItem>[1])
 
     for (const res of [putRes, patchRes]) {
       expect(res.statusCode).toBe(400)
-      expect(res.payload?.message).toContain('sendGraphicBgm')
+      expect(res.payload?.message).toContain('user.enable')
     }
     expect(state.modify).not.toHaveBeenCalled()
     expect(state.modifyPro).not.toHaveBeenCalled()
@@ -1620,34 +1619,49 @@ describe('config api update', () => {
   it('accepts douyin runtime paths returned by GET during PUT round trips', async () => {
     const douyin = {
       switch: true,
-      sendContent: ['info', 'comment', 'video'],
-      nonVideo: {
-        sendContent: ['info', 'media'],
-        infoMode: 'text',
-        displayContent: ['title'],
-        longTitleFullText: true,
-        longTitleFullTextThreshold: 31
-      },
+      shareCommandParse: false,
       plainTitleReply: { switch: true, types: ['video', 'image', 'article', 'live'] },
-      numcomment: 5,
-      subCommentLimit: 5,
-      commentImageCollection: true,
-      liveImageMergeMode: 'continuous',
-      liveRecordSeconds: 10,
-      liveQuality: 'auto',
-      videoQuality: '4k',
-      maxAutoVideoSize: 50,
       loginPerm: 'master',
-      videoInfoMode: 'image',
-      longTitleFullText: false,
-      longTitleFullTextThreshold: 40,
-      displayContent: ['cover', 'title', 'author', 'stats'],
-      burnDanmaku: false,
-      danmakuArea: 0.5,
-      danmakuFontSize: 'medium',
-      danmakuOpacity: 70,
-      verticalMode: 'off',
-      videoCodec: 'h265',
+      video: {
+        sendContent: ['info', 'video', 'comment'],
+        infoMode: 'image',
+        textFields: ['cover', 'title', 'author', 'stats'],
+        longTitleFullText: false,
+        longTitleThreshold: 40,
+        quality: '4k',
+        maxAutoSize: 50,
+        danmaku: {
+          burn: false,
+          area: 0.5,
+          fontSize: 'medium',
+          opacity: 70,
+          verticalMode: 'off',
+          codec: 'h265'
+        }
+      },
+      gallery: {
+        sendContent: ['info', 'images'],
+        infoMode: 'text',
+        textFields: ['title'],
+        longTitleFullText: true,
+        longTitleThreshold: 31,
+        liveImageMergeMode: 'continuous'
+      },
+      article: {
+        sendContent: ['content', 'images'],
+        infoMode: 'text',
+        textFields: ['cover', 'title']
+      },
+      live: {
+        sendContent: ['info'],
+        quality: 'auto',
+        recordSeconds: 10
+      },
+      mix: { mode: 'select' },
+      music: { sendContent: ['info', 'audio'] },
+      user: { enable: true },
+      textForward: { maxImages: 3, maxChars: 300 },
+      comment: { limit: 5, subLimit: 5, collectImages: true },
       push: {
         switch: true,
         permission: 'master',
@@ -1662,19 +1676,34 @@ describe('config api update', () => {
     state.allConfig.douyin = douyin as any
     const get = await configRequest(getConfigModule, 'douyin')
     expect(get.statusCode).toBe(200)
-    expect(get.payload.data.nonVideo).toEqual(douyin.nonVideo)
+    expect(get.payload.data.gallery).toEqual(douyin.gallery)
+    expect(get.payload.data.article).toEqual(douyin.article)
     const res = await configRequest(updateConfigModule, 'douyin', get.payload.data)
 
     expect(res.statusCode).toBe(200)
     expect(state.modifyPro).toHaveBeenCalledWith('douyin', douyin)
 
-    const empty = { sendContent: [], nonVideo: { sendContent: [], displayContent: [] } }
+    const empty = {
+      video: { sendContent: [], textFields: [] },
+      gallery: { sendContent: [], textFields: [] },
+      article: { sendContent: [], textFields: [] },
+      live: { sendContent: [] },
+      music: { sendContent: [] }
+    }
     expect((await configRequest(updateConfigModule, 'douyin', empty)).statusCode).toBe(200)
     expect(state.modifyPro).toHaveBeenLastCalledWith('douyin', empty)
 
     for (const [key, value] of [
-      ['nonVideo.sendContent', []], ['nonVideo.displayContent', []],
-      ['nonVideo.infoMode', 'image'], ['nonVideo.longTitleFullTextThreshold', 10000]
+      ['gallery.sendContent', []],
+      ['gallery.textFields', []],
+      ['gallery.infoMode', 'image'],
+      ['gallery.longTitleThreshold', 10000],
+      ['article.sendContent', ['content']],
+      ['article.infoMode', 'text'],
+      ['live.sendContent', ['info', 'record']],
+      ['mix.mode', 'poster'],
+      ['textForward.maxImages', 0],
+      ['textForward.maxChars', 500]
     ] as const) {
       expect((await configRequest(patchConfigItem, 'douyin', { key, value })).statusCode).toBe(200)
       expect(state.modify).toHaveBeenLastCalledWith('douyin', key, value)
@@ -1682,11 +1711,20 @@ describe('config api update', () => {
   })
 
   it.each([
-    ['sendContent', ['video']], ['infoMode', 'markdown'], ['displayContent', ['desc']], ['longTitleFullTextThreshold', 10001]
-  ])('rejects invalid Douyin nonVideo.%s on PUT and PATCH', async (field, value) => {
-    const key = 'nonVideo.' + field
+    ['gallery', 'sendContent', ['video']],
+    ['gallery', 'infoMode', 'markdown'],
+    ['gallery', 'textFields', ['desc']],
+    ['gallery', 'longTitleThreshold', 10001],
+    ['article', 'sendContent', ['video']],
+    ['article', 'infoMode', 'html'],
+    ['live', 'sendContent', ['media']],
+    ['mix', 'mode', 'all'],
+    ['textForward', 'maxImages', -1],
+    ['textForward', 'maxChars', 20001]
+  ])('rejects invalid Douyin %s.%s on PUT and PATCH', async (section, field, value) => {
+    const key = `${section}.${field}`
     for (const response of [
-      await configRequest(updateConfigModule, 'douyin', { nonVideo: { [field]: value } }),
+      await configRequest(updateConfigModule, 'douyin', { [section]: { [field]: value } }),
       await configRequest(patchConfigItem, 'douyin', { key, value })
     ]) {
       expect(response.statusCode).toBe(400)

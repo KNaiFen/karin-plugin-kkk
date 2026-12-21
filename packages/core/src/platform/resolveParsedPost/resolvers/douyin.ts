@@ -185,7 +185,7 @@ const resolveDouyinLiveParsedPost = async (
     getDouyinLiveFirstUrl(liveItem?.background?.url_list)
   const avatar = getDouyinLiveAvatarUrl(user, owner)
   const displayRoomId = webRid || roomId
-  const selectedStream = selectDouyinLiveStream(liveItem, Config.douyin?.liveQuality ?? 'auto')
+  const selectedStream = selectDouyinLiveStream(liveItem, Config.douyin?.live?.quality ?? 'auto')
   const primaryVideo = selectedStream?.url
     ? buildVideo(selectedStream.url, {
       title,
