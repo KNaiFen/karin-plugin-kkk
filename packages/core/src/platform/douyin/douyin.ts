@@ -27,6 +27,7 @@ import {
   replyPlainVideoTitle,
   replyRenderedImages,
   uploadFile } from '@/module/utils'
+import { runWithoutGuestCookieRecovery } from '@/module/utils/amagiClient'
 import { Config } from '@/module/utils/Config'
 import { EmojiReactionManager, getEmojiId } from '@/module/utils/EmojiReaction'
 import { startPaginatedEpisodeSelection } from '@/module/utils/EpisodeSelection'
@@ -474,6 +475,24 @@ export class DouYin extends Base {
     return article
   }
 
+  private async fetchOptionalUserProfile (secUid: unknown, label: string): Promise<DyUserInfo['user'] | undefined> {
+    const normalizedSecUid = typeof secUid === 'string' ? secUid.trim() : ''
+    if (!normalizedSecUid) return undefined
+
+    try {
+      const profile = await runWithoutGuestCookieRecovery(() => this.amagi.douyin.fetcher.fetchUserProfile({
+        sec_uid: normalizedSecUid,
+        typeMode: 'strict'
+      }))
+      const user = profile.success ? profile.data?.user : undefined
+      if (!user) logger.warn(`[Douyin] ${label}未返回账号资料，已降级继续`)
+      return user
+    } catch (error) {
+      logger.warn(`[Douyin] 获取${label}失败，已降级继续：${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+  }
+
   private getDiagnosticReplyOptions () {
     return (this.e as Message & { __kkkDiagnosticOptions?: DouyinDiagnosticReplyOptions }).__kkkDiagnosticOptions
   }
@@ -735,10 +754,10 @@ export class DouYin extends Base {
               await this.e.reply(replyContent)
             }
           } else {
-            const userProfile = await this.amagi.douyin.fetcher.fetchUserProfile({
-              sec_uid: VideoData.data.aweme_detail.author.sec_uid,
-              typeMode: 'strict'
-            })
+            const userProfile = await this.fetchOptionalUserProfile(
+              VideoData.data.aweme_detail.author?.sec_uid,
+              '作者账号资料'
+            )
 
             // 渲染为图片
             const videoInfoImg = await Render(this.e, 'douyin/videoInfo',
@@ -751,13 +770,13 @@ export class DouYin extends Base {
                   avatar: await resolveDouyinImageForRender(getDouyinAvatarCandidates(VideoData.data.aweme_detail.author.avatar_thumb)) ?? '',
                   short_id: VideoData.data.aweme_detail.author.unique_id === '' ? VideoData.data.aweme_detail.author.short_id : VideoData.data.aweme_detail.author.unique_id
                 },
-                user_profile: userProfile.success ? {
-                  ip_location: userProfile.data.user.ip_location,
-                  follower_count: userProfile.data.user.follower_count,
-                  total_favorited: userProfile.data.user.total_favorited,
-                  aweme_count: userProfile.data.user.aweme_count,
-                  gender: userProfile.data.user.gender ?? 0,
-                  user_age: userProfile.data.user.user_age ?? 0
+                user_profile: userProfile ? {
+                  ip_location: userProfile.ip_location,
+                  follower_count: userProfile.follower_count,
+                  total_favorited: userProfile.total_favorited,
+                  aweme_count: userProfile.aweme_count,
+                  gender: userProfile.gender ?? 0,
+                  user_age: userProfile.user_age ?? 0
                 } : undefined,
                 image_url: await getWorkCoverUrl(getWorkTypeInfo(awemeDetail), awemeDetail),
                 cover_size: isArticle
@@ -1072,17 +1091,7 @@ export class DouYin extends Base {
         const music = MusicData.data.music_info
         const musicUrl = music.play_url?.uri
         if (nonVideoInfo) {
-          let user: DyUserInfo['user'] | undefined
-          const secUid = music.sec_uid?.trim()
-          if (secUid) {
-            try {
-              const profile = await this.amagi.douyin.fetcher.fetchUserProfile({ sec_uid: secUid, typeMode: 'strict' })
-              user = profile.success ? profile.data?.user : undefined
-              if (!user) logger.warn('[Douyin] 音乐人主页未返回账号资料')
-            } catch (error) {
-              logger.warn(`[Douyin] 获取音乐人账号资料失败：${error instanceof Error ? error.message : String(error)}`)
-            }
-          }
+          const user = await this.fetchOptionalUserProfile(music.sec_uid, '音乐人账号资料')
           const author = [music.original_musician_display_name, music.owner_nickname, music.author, user?.nickname]
             .map(name => name?.trim()).find(Boolean) ?? '未知音乐人'
           const fans = nonnegativeMusicNumber(user?.mplatform_followers_count ?? user?.follower_count)
