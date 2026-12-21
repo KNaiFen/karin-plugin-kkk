@@ -7,6 +7,7 @@ import { karinPathBase } from 'node-karin/root'
 import YAML from 'node-karin/yaml'
 
 import type { ConfigType } from '@/types'
+import { buildMigratedDouyinSections, LEGACY_DOUYIN_RETIRED_KEYS } from '@/types/config/douyin'
 import type { bilibiliPushItem, douyinPushItem, pushlistConfig } from '@/types/config/pushlist'
 
 import { Root } from '../../root'
@@ -18,7 +19,7 @@ type ConfigSnapshot = Partial<{ [K in keyof ConfigType]: ConfigType[K] }>
 
 const retiredConfigKeys: Partial<Record<keyof ConfigType, readonly string[]>> = {
   app: ['APIServer', 'APIServerPort', 'APIServerMount', 'qrLoginAddrType', 'qrLoginExternalAddr'],
-  douyin: ['subCommentDepth', 'realCommentCount', 'textMode', 'tip'],
+  douyin: LEGACY_DOUYIN_RETIRED_KEYS,
   bilibili: ['tip'],
   kuaishou: ['tip'],
   xiaohongshu: ['tip']
@@ -165,6 +166,14 @@ class Cfg {
         throw new Error('配置文件顶层必须是对象')
       }
       const normalized = normalizeDottedConfigObject(parsed) as Record<string, unknown>
+      if (name === 'douyin' && type === 'config') {
+        const migrated = buildMigratedDouyinSections(normalized)
+        for (const [sectionKey, sectionValue] of Object.entries(migrated)) {
+          if (!Object.hasOwn(normalized, sectionKey)) {
+            normalized[sectionKey] = sectionValue
+          }
+        }
+      }
       for (const key of retiredConfigKeys[name] ?? []) delete normalized[key]
       return normalized as ConfigType[T]
     } catch (error) {
@@ -480,7 +489,20 @@ class Cfg {
     defaultDoc: YAML.Document.Parsed,
     name: keyof ConfigType
   ): { result: YAML.Document.Parsed; differences: boolean } {
-    let differences = this.removeRetiredConfigKeys(name, userDoc.contents)
+    let differences = false
+    if (name === 'douyin' && YAML.isMap(userDoc.contents)) {
+      const rawUser = userDoc.toJSON() as unknown
+      if (rawUser && typeof rawUser === 'object' && !Array.isArray(rawUser)) {
+        const migrated = buildMigratedDouyinSections(rawUser as Record<string, unknown>)
+        for (const [sectionKey, sectionValue] of Object.entries(migrated)) {
+          if (!userDoc.has(sectionKey)) {
+            userDoc.set(sectionKey, userDoc.createNode(sectionValue))
+            differences = true
+          }
+        }
+      }
+    }
+    differences = this.removeRetiredConfigKeys(name, userDoc.contents) || differences
 
     /** 合并 YAML 对象，确保注释保留 */
     const mergeYamlNodes = (target: any, source: any) => {

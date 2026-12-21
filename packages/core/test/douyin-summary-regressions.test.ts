@@ -33,11 +33,12 @@ const state = vi.hoisted(() => {
     fetchUserVideoList: vi.fn(),
     runWithoutGuestCookieRecovery: vi.fn(<T>(fn: () => Promise<T>) => fn()),
     ctx: vi.fn(),
-    sendContent: ['info'],
-    nonVideoSendContent: ['info', 'media'],
+    videoSendContent: ['info'],
+    gallerySendContent: ['info', 'images', 'bgm'],
+    musicSendContent: ['info', 'audio'],
+    userEnable: true,
     render: vi.fn(),
     warn: vi.fn(),
-    sendGraphicBgm: undefined as boolean | undefined,
     removeCache: true,
     tempDir: '/tmp/'
   }
@@ -128,35 +129,54 @@ vi.mock('@/module/utils/Config', () => ({
       livePhotoMode: 'video_and_livephoto'
     },
     douyin: {
-      get sendContent () { return state.sendContent },
-      nonVideo: {
-        get sendContent () { return state.nonVideoSendContent },
-        infoMode: 'image',
-        displayContent: ['cover', 'title', 'author', 'stats'],
-        longTitleFullText: false,
-        longTitleFullTextThreshold: 25
-      },
-      get sendGraphicBgm () { return state.sendGraphicBgm },
-      displayContent: ['title', 'stats'],
-      videoInfoMode: 'text',
       plainTitleReply: {
         switch: false,
         types: ['video', 'image', 'article', 'live']
       },
-      commentImageCollection: false,
-      numcomment: 0,
-      subCommentLimit: 0,
-      videoQuality: 'adapt',
-      maxAutoVideoSize: 50,
-      burnDanmaku: false,
-      danmakuArea: 0.5,
-      danmakuFontSize: 'medium',
-      danmakuOpacity: 80,
-      verticalMode: 'off',
-      videoCodec: 'h264',
-      liveImageMergeMode: 'independent',
-      liveQuality: 'auto',
-      liveRecordSeconds: 10
+      video: {
+        get sendContent () { return state.videoSendContent },
+        infoMode: 'text',
+        textFields: ['title', 'stats'],
+        longTitleFullText: false,
+        longTitleThreshold: 25,
+        quality: 'adapt',
+        maxAutoSize: 50,
+        danmaku: {
+          burn: false,
+          area: 0.5,
+          fontSize: 'medium',
+          opacity: 80,
+          verticalMode: 'off',
+          codec: 'h264'
+        }
+      },
+      gallery: {
+        get sendContent () { return state.gallerySendContent },
+        infoMode: 'image',
+        textFields: ['cover', 'title', 'author', 'stats'],
+        longTitleFullText: false,
+        longTitleThreshold: 25,
+        liveImageMergeMode: 'independent'
+      },
+      article: {
+        sendContent: ['content', 'images'],
+        infoMode: 'image',
+        textFields: ['cover', 'title', 'author', 'stats']
+      },
+      live: {
+        sendContent: ['info'],
+        quality: 'auto',
+        recordSeconds: 10
+      },
+      mix: { mode: 'select' },
+      music: {
+        get sendContent () { return state.musicSendContent }
+      },
+      user: {
+        get enable () { return state.userEnable }
+      },
+      textForward: { maxImages: 3, maxChars: 300 },
+      comment: { limit: 0, subLimit: 0, collectImages: false }
     },
     upload: {
       groupfilevalue: 100,
@@ -384,7 +404,7 @@ describe('douyin parsed post regressions', () => {
     }
     const response = { data: { aweme_detail: aweme } }
     state.fetchDouyinOneWork.mockResolvedValue({ htmlWork: { subtype: 'video' }, workData: response, source: 'api' })
-    state.sendContent = ['info', 'video']
+    state.videoSendContent = ['info', 'video']
     const event = { reply: state.reply, messageId: '1' } as unknown as ConstructorParameters<typeof DouYin>[0]
     const post = await resolveDouyinParsedPostFromWorkData(
       aweme.share_url,
@@ -438,9 +458,10 @@ describe('douyin graphic background audio', () => {
     state.render.mockResolvedValue([])
     state.fetchUserProfile.mockReset().mockResolvedValue({ success: true, data: { user: { unique_id: 'user' } } })
     state.removeCache = true
-    state.sendGraphicBgm = undefined
-    state.sendContent = ['info']
-    state.nonVideoSendContent = ['info', 'media']
+    state.videoSendContent = ['info']
+    state.gallerySendContent = ['info', 'images', 'bgm']
+    state.musicSendContent = ['info', 'audio']
+    state.userEnable = true
   })
 
   afterEach(() => {
@@ -450,7 +471,7 @@ describe('douyin graphic background audio', () => {
 
   const handle = async (
     id: ConstructorParameters<typeof DouYin>[1],
-    diagnostic?: { sendContent: string[], nonVideoSendContent: string[] }
+    diagnostic?: Record<string, unknown>
   ) => {
     const event = { reply: state.reply, messageId: '1', __kkkDiagnosticOptions: diagnostic } as unknown as ConstructorParameters<typeof DouYin>[0]
     expect(await new DouYin(event, id).DouyinHandler(id)).toBe(true)
@@ -477,8 +498,8 @@ describe('douyin graphic background audio', () => {
     return handle({ type: 'one_work', aweme_id: '123' }, diagnostic)
   }
 
-  it.each([true, false])('sends the base image without downloading BGM when disabled and removeCache=%s', async (removeCache) => {
-    state.sendGraphicBgm = false
+  it.each([true, false])('sends the base image without downloading BGM when bgm is disabled and removeCache=%s', async (removeCache) => {
+    state.gallerySendContent = ['info', 'images']
     state.removeCache = removeCache
 
     await parseGraphic()
@@ -489,7 +510,7 @@ describe('douyin graphic background audio', () => {
   })
 
   it('passes BGM to Live Photo video composition without sending a voice message', async () => {
-    state.sendGraphicBgm = false
+    state.gallerySendContent = ['info', 'images']
 
     await parseGraphic(true)
 
@@ -502,8 +523,8 @@ describe('douyin graphic background audio', () => {
     expect(state.record).not.toHaveBeenCalled()
   })
 
-  it.each([true, undefined])('downloads and sends graphic audio when sendGraphicBgm is %s', async (value) => {
-    state.sendGraphicBgm = value
+  it('downloads and sends graphic audio when bgm is enabled', async () => {
+    state.gallerySendContent = ['info', 'images', 'bgm']
 
     await parseGraphic()
 
@@ -515,9 +536,9 @@ describe('douyin graphic background audio', () => {
   })
 
   it('continues to send standalone music as voice when graphic background audio is disabled', async () => {
-    state.sendGraphicBgm = false
-    state.sendContent = ['info']
-    state.nonVideoSendContent = ['media']
+    state.gallerySendContent = ['info', 'images']
+    state.videoSendContent = ['info']
+    state.musicSendContent = ['audio']
     state.fetchMusicInfo.mockResolvedValue({
       data: {
         music_info: {
@@ -543,9 +564,9 @@ describe('douyin graphic background audio', () => {
     expect(state.render).not.toHaveBeenCalled()
   })
 
-  it.each([true, false])('only fetches a music card when info is enabled (%s)', async info => {
-    state.sendContent = info ? [] : ['info', 'video']
-    state.nonVideoSendContent = info ? ['info'] : []
+  it.each([true, false])('only fetches a music card when music info is enabled (%s)', async info => {
+    state.videoSendContent = info ? [] : ['info', 'video']
+    state.musicSendContent = info ? ['info'] : []
     state.fetchMusicInfo.mockResolvedValue({
       data: {
         music_info: {
@@ -580,8 +601,8 @@ describe('douyin graphic background audio', () => {
     { secUid: 'author', profileStatus: 'zeros', author: 'PGC 音乐人' }
   ])('renders and sends music with profile status $profileStatus and sec_uid $secUid', async ({ secUid, profileStatus, author }) => {
     const hasProfile = profileStatus === 'zeros'
-    state.sendContent = []
-    state.nonVideoSendContent = ['info', 'media']
+    state.videoSendContent = []
+    state.musicSendContent = ['info', 'audio']
     state.fetchMusicInfo.mockResolvedValue({
       data: {
         music_info: {
@@ -638,9 +659,9 @@ describe('douyin graphic background audio', () => {
     }
   })
 
-  it('skips profile fetches and selection when info is disabled', async () => {
-    state.sendContent = ['info', 'video']
-    state.nonVideoSendContent = ['media']
+  it('skips profile fetches and selection when user profile parsing is disabled', async () => {
+    state.videoSendContent = ['info', 'video']
+    state.userEnable = false
     await handle({ type: 'user_dynamic', sec_uid: 'author' })
     expect(state.fetchUserVideoList).not.toHaveBeenCalled()
     expect(state.ctx).not.toHaveBeenCalled()
@@ -649,8 +670,8 @@ describe('douyin graphic background audio', () => {
   })
 
   it('keeps graphic media off when the video file switch is enabled', async () => {
-    state.sendContent = ['video', 'comment']
-    state.nonVideoSendContent = ['info']
+    state.videoSendContent = ['video', 'comment']
+    state.gallerySendContent = ['info']
     state.render.mockResolvedValue(['graphic-card'])
 
     await parseGraphic(true)
@@ -662,34 +683,32 @@ describe('douyin graphic background audio', () => {
     expect(state.composeLiveVideo).not.toHaveBeenCalled()
   })
 
-  it('uses the explicit diagnostic non-video selection for graphic replies', async () => {
-    state.sendContent = ['info', 'comment']
-    state.nonVideoSendContent = []
-    state.sendGraphicBgm = false
-    await parseGraphic(false, { sendContent: ['video'], nonVideoSendContent: ['media'] })
+  it('uses the explicit diagnostic gallery selection for graphic replies', async () => {
+    state.videoSendContent = ['info', 'comment']
+    state.gallerySendContent = []
+    await parseGraphic(false, { videoSendContent: ['video'], gallerySendContent: ['images'] })
     expect(state.reply).toHaveBeenCalledExactlyOnceWith({ type: 'image', file: imageUrl })
     expect(state.downloadVideo).not.toHaveBeenCalled()
     expect(state.render).not.toHaveBeenCalled()
   })
 
-  it('renders a diagnostic profile from the non-video policy without waiting for a selection', async () => {
-    state.sendContent = []
-    state.nonVideoSendContent = []
+  it('renders a diagnostic profile without waiting for a selection', async () => {
+    state.videoSendContent = []
+    state.userEnable = true
     state.fetchUserVideoList.mockResolvedValueOnce({ data: { aweme_list: [] } })
     state.fetchUserProfile.mockResolvedValueOnce({
       data: { user: { nickname: '主页作者', cover_and_head_image_info: { profile_cover_list: [] } } }
     })
     state.render.mockResolvedValueOnce(['profile-card'])
-    await handle({ type: 'user_dynamic', sec_uid: 'author' }, { sendContent: ['video'], nonVideoSendContent: ['info'] })
+    await handle({ type: 'user_dynamic', sec_uid: 'author' }, { parseTip: false })
     expect(state.fetchUserVideoList).toHaveBeenCalledExactlyOnceWith({ sec_uid: 'author', typeMode: 'strict' })
     expect(state.reply).toHaveBeenCalledExactlyOnceWith(['profile-card'])
     expect(state.ctx).not.toHaveBeenCalled()
   })
 
   it('degrades gracefully when optional author profile fetch fails while rendering graphic info card', async () => {
-    state.sendContent = ['video']
-    state.nonVideoSendContent = ['info', 'media']
-    state.sendGraphicBgm = false
+    state.videoSendContent = ['video']
+    state.gallerySendContent = ['info', 'images']
     state.fetchUserProfile.mockRejectedValueOnce(new Error('INVALID_COOKIE'))
     state.render.mockResolvedValueOnce(['graphic-info-card'])
 
@@ -702,7 +721,7 @@ describe('douyin graphic background audio', () => {
       aweme_id: '123',
       user_profile: undefined
     }))
-    expect(state.reply).toHaveBeenCalledWith({ type: 'image', file: imageUrl })
     expect(state.reply).toHaveBeenCalledWith(['graphic-info-card'])
+    expect(state.reply).toHaveBeenCalledWith({ type: 'image', file: imageUrl })
   })
 })

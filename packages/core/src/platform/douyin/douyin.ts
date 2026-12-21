@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import type { DyEmojiList, DyUserInfo, DyVideoWork } from '@ikenxuan/amagi'
 import type { DouyinMusicInfoProps, UserVideoListData } from '@kkk/template-contracts'
 import { format } from 'date-fns'
-import karin, { type Elements, Message } from 'node-karin'
+import karin, { type Elements, type ImageElement, Message } from 'node-karin'
 import { common, logger, mkdirSync, segment } from 'node-karin'
 
 import {
@@ -40,7 +40,7 @@ import { type DouyinNormalizedArticleContent, normalizeDouyinArticleContent, res
 import { douyinComments } from '@/platform/douyin/comments'
 import { burnDouyinDanmaku, type DouyinDanmakuElem } from '@/platform/douyin/danmaku'
 import { resolveDouyinDownloadUrlCandidates } from '@/platform/douyin/downloadUrls'
-import { buildDouyinGraphicReplyPlan, type DouyinGraphicLiveItem, type DouyinGraphicReplyPlan, resolveDouyinMusicUrl } from '@/platform/douyin/graphicReply'
+import { buildDouyinGraphicReplyPlan, type DouyinGraphicBaseImage, type DouyinGraphicLiveItem, type DouyinGraphicReplyPlan, resolveDouyinMusicUrl } from '@/platform/douyin/graphicReply'
 import { getDouyinAvatarCandidates, resolveDouyinImageForRender, toDouyinOneBotImage } from '@/platform/douyin/image'
 import {
   buildDouyinLiveInfoHeaders,
@@ -63,17 +63,48 @@ import {
 } from '@/platform/douyin/longTextCard'
 import { buildDouyinMixPosterPage, DOUYIN_MIX_MAX_EPISODES, DOUYIN_MIX_PAGE_SIZE, normalizeDouyinMix } from '@/platform/douyin/mix'
 import { fetchDouyinOneWork } from '@/platform/douyin/oneWork'
+import {
+  collectDouyinArticleOriginalImages,
+  deliverDouyinMixedTextReply,
+  type DouyinForwardMeta,
+  type DouyinMixedBodyBlock,
+  parseDouyinArticleMarkdownBlocks,
+  resolveArticleInlineImageCandidates
+} from '@/platform/douyin/textReply'
 import { getDouyinShareableVideoUrl, getWorkCoverCandidates, getWorkCoverUrl, getWorkTypeInfo, isDouyinHevcSource, isDouyinVideoWorkType, normalizeDouyinVideoUri } from '@/platform/douyin/workType'
+import { exactImageIdentity } from '@/platform/imageDedupe'
 import type { ParsedPost } from '@/platform/parsedPost'
 import { buildParsedPostTextModeReply } from '@/platform/parsedPostAdapters'
 import { resolveDouyinParsedPostFromWorkData } from '@/platform/resolveParsedPost'
 import { DouyinDataTypes, DouyinIdData } from '@/types'
-import { defaultDouyinNonVideo, type douyinConfig } from '@/types/config/douyin'
+import {
+  defaultDouyinArticle,
+  defaultDouyinComment,
+  defaultDouyinGallery,
+  defaultDouyinLive,
+  defaultDouyinMix,
+  defaultDouyinMusic,
+  defaultDouyinTextForward,
+  defaultDouyinUser,
+  defaultDouyinVideo,
+  type DouyinArticleConfig,
+  type DouyinGalleryConfig,
+  type DouyinLiveConfig,
+  type DouyinMixConfig,
+  type DouyinMusicConfig,
+  type DouyinTextField,
+  type DouyinTextForwardConfig,
+  type DouyinVideoConfig
+} from '@/types/config/douyin'
 
 type DouyinDiagnosticReplyOptions = {
   parseTip?: boolean
-  sendContent?: douyinConfig['sendContent']
-  nonVideoSendContent?: douyinConfig['nonVideo']['sendContent']
+  videoSendContent?: DouyinVideoConfig['sendContent']
+  gallerySendContent?: DouyinGalleryConfig['sendContent']
+  articleSendContent?: DouyinArticleConfig['sendContent']
+  liveSendContent?: DouyinLiveConfig['sendContent']
+  mixMode?: DouyinMixConfig['mode']
+  musicSendContent?: DouyinMusicConfig['sendContent']
 }
 
 const douyinCdnNetworkOptions = { proxy: false as const }
@@ -165,12 +196,23 @@ export class DouYin extends Base {
     })
   }
 
-  private async sendGraphicBaseImages (plan: DouyinGraphicReplyPlan, title: string) {
-    if (!plan.baseImages.length) return 0
+  private getForwardIdentity () {
+    return {
+      id: String(Config.app.fakeForward ? this.e.sender.userId : this.e.bot.account.selfId),
+      name: String(Config.app.fakeForward ? this.e.sender.nick : this.e.bot.account.name)
+    }
+  }
 
-    const imageElements: Elements[] = []
+  private async sendMixedForward (nodes: Array<Elements[]>, meta: DouyinForwardMeta) {
+    const identity = this.getForwardIdentity()
+    const forward = common.makeForward(nodes, identity.id, identity.name)
+    await sendForwardAndRecordLongTaskCompletionAnchor(this.e, forward, meta)
+  }
 
-    for (const item of plan.baseImages) {
+  private async resolveBaseImageElements (baseImages: readonly DouyinGraphicBaseImage[], title: string): Promise<ImageElement[]> {
+    const imageElements: ImageElement[] = []
+
+    for (const item of baseImages) {
       const imageUrl = await resolveDouyinImageForRender([item.url, ...item.backupUrls ?? []], { output: 'onebot' })
       if (!imageUrl) continue
       imageElements.push(segment.image(imageUrl.startsWith('base64://') ? imageUrl : await processImageUrl(imageUrl, title, item.index)))
@@ -186,28 +228,33 @@ export class DouYin extends Base {
       }
     }
 
+    return imageElements
+  }
+
+  private async sendGraphicBaseImages (plan: DouyinGraphicReplyPlan, title: string) {
+    if (!plan.baseImages.length) return 0
+
+    const imageElements = await this.resolveBaseImageElements(plan.baseImages, title)
+
     if (!imageElements.length) return 0
     if (imageElements.length === 1) {
       await replyAndRecordLongTaskCompletionAnchor(this.e, imageElements[0])
       return imageElements.length
     }
 
-    const forward = common.makeForward(
-      imageElements,
-      Config.app.fakeForward ? this.e.sender.userId : this.e.bot.account.selfId,
-      Config.app.fakeForward ? this.e.sender.nick : this.e.bot.account.name
-    )
+    const identity = this.getForwardIdentity()
+    const forward = common.makeForward(imageElements, identity.id, identity.name)
     await sendForwardAndRecordLongTaskCompletionAnchor(this.e, forward, {
       source: '图片合集',
       summary: `查看${forward.length}张图片消息`,
-      prompt: plan.isArticleLike ? '抖音文章解析结果' : '抖音图集解析结果',
-      news: [{ text: '点击查看解析结果' }]
+      prompt: plan.isArticleLike ? '抖音文章原图' : '抖音图集解析结果',
+      news: [{ text: plan.isArticleLike ? '点击查看文章原图' : '点击查看解析结果' }]
     })
     return imageElements.length
   }
 
   private async sendGraphicBgm (awemeId: string, title: string, bgmUrl: string, bgmBackupUrls: string[] = []) {
-    if (Config.douyin.sendGraphicBgm === false || !bgmUrl) return
+    if (!bgmUrl) return
 
     if (Config.app.removeCache === false) {
       try {
@@ -241,7 +288,8 @@ export class DouYin extends Base {
     title: string,
     liveItems: DouyinGraphicLiveItem[],
     bgmUrl: string,
-    bgmBackupUrls: string[] = []
+    bgmBackupUrls: string[] = [],
+    mergeMode: DouyinGalleryConfig['liveImageMergeMode'] = defaultDouyinGallery.liveImageMergeMode
   ) {
     if (!liveItems.length) return
 
@@ -250,7 +298,6 @@ export class DouYin extends Base {
     let hasGeneratedLivePhoto = false
     let liveimgbgm: fileInfo | null = null
     let bgmContext: LiveImageMergeOptions['context'] | null = null
-    const mergeMode = Config.douyin.liveImageMergeMode ?? 'independent'
     const livePhotoMode = Config.app.livePhotoMode ?? 'video_and_livephoto'
     const shouldGenerateVideo = livePhotoMode === 'video_and_livephoto' || livePhotoMode === 'video_only'
     const shouldGenerateLivePhoto = livePhotoMode === 'video_and_livephoto' || livePhotoMode === 'livephoto_only'
@@ -414,12 +461,102 @@ export class DouYin extends Base {
     })
   }
 
-  private async replyDouyinArticlePrimary (
+  private buildTextModeHeaderText (
+    fields: readonly DouyinTextField[],
+    info: { title?: string; author?: string; statsText?: string; readTime?: number; titleIcon?: string }
+  ): string {
+    const parts: string[] = []
+    const icon = info.titleIcon ?? '📺'
+
+    for (const field of fields) {
+      if (field === 'title' && info.title?.trim()) {
+        parts.push(`${icon} 标题: ${info.title.trim()}`)
+      } else if (field === 'author' && info.author?.trim()) {
+        parts.push(`👤 作者: ${info.author.trim()}`)
+      } else if (field === 'stats') {
+        const statLines: string[] = []
+        if (info.statsText?.trim()) statLines.push(info.statsText.trim())
+        if (info.readTime && info.readTime > 0) statLines.push(`⏱ 预计阅读: ${info.readTime} 分钟`)
+        if (statLines.length > 0) parts.push(statLines.join('\n'))
+      }
+    }
+
+    return parts.join('\n\n')
+  }
+
+  private async resolveOneBotImageSegment (
+    candidates: readonly (string | undefined | null)[],
+    title: string,
+    index?: number
+  ): Promise<ImageElement | undefined> {
+    const resolved = await resolveDouyinImageForRender(candidates, { output: 'onebot' })
+    if (!resolved) return undefined
+    const finalUrl = resolved.startsWith('base64://')
+      ? resolved
+      : await processImageUrl(resolved, title, index)
+    return segment.image(finalUrl)
+  }
+
+  private async sendDouyinVideoInfoCard (awemeDetail: Record<string, any>, isVideo: boolean) {
+    const userProfile = await this.fetchOptionalUserProfile(
+      awemeDetail.author?.sec_uid,
+      '作者账号资料'
+    )
+
+    const videoInfoImg = await Render(this.e, 'douyin/videoInfo',
+      {
+        desc: awemeDetail.desc,
+        statistics: awemeDetail.statistics,
+        aweme_id: awemeDetail.aweme_id,
+        author: {
+          name: awemeDetail.author.nickname,
+          avatar: await resolveDouyinImageForRender(getDouyinAvatarCandidates(awemeDetail.author.avatar_thumb)) ?? '',
+          short_id: awemeDetail.author.unique_id === '' ? awemeDetail.author.short_id : awemeDetail.author.unique_id
+        },
+        user_profile: userProfile ? {
+          ip_location: userProfile.ip_location,
+          follower_count: userProfile.follower_count,
+          total_favorited: userProfile.total_favorited,
+          aweme_count: userProfile.aweme_count,
+          gender: userProfile.gender ?? 0,
+          user_age: userProfile.user_age ?? 0
+        } : undefined,
+        image_url: await getWorkCoverUrl(getWorkTypeInfo(awemeDetail), awemeDetail),
+        cover_size: isVideo
+          ? (awemeDetail.video?.cover_original_scale ? {
+            width: awemeDetail.video.cover_original_scale.width,
+            height: awemeDetail.video.cover_original_scale.height
+          } : undefined)
+          : (awemeDetail.images?.[0] ? {
+            width: awemeDetail.images[0].width,
+            height: awemeDetail.images[0].height
+          } : undefined),
+        create_time: awemeDetail.create_time,
+        music: awemeDetail.music ? {
+          author: awemeDetail.music.author,
+          title: awemeDetail.music.title,
+          cover: await resolveDouyinImageForRender(getDouyinAvatarCandidates(
+            awemeDetail.music.cover_hd, awemeDetail.music.cover_large
+          )) ?? ''
+        } : undefined,
+        video: isVideo ? {
+          duration: awemeDetail.video.duration,
+          width: awemeDetail.video.width,
+          height: awemeDetail.video.height,
+          ratio: awemeDetail.video.ratio
+        } : undefined
+      }
+    )
+    await replyRenderedImages(this.e, videoInfoImg)
+  }
+
+  private async replyDouyinArticleTextMode (
     aweme: Record<string, any>,
     parsedPost: ParsedPost,
-    policy: douyinConfig['nonVideo']
-  ): Promise<DouyinNormalizedArticleContent> {
-    const article = this.buildNormalizedArticleContent(aweme, parsedPost)
+    article: DouyinNormalizedArticleContent,
+    articleCfg: DouyinArticleConfig,
+    textForward: DouyinTextForwardConfig
+  ) {
     const statsText = formatVideoStats(
       Number(aweme.statistics?.digg_count ?? 0),
       Number(aweme.statistics?.share_count ?? 0),
@@ -427,52 +564,269 @@ export class DouYin extends Base {
       Number(aweme.statistics?.comment_count ?? 0),
       Number(aweme.statistics?.recommend_count ?? 0)
     )
+    const safeTitle = this.sanitizeGraphicTitle(article.title, 'douyin_article')
+    const markdownBlocks = parseDouyinArticleMarkdownBlocks(article.markdownOrText)
+    const bodyBlocks: DouyinMixedBodyBlock[] = []
+    const sentImageKeys = new Set<string>()
+    let imageIndex = 0
 
-    if (policy.infoMode === 'text') {
-      if (policy.displayContent.length === 0) return article
-      const displayContent = [...policy.displayContent, 'desc']
-      const cover = displayContent.includes('cover')
-        ? await resolveDouyinImageForRender([article.coverUrl, article.images[0]?.origin_image_url], { output: 'onebot' })
-        : undefined
-      const coverUrl = cover && !cover.startsWith('base64://') ? await processImageUrl(cover, article.title) : cover
-      const replyContent = buildParsedPostTextModeReply(parsedPost, displayContent, {
-        coverUrl,
-        statsText,
-        descText: article.markdownOrText,
-        descLabel: '正文'
-      })
-
-      if (replyContent.length > 0) {
-        await this.e.reply(replyContent)
+    for (const block of markdownBlocks) {
+      if (block.type === 'text') {
+        bodyBlocks.push(block)
+        continue
       }
 
-      return article
+      const candidates = resolveArticleInlineImageCandidates(block.markdownUrl, article.images)
+      const imageSegment = await this.resolveOneBotImageSegment(candidates, safeTitle, imageIndex++)
+      if (imageSegment) {
+        for (const url of candidates) {
+          const key = exactImageIdentity(url)
+          if (key) sentImageKeys.add(key)
+        }
+        bodyBlocks.push({ type: 'image', element: imageSegment })
+      } else {
+        const label = block.alt && block.alt !== '图片描述' ? `[图片: ${block.alt}]` : '[图片加载失败]'
+        bodyBlocks.push({ type: 'text', text: label })
+      }
     }
 
-    const author = aweme.author ?? {}
-    const renderArticle = await resolveDouyinArticleForRender(article)
-    const articleCard = await Render(this.e, 'douyin/article-work', {
+    const coverKey = exactImageIdentity(article.coverUrl)
+    const shouldIncludeCover = articleCfg.textFields.includes('cover') &&
+      Boolean(article.coverUrl) &&
+      (!coverKey || !sentImageKeys.has(coverKey))
+
+    let headerImage: ImageElement | undefined
+    if (shouldIncludeCover) {
+      headerImage = await this.resolveOneBotImageSegment(
+        [article.coverUrl, article.images[0]?.origin_image_url],
+        safeTitle,
+        imageIndex++
+      )
+      if (headerImage && coverKey) {
+        sentImageKeys.add(coverKey)
+      }
+    }
+
+    // 补全 fe_data 中存在但正文 Markdown 未引用的其余配图
+    for (const image of article.images) {
+      const candidates = [image.high_image_url, image.origin_image_url, image.ai_high_image_url, image.markdown_url].filter(Boolean)
+      const keys = candidates.map(url => exactImageIdentity(url)).filter(Boolean)
+      if (keys.length === 0 || keys.some(key => sentImageKeys.has(key))) continue
+      const extraSegment = await this.resolveOneBotImageSegment(candidates, safeTitle, imageIndex++)
+      if (!extraSegment) continue
+      keys.forEach(key => sentImageKeys.add(key))
+      bodyBlocks.push({ type: 'image', element: extraSegment })
+    }
+
+    const headerText = this.buildTextModeHeaderText(articleCfg.textFields, {
       title: article.title,
-      markdown: renderArticle.markdownOrText,
-      images: renderArticle.images,
-      cover_url: renderArticle.coverUrl || undefined,
-      read_time: article.readTime,
-      dianzan: Count(Number(aweme.statistics?.digg_count ?? 0)),
-      pinglun: Count(Number(aweme.statistics?.comment_count ?? 0)),
-      shouchang: Count(Number(aweme.statistics?.collect_count ?? 0)),
-      share: Count(Number(aweme.statistics?.share_count ?? 0)),
-      create_time: this.formatDouyinWorkCreateTime(aweme.create_time),
-      avater_url: await resolveDouyinImageForRender(getDouyinAvatarCandidates(author.avatar_thumb)) ?? '',
-      username: author.nickname ?? '',
-      抖音号: author.unique_id === '' ? (author.short_id ?? '') : (author.unique_id ?? author.short_id ?? ''),
-      获赞: Count(Number(author.total_favorited ?? 0)),
-      关注: Count(Number(author.following_count ?? 0)),
-      粉丝: Count(Number(author.follower_count ?? 0)),
-      share_url: aweme.share_url ?? '',
-      useDarkTheme: false
+      author: parsedPost.author?.name ?? aweme.author?.nickname ?? '',
+      statsText,
+      readTime: article.readTime,
+      titleIcon: '📰'
     })
-    await replyRenderedImages(this.e, articleCard)
-    return article
+
+    await deliverDouyinMixedTextReply({
+      headerImage,
+      headerText,
+      bodyBlocks,
+      thresholds: textForward,
+      source: '抖音文章',
+      prompt: article.title || '抖音文章解析结果',
+      newsText: article.title || '点击查看文章全文',
+      sendDirect: async elements => await replyAndRecordLongTaskCompletionAnchor(this.e, elements),
+      sendForward: async (nodes, meta) => await this.sendMixedForward(nodes, meta)
+    })
+  }
+
+  private async replyDouyinArticlePrimary (
+    aweme: Record<string, any>,
+    parsedPost: ParsedPost,
+    articleCfg: DouyinArticleConfig,
+    textForward: DouyinTextForwardConfig
+  ): Promise<number> {
+    const article = this.buildNormalizedArticleContent(aweme, parsedPost)
+    const originalImages = collectDouyinArticleOriginalImages(article)
+    const safeTitle = this.sanitizeGraphicTitle(article.title, aweme.aweme_id ? `douyin_article_${aweme.aweme_id}` : 'douyin_article')
+    const sendContent = articleCfg.sendContent.includes('content')
+    const sendImages = articleCfg.sendContent.includes('images')
+
+    if (sendContent && articleCfg.infoMode === 'text') {
+      await this.replyDouyinArticleTextMode(aweme, parsedPost, article, articleCfg, textForward)
+      return Math.max(originalImages.length, article.images.length)
+    }
+
+    if (sendContent) {
+      const author = aweme.author ?? {}
+      const renderArticle = await resolveDouyinArticleForRender(article)
+      const articleCard = await Render(this.e, 'douyin/article-work', {
+        title: article.title,
+        markdown: renderArticle.markdownOrText,
+        images: renderArticle.images,
+        cover_url: renderArticle.coverUrl || undefined,
+        read_time: article.readTime,
+        dianzan: Count(Number(aweme.statistics?.digg_count ?? 0)),
+        pinglun: Count(Number(aweme.statistics?.comment_count ?? 0)),
+        shouchang: Count(Number(aweme.statistics?.collect_count ?? 0)),
+        share: Count(Number(aweme.statistics?.share_count ?? 0)),
+        create_time: this.formatDouyinWorkCreateTime(aweme.create_time),
+        avater_url: await resolveDouyinImageForRender(getDouyinAvatarCandidates(author.avatar_thumb)) ?? '',
+        username: author.nickname ?? '',
+        抖音号: author.unique_id === '' ? (author.short_id ?? '') : (author.unique_id ?? author.short_id ?? ''),
+        获赞: Count(Number(author.total_favorited ?? 0)),
+        关注: Count(Number(author.following_count ?? 0)),
+        粉丝: Count(Number(author.follower_count ?? 0)),
+        share_url: aweme.share_url ?? '',
+        useDarkTheme: false
+      })
+      await replyRenderedImages(this.e, articleCard)
+    }
+
+    if (sendImages && originalImages.length > 0) {
+      await this.sendGraphicBaseImages({
+        title: article.title,
+        isArticleLike: true,
+        isLiveGraphic: false,
+        baseImages: originalImages,
+        liveItems: [],
+        bgmUrl: '',
+        bgmBackupUrls: []
+      }, safeTitle)
+    }
+
+    return Math.max(originalImages.length, article.images.length)
+  }
+
+  private async replyDouyinGalleryWork (
+    awemeDetail: Record<string, any>,
+    parsedPost: ParsedPost,
+    awemeId: string,
+    galleryCfg: DouyinGalleryConfig,
+    textForward: DouyinTextForwardConfig
+  ): Promise<number> {
+    const graphicPlan = buildDouyinGraphicReplyPlan(awemeDetail, parsedPost)
+    const gTitle = this.sanitizeGraphicTitle(
+      graphicPlan.title,
+      awemeDetail.aweme_id ? `douyin_${awemeDetail.aweme_id}` : 'douyin_graphic'
+    )
+    const sendInfo = galleryCfg.sendContent.includes('info')
+    const sendImages = galleryCfg.sendContent.includes('images')
+    const sendBgm = galleryCfg.sendContent.includes('bgm')
+    const longTitleText = resolveDouyinWorkDisplayText(awemeDetail, parsedPost.title)
+    const shouldSendLongTitle = galleryCfg.longTitleFullText && shouldUseDouyinLongTextCard(
+      awemeDetail,
+      longTitleText,
+      galleryCfg.longTitleThreshold
+    )
+
+    if (galleryCfg.infoMode === 'text') {
+      const stats = awemeDetail.statistics ?? {}
+      const statsText = formatVideoStats(
+        Number(stats.digg_count ?? 0),
+        Number(stats.share_count ?? 0),
+        Number(stats.collect_count ?? 0),
+        Number(stats.comment_count ?? 0),
+        Number(stats.recommend_count ?? 0)
+      )
+
+      if (sendImages && (sendInfo || shouldSendLongTitle)) {
+        const imageElements = await this.resolveBaseImageElements(graphicPlan.baseImages, gTitle)
+        const textFields = sendInfo ? galleryCfg.textFields.filter(field => field !== 'cover') : []
+        let headerText = this.buildTextModeHeaderText(textFields, {
+          title: longTitleText || parsedPost.title,
+          author: parsedPost.author?.name ?? awemeDetail.author?.nickname ?? '',
+          statsText
+        })
+        if (shouldSendLongTitle && !textFields.includes('title') && longTitleText.trim()) {
+          headerText = headerText ? `${longTitleText.trim()}\n\n${headerText}` : longTitleText.trim()
+        }
+
+        await deliverDouyinMixedTextReply({
+          headerText,
+          bodyBlocks: imageElements.map(element => ({ type: 'image', element })),
+          thresholds: textForward,
+          source: '抖音图集',
+          prompt: graphicPlan.title || '抖音图集解析结果',
+          newsText: graphicPlan.title || '点击查看图文内容',
+          sendDirect: async elements => await replyAndRecordLongTaskCompletionAnchor(this.e, elements),
+          sendForward: async (nodes, meta) => await this.sendMixedForward(nodes, meta)
+        })
+      } else if (sendImages) {
+        await this.sendGraphicBaseImages(graphicPlan, gTitle)
+      } else if (shouldSendLongTitle) {
+        await deliverDouyinMixedTextReply({
+          headerText: longTitleText,
+          bodyBlocks: [],
+          thresholds: textForward,
+          source: '抖音图文',
+          prompt: graphicPlan.title || '抖音图文全文',
+          newsText: graphicPlan.title || '点击查看全文',
+          sendDirect: async elements => await replyAndRecordLongTaskCompletionAnchor(this.e, elements),
+          sendForward: async (nodes, meta) => await this.sendMixedForward(nodes, meta)
+        })
+      } else if (sendInfo && galleryCfg.textFields.length > 0) {
+        const headerImage = galleryCfg.textFields.includes('cover')
+          ? await this.resolveOneBotImageSegment(getWorkCoverCandidates(getWorkTypeInfo(awemeDetail), awemeDetail), gTitle)
+          : undefined
+        const headerText = this.buildTextModeHeaderText(galleryCfg.textFields, {
+          title: longTitleText || parsedPost.title,
+          author: parsedPost.author?.name ?? awemeDetail.author?.nickname ?? '',
+          statsText
+        })
+
+        await deliverDouyinMixedTextReply({
+          headerImage,
+          headerText,
+          bodyBlocks: [],
+          thresholds: textForward,
+          source: '抖音图集',
+          prompt: graphicPlan.title || '抖音图集解析结果',
+          newsText: graphicPlan.title || '点击查看图文信息',
+          sendDirect: async elements => await replyAndRecordLongTaskCompletionAnchor(this.e, elements),
+          sendForward: async (nodes, meta) => await this.sendMixedForward(nodes, meta)
+        })
+      }
+    } else {
+      if (shouldSendLongTitle) {
+        const longTextCard = await Render(this.e, 'douyin/long-text-work', await resolveDouyinLongTextWorkData(
+          awemeDetail,
+          {
+            title: longTitleText,
+            createTime: this.formatDouyinWorkCreateTime(awemeDetail.create_time),
+            shareUrl: awemeDetail.share_url
+          }
+        ))
+        await replyRenderedImages(this.e, longTextCard)
+      } else if (sendInfo) {
+        await this.sendDouyinVideoInfoCard(awemeDetail, false)
+      }
+
+      if (sendImages) {
+        await this.sendGraphicBaseImages(graphicPlan, gTitle)
+      }
+    }
+
+    if (sendImages) {
+      await this.sendGraphicDerivedArtifacts(
+        awemeId,
+        gTitle,
+        graphicPlan.liveItems,
+        graphicPlan.bgmUrl,
+        graphicPlan.bgmBackupUrls,
+        galleryCfg.liveImageMergeMode
+      )
+    }
+
+    if (sendBgm) {
+      await this.sendGraphicBgm(
+        awemeId,
+        gTitle,
+        graphicPlan.bgmUrl || resolveDouyinMusicUrl(awemeDetail.music),
+        graphicPlan.bgmBackupUrls
+      )
+    }
+
+    return graphicPlan.baseImages.length
   }
 
   private async fetchOptionalUserProfile (secUid: unknown, label: string): Promise<DyUserInfo['user'] | undefined> {
@@ -502,32 +856,62 @@ export class DouYin extends Base {
     return typeof diagnosticParseTip === 'boolean' ? diagnosticParseTip : Config.app.parseTip
   }
 
-  private getReplyPolicies () {
+  private getResolvedConfig () {
     const config = Config.douyin
     const diagnostic = this.getDiagnosticReplyOptions()
-    const nonVideo = config.nonVideo ?? defaultDouyinNonVideo
     return {
       video: {
-        sendContent: diagnostic?.sendContent ?? config.sendContent,
-        infoMode: config.videoInfoMode,
-        displayContent: config.displayContent,
-        longTitleFullText: config.longTitleFullText,
-        longTitleFullTextThreshold: config.longTitleFullTextThreshold
+        ...defaultDouyinVideo,
+        ...config.video,
+        danmaku: { ...defaultDouyinVideo.danmaku, ...config.video?.danmaku },
+        ...(diagnostic?.videoSendContent ? { sendContent: diagnostic.videoSendContent } : {})
       },
-      nonVideo: {
-        ...nonVideo,
-        sendContent: diagnostic?.nonVideoSendContent ?? nonVideo.sendContent
+      gallery: {
+        ...defaultDouyinGallery,
+        ...config.gallery,
+        ...(diagnostic?.gallerySendContent ? { sendContent: diagnostic.gallerySendContent } : {})
+      },
+      article: {
+        ...defaultDouyinArticle,
+        ...config.article,
+        ...(diagnostic?.articleSendContent ? { sendContent: diagnostic.articleSendContent } : {})
+      },
+      live: {
+        ...defaultDouyinLive,
+        ...config.live,
+        ...(diagnostic?.liveSendContent ? { sendContent: diagnostic.liveSendContent } : {})
+      },
+      mix: {
+        ...defaultDouyinMix,
+        ...config.mix,
+        ...(diagnostic?.mixMode ? { mode: diagnostic.mixMode } : {})
+      },
+      music: {
+        ...defaultDouyinMusic,
+        ...config.music,
+        ...(diagnostic?.musicSendContent ? { sendContent: diagnostic.musicSendContent } : {})
+      },
+      user: {
+        ...defaultDouyinUser,
+        ...config.user
+      },
+      textForward: {
+        ...defaultDouyinTextForward,
+        ...config.textForward
+      },
+      comment: {
+        ...defaultDouyinComment,
+        ...config.comment
       }
     }
   }
 
   async DouyinHandler (data: DouyinIdData) {
-    const policies = this.getReplyPolicies()
-    const nonVideoInfo = policies.nonVideo.sendContent.includes('info')
-    const nonVideoMedia = policies.nonVideo.sendContent.includes('media')
-    if (this.type === 'mix_work' && !nonVideoInfo && !nonVideoMedia) return
-    if (!nonVideoInfo && (this.type === 'user_dynamic' ||
-      (!nonVideoMedia && (this.type === 'music_work' || this.type === 'live_room_detail')))) return true
+    const cfg = this.getResolvedConfig()
+    if (this.type === 'mix_work' && cfg.mix.mode === 'off') return
+    if (this.type === 'user_dynamic' && !cfg.user.enable) return true
+    if (this.type === 'music_work' && cfg.music.sendContent.length === 0) return true
+    if (this.type === 'live_room_detail' && cfg.live.sendContent.length === 0) return true
     this.shouldSendParseTip() && this.e.reply('检测到抖音链接，开始解析')
     recordFailureTraceStep('douyin.handler.start', {
       type: this.type,
@@ -547,7 +931,7 @@ export class DouYin extends Base {
         }
         const renderPage = async (page: number) =>
           Render(this.e, 'douyin/mix', await buildDouyinMixPosterPage(mix, page), { multiPage: false })
-        if (!nonVideoMedia || this.getDiagnosticReplyOptions()) {
+        if (cfg.mix.mode === 'poster' || this.getDiagnosticReplyOptions()) {
           await replyRenderedImages(this.e, await renderPage(1))
           return
         }
@@ -604,11 +988,15 @@ export class DouYin extends Base {
           subtype: parsedPost.subtype
         })
         // 根据 API 返回的数据判断作品类型，而不是依赖 URL
+        const awemeDetail = VideoData.data.aweme_detail as Record<string, any>
         const aweme_type = VideoData.data.aweme_detail.aweme_type
         const isArticle = aweme_type === 163
         const isVideo = isDouyinVideoWorkType(aweme_type)
-        const policy = isVideo ? policies.video : policies.nonVideo
-        const { sendContent } = policy
+        const shouldSendComments = isArticle
+          ? cfg.article.sendContent.includes('comment')
+          : isVideo
+            ? cfg.video.sendContent.includes('comment')
+            : cfg.gallery.sendContent.includes('comment')
         const plainTitleType = isArticle ? 'article' : isVideo ? 'video' : 'image'
         await replyPlainVideoTitle(
           this.e,
@@ -618,10 +1006,10 @@ export class DouYin extends Base {
           plainTitleType
         )
 
-        const CommentsData = sendContent.includes('comment')
+        const CommentsData = shouldSendComments
           ? await this.amagi.douyin.fetcher.fetchWorkComments({
             aweme_id: data.aweme_id,
-            number: Config.douyin.numcomment,
+            number: cfg.comment.limit,
             typeMode: 'strict'
           })
           : null
@@ -631,32 +1019,9 @@ export class DouYin extends Base {
         let g_title
         let imagenum = 0
         if (isArticle) {
-          imagenum = sendContent.includes('info')
-            ? (await this.replyDouyinArticlePrimary(VideoData.data.aweme_detail, parsedPost, policies.nonVideo)).images.length
-            : parsedPost.images.length
+          imagenum = await this.replyDouyinArticlePrimary(awemeDetail, parsedPost, cfg.article, cfg.textForward)
         } else if (!isVideo) {
-          const graphicPlan = buildDouyinGraphicReplyPlan(VideoData.data.aweme_detail as Record<string, any>, parsedPost)
-          g_title = this.sanitizeGraphicTitle(
-            graphicPlan.title,
-            VideoData.data.aweme_detail.aweme_id ? `douyin_${VideoData.data.aweme_detail.aweme_id}` : 'douyin_graphic'
-          )
-          imagenum = graphicPlan.baseImages.length
-          if (nonVideoMedia) {
-            await this.sendGraphicBaseImages(graphicPlan, g_title)
-            await this.sendGraphicBgm(
-              data.aweme_id,
-              g_title,
-              graphicPlan.bgmUrl || resolveDouyinMusicUrl(VideoData.data.aweme_detail.music),
-              graphicPlan.bgmBackupUrls
-            )
-            await this.sendGraphicDerivedArtifacts(
-              data.aweme_id,
-              g_title,
-              graphicPlan.liveItems,
-              graphicPlan.bgmUrl,
-              graphicPlan.bgmBackupUrls
-            )
-          }
+          imagenum = await this.replyDouyinGalleryWork(awemeDetail, parsedPost, data.aweme_id, cfg.gallery, cfg.textForward)
         }
 
         /** 视频 */
@@ -678,8 +1043,8 @@ export class DouYin extends Base {
               `)
           selectedVideo = douyinProcessVideos(
             bitrates,
-            Config.douyin.videoQuality,
-            Config.douyin.maxAutoVideoSize
+            cfg.video.quality,
+            cfg.video.maxAutoSize
           )[0]
           FPS = selectedVideo?.FPS
           const selectedAddress = selectedVideo?.play_addr
@@ -715,106 +1080,52 @@ export class DouYin extends Base {
         const videoIdentity = buildDouyinMediaCacheIdentity(buildDouyinWorkMediaBaseKey(data.aweme_id, `video:${videoSource.join(':')}`))
         const mp4size = selectedVideoAddr?.data_size === undefined ? '' : (selectedVideoAddr.data_size / (1024 * 1024)).toFixed(2)
 
-        const awemeDetail = VideoData.data.aweme_detail as Record<string, any>
-        const longTitleText = resolveDouyinWorkDisplayText(awemeDetail, parsedPost.title)
-        const shouldSendLongTitleFullText = !isArticle && policy.longTitleFullText &&
-          shouldUseDouyinLongTextCard(
-            awemeDetail,
-            longTitleText,
-            policy.longTitleFullTextThreshold
-          )
-
-        if (shouldSendLongTitleFullText) {
-          if (policy.infoMode === 'text') {
-            await this.e.reply(longTitleText)
-          } else {
-            const longTextCard = await Render(this.e, 'douyin/long-text-work', await resolveDouyinLongTextWorkData(
+        if (isVideo) {
+          const longTitleText = resolveDouyinWorkDisplayText(awemeDetail, parsedPost.title)
+          const shouldSendLongTitleFullText = cfg.video.longTitleFullText &&
+            shouldUseDouyinLongTextCard(
               awemeDetail,
-              {
-                title: longTitleText,
-                createTime: this.formatDouyinWorkCreateTime(awemeDetail.create_time),
-                shareUrl: awemeDetail.share_url
-              }
-            ))
-            await replyRenderedImages(this.e, longTextCard)
-          }
-        } else if (sendContent.includes('info') && !isArticle) {
-          if (policy.infoMode === 'text') {
-            const cover = policy.displayContent.includes('cover')
-              ? await resolveDouyinImageForRender(getWorkCoverCandidates(getWorkTypeInfo(awemeDetail), awemeDetail), { output: 'onebot' })
-              : undefined
-            const coverUrl = cover && !cover.startsWith('base64://') ? await processImageUrl(cover, VideoData.data.aweme_detail.desc) : cover
-            const { digg_count, share_count, collect_count, comment_count, recommend_count } = VideoData.data.aweme_detail.statistics
-            const replyContent = buildParsedPostTextModeReply(parsedPost, policy.displayContent, {
-              coverUrl,
-              statsText: formatVideoStats(digg_count, share_count, collect_count, comment_count, recommend_count)
-            })
+              longTitleText,
+              cfg.video.longTitleThreshold
+            )
 
-            if (replyContent.length > 0) {
-              await this.e.reply(replyContent)
+          if (shouldSendLongTitleFullText) {
+            if (cfg.video.infoMode === 'text') {
+              await this.e.reply(longTitleText)
+            } else {
+              const longTextCard = await Render(this.e, 'douyin/long-text-work', await resolveDouyinLongTextWorkData(
+                awemeDetail,
+                {
+                  title: longTitleText,
+                  createTime: this.formatDouyinWorkCreateTime(awemeDetail.create_time),
+                  shareUrl: awemeDetail.share_url
+                }
+              ))
+              await replyRenderedImages(this.e, longTextCard)
             }
-          } else {
-            const userProfile = await this.fetchOptionalUserProfile(
-              VideoData.data.aweme_detail.author?.sec_uid,
-              '作者账号资料'
-            )
+          } else if (cfg.video.sendContent.includes('info')) {
+            if (cfg.video.infoMode === 'text') {
+              const cover = cfg.video.textFields.includes('cover')
+                ? await resolveDouyinImageForRender(getWorkCoverCandidates(getWorkTypeInfo(awemeDetail), awemeDetail), { output: 'onebot' })
+                : undefined
+              const coverUrl = cover && !cover.startsWith('base64://') ? await processImageUrl(cover, VideoData.data.aweme_detail.desc) : cover
+              const { digg_count, share_count, collect_count, comment_count, recommend_count } = VideoData.data.aweme_detail.statistics
+              const replyContent = buildParsedPostTextModeReply(parsedPost, cfg.video.textFields, {
+                coverUrl,
+                statsText: formatVideoStats(digg_count, share_count, collect_count, comment_count, recommend_count)
+              })
 
-            // 渲染为图片
-            const videoInfoImg = await Render(this.e, 'douyin/videoInfo',
-              {
-                desc: isArticle ? VideoData.data.aweme_detail.preview_title : VideoData.data.aweme_detail.desc,
-                statistics: VideoData.data.aweme_detail.statistics,
-                aweme_id: VideoData.data.aweme_detail.aweme_id,
-                author: {
-                  name: VideoData.data.aweme_detail.author.nickname,
-                  avatar: await resolveDouyinImageForRender(getDouyinAvatarCandidates(VideoData.data.aweme_detail.author.avatar_thumb)) ?? '',
-                  short_id: VideoData.data.aweme_detail.author.unique_id === '' ? VideoData.data.aweme_detail.author.short_id : VideoData.data.aweme_detail.author.unique_id
-                },
-                user_profile: userProfile ? {
-                  ip_location: userProfile.ip_location,
-                  follower_count: userProfile.follower_count,
-                  total_favorited: userProfile.total_favorited,
-                  aweme_count: userProfile.aweme_count,
-                  gender: userProfile.gender ?? 0,
-                  user_age: userProfile.user_age ?? 0
-                } : undefined,
-                image_url: await getWorkCoverUrl(getWorkTypeInfo(awemeDetail), awemeDetail),
-                cover_size: isArticle
-                  ? (VideoData.data.aweme_detail.video.origin_cover ? {
-                    width: VideoData.data.aweme_detail.video.origin_cover.width,
-                    height: VideoData.data.aweme_detail.video.origin_cover.height
-                  } : undefined)
-                  : isVideo
-                    ? (VideoData.data.aweme_detail.video.cover_original_scale ? {
-                      width: VideoData.data.aweme_detail.video.cover_original_scale.width,
-                      height: VideoData.data.aweme_detail.video.cover_original_scale.height
-                    } : undefined)
-                    : (VideoData.data.aweme_detail.images?.[0] ? {
-                      width: VideoData.data.aweme_detail.images[0].width,
-                      height: VideoData.data.aweme_detail.images[0].height
-                    } : undefined),
-                create_time: VideoData.data.aweme_detail.create_time,
-                music: VideoData.data.aweme_detail.music ? {
-                  author: VideoData.data.aweme_detail.music.author,
-                  title: VideoData.data.aweme_detail.music.title,
-                  cover: await resolveDouyinImageForRender(getDouyinAvatarCandidates(
-                    VideoData.data.aweme_detail.music.cover_hd, VideoData.data.aweme_detail.music.cover_large
-                  )) ?? ''
-                } : undefined,
-                video: isVideo ? {
-                  duration: VideoData.data.aweme_detail.video.duration,
-                  width: VideoData.data.aweme_detail.video.width,
-                  height: VideoData.data.aweme_detail.video.height,
-                  ratio: VideoData.data.aweme_detail.video.ratio
-                } : undefined
+              if (replyContent.length > 0) {
+                await this.e.reply(replyContent)
               }
-            )
-            await replyRenderedImages(this.e, videoInfoImg)
+            } else {
+              await this.sendDouyinVideoInfoCard(awemeDetail, true)
+            }
           }
         }
 
         const sendCommentContent = async () => {
-          if (!sendContent.includes('comment')) return
+          if (!shouldSendComments) return
           if (!CommentsData) {
             throw new Error('评论配置已启用，但未获取到评论数据。')
           }
@@ -862,17 +1173,14 @@ export class DouYin extends Base {
               }
             )
             const messageElements = []
-            if (Config.douyin.commentImageCollection && douyinCommentsRes.image_url.length > 0) {
+            if (cfg.comment.collectImages && douyinCommentsRes.image_url.length > 0) {
               for (const [index, v] of douyinCommentsRes.image_url.entries()) {
                 const url = toDouyinOneBotImage(v)
                 const imageUrl = url.startsWith('base64://') ? url : await processImageUrl(url, VideoData.data.aweme_detail.desc, index)
                 messageElements.push(segment.image(imageUrl))
               }
-              const res = common.makeForward(
-                messageElements,
-                Config.app.fakeForward ? this.e.sender.userId : this.e.bot.account.selfId,
-                Config.app.fakeForward ? this.e.sender.nick : this.e.bot.account.name
-              )
+              const identity = this.getForwardIdentity()
+              const res = common.makeForward(messageElements, identity.id, identity.name)
               await sendForwardAndRecordLongTaskCompletionAnchor(this.e, res, {
                 source: '评论图片收集',
                 summary: `查看${messageElements.length}张图片`,
@@ -885,10 +1193,10 @@ export class DouYin extends Base {
         }
 
         /** 发送视频 */
-        if (sendvideofile && isVideo && policies.video.sendContent.includes('video')) {
+        if (sendvideofile && isVideo && cfg.video.sendContent.includes('video')) {
           // 获取弹幕数据（如果开启弹幕烧录）
           let danmakuList: DouyinDanmakuElem[] = []
-          if ((this.forceBurnDanmaku || Config.douyin.burnDanmaku) && video) {
+          if ((this.forceBurnDanmaku || cfg.video.danmaku.burn) && video) {
             try {
               const duration = video.duration // 视频时长（毫秒）
               logger.debug(`[抖音] 视频时长: ${duration}ms, 开始获取弹幕数据`)
@@ -907,7 +1215,7 @@ export class DouYin extends Base {
           }
 
           // 如果需要烧录弹幕，先下载视频再烧录
-          if ((this.forceBurnDanmaku || Config.douyin.burnDanmaku) && danmakuList.length > 0) {
+          if ((this.forceBurnDanmaku || cfg.video.danmaku.burn) && danmakuList.length > 0) {
             const videoFile = await downloadFile(g_video_url, {
               title: `Douyin_V_tmp_${Date.now()}.mp4`,
               headers: { ...baseHeaders, Referer: 'https://www.douyin.com' },
@@ -919,13 +1227,13 @@ export class DouYin extends Base {
               const resultPath = Common.tempDri.video + `Douyin_Result_${Date.now()}.mp4`
               logger.mark(`[抖音] 开始烧录 ${danmakuList.length} 条弹幕...`)
               const success = await burnDouyinDanmaku(videoFile.filepath, danmakuList, resultPath, {
-                danmakuArea: Config.douyin.danmakuArea,
-                verticalMode: Config.douyin.verticalMode,
-                videoCodec: Config.douyin.videoCodec,
+                danmakuArea: cfg.video.danmaku.area,
+                verticalMode: cfg.video.danmaku.verticalMode,
+                videoCodec: cfg.video.danmaku.codec,
                 encodePreset: Config.upload.compressPreset,
                 customEncodeArgs: Config.upload.compressCustomArgs,
-                danmakuFontSize: Config.douyin.danmakuFontSize,
-                danmakuOpacity: Config.douyin.danmakuOpacity
+                danmakuFontSize: cfg.video.danmaku.fontSize,
+                danmakuOpacity: cfg.video.danmaku.opacity
               })
               if (success) {
                 const filePath = Common.tempDri.video + `${Config.app.removeCache ? 'tmp_' + Date.now() : g_title}.mp4`
@@ -935,7 +1243,7 @@ export class DouYin extends Base {
                 const fileSizeInMB = Number((stats.size / (1024 * 1024)).toFixed(2))
                 await uploadFile(this.e, { filepath: filePath, totalBytes: fileSizeInMB, originTitle: g_title || '' }, '', {
                   forceH264: true,
-                  sourceIsByteVC1: Config.douyin.videoCodec === 'h265'
+                  sourceIsByteVC1: cfg.video.danmaku.codec === 'h265'
                 })
               } else {
                 await Common.removeFile(videoFile.filepath, true)
@@ -1090,7 +1398,7 @@ export class DouYin extends Base {
         })
         const music = MusicData.data.music_info
         const musicUrl = music.play_url?.uri
-        if (nonVideoInfo) {
+        if (cfg.music.sendContent.includes('info')) {
           const user = await this.fetchOptionalUserProfile(music.sec_uid, '音乐人账号资料')
           const author = [music.original_musician_display_name, music.owner_nickname, music.author, user?.nickname]
             .map(name => name?.trim()).find(Boolean) ?? '未知音乐人'
@@ -1120,7 +1428,7 @@ export class DouYin extends Base {
           })
           await replyRenderedImages(this.e, img)
         }
-        if (!nonVideoMedia) return true
+        if (!cfg.music.sendContent.includes('audio')) return true
         if (!musicUrl) {
           await this.e.reply('解析错误！该音乐抖音未提供下载链接，无法下载', { reply: true })
           return true
@@ -1242,7 +1550,7 @@ export class DouYin extends Base {
           ? roomViewerDisplay
           : Count(Number(roomViewerDisplay))
 
-        if (nonVideoInfo) {
+        if (cfg.live.sendContent.includes('info')) {
           const img = await Render(this.e, 'douyin/live', {
             image_url: await resolveDouyinImageForRender(liveItem.cover?.url_list ?? []) ?? '',
             text: liveItem.title,
@@ -1278,9 +1586,9 @@ export class DouYin extends Base {
           })
           await replyRenderedImages(this.e, img)
         }
-        if (nonVideoMedia) {
-          const durationSeconds = normalizeDouyinLiveRecordSeconds(Config.douyin.liveRecordSeconds)
-          const liveQuality = normalizeDouyinLiveQuality(Config.douyin.liveQuality)
+        if (cfg.live.sendContent.includes('record')) {
+          const durationSeconds = normalizeDouyinLiveRecordSeconds(cfg.live.recordSeconds)
+          const liveQuality = normalizeDouyinLiveQuality(cfg.live.quality)
           const recordHeaders = buildDouyinLiveRecordHeaders({
             userAgent: String((this.headers as Record<string, unknown>)?.['User-Agent'] ?? (baseHeaders as Record<string, unknown> | undefined)?.['User-Agent'] ?? ''),
             cookie: Config.cookies.douyin

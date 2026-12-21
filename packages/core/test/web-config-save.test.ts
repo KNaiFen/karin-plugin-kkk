@@ -744,15 +744,24 @@ describe('web config save normalization', () => {
     const setDouyinValue = (key: string, value: string | boolean | string[]) => {
       values.douyin.find(panel => key in panel)![key].value = value
     }
-    setDouyinValue('douyin:sendGraphicBgm', false)
-    setDouyinValue('douyin:burnDanmaku', true)
+    setDouyinValue('douyin:video:danmaku:burn', true)
+    setDouyinValue('video:sendContent', [])
+    setDouyinValue('gallery:sendContent', ['images'])
+    setDouyinValue('gallery:infoMode', 'text')
+    setDouyinValue('gallery:textFields', [])
+    setDouyinValue('douyin:gallery:longTitleFullText', true)
+    setDouyinValue('gallery:longTitleThreshold', '17')
+    setDouyinValue('article:sendContent', ['content'])
+    setDouyinValue('article:infoMode', 'text')
+    setDouyinValue('article:textFields', ['title'])
+    setDouyinValue('live:sendContent', ['info', 'record'])
+    setDouyinValue('mix:mode', 'poster')
+    setDouyinValue('music:sendContent', ['info'])
+    setDouyinValue('douyin:user:enable', false)
+    setDouyinValue('textForward:maxImages', '5')
+    setDouyinValue('textForward:maxChars', '420')
+    setDouyinValue('comment:limit', '8')
     setDouyinValue('push:jitterSeconds', '90')
-    setDouyinValue('sendContent', [])
-    setDouyinValue('nonVideo:sendContent', [])
-    setDouyinValue('nonVideo:infoMode', 'text')
-    setDouyinValue('nonVideo:displayContent', [])
-    setDouyinValue('douyin:nonVideo:longTitleFullText', true)
-    setDouyinValue('nonVideo:longTitleFullTextThreshold', '17')
     values.bilibili[0]['bilibili:sendDynamicInfoCard'].value = false
     values.guestCookie[1]['guestCookie:douyin:switch'].value = false
     values.summaryParse[0]['summaryParse:keywords'].value = []
@@ -770,13 +779,28 @@ describe('web config save normalization', () => {
     expected.app.EmojiReply = false
     expected.app.livePhotoTip = false
     expected.app.sharedCacheTtlHours = 36
-    expected.douyin.sendGraphicBgm = false
-    expected.douyin.burnDanmaku = true
-    expected.douyin.push.jitterSeconds = 90
-    expected.douyin.sendContent = []
-    expected.douyin.nonVideo = {
-      sendContent: [], infoMode: 'text', displayContent: [], longTitleFullText: true, longTitleFullTextThreshold: 17
+    expected.douyin.video.danmaku.burn = true
+    expected.douyin.video.sendContent = []
+    expected.douyin.gallery = {
+      ...expected.douyin.gallery,
+      sendContent: ['images'],
+      infoMode: 'text',
+      textFields: [],
+      longTitleFullText: true,
+      longTitleThreshold: 17
     }
+    expected.douyin.article = {
+      sendContent: ['content'],
+      infoMode: 'text',
+      textFields: ['title']
+    }
+    expected.douyin.live.sendContent = ['info', 'record']
+    expected.douyin.mix.mode = 'poster'
+    expected.douyin.music.sendContent = ['info']
+    expected.douyin.user.enable = false
+    expected.douyin.textForward = { maxImages: 5, maxChars: 420 }
+    expected.douyin.comment.limit = 8
+    expected.douyin.push.jitterSeconds = 90
     expected.bilibili.sendDynamicInfoCard = false
     expected.guestCookie.douyin.switch = false
     expected.app.summaryParse.keywords = []
@@ -802,23 +826,68 @@ describe('web config save normalization', () => {
   })
 
   it.each([
-    { video: ['video'], nonVideo: [], videoDisabled: false, liveDisabled: true, commentsDisabled: true },
-    { video: [], nonVideo: ['media', 'comment'], videoDisabled: true, liveDisabled: false, commentsDisabled: false },
-    { video: ['comment'], nonVideo: [], videoDisabled: true, liveDisabled: true, commentsDisabled: false }
-  ] as const)('uses independent video, live and comment control states: $video / $nonVideo', async ({
-    video, nonVideo, videoDisabled, liveDisabled, commentsDisabled
+    {
+      video: ['video'],
+      gallery: ['info'],
+      article: ['content'],
+      live: ['info'],
+      galleryMode: 'image',
+      articleMode: 'image',
+      videoDisabled: false,
+      galleryLiveBgmDisabled: true,
+      liveDisabled: true,
+      commentsDisabled: true,
+      textForwardDisabled: true
+    },
+    {
+      video: [],
+      gallery: ['images', 'comment'],
+      article: ['content'],
+      live: ['info', 'record'],
+      galleryMode: 'text',
+      articleMode: 'image',
+      videoDisabled: true,
+      galleryLiveBgmDisabled: false,
+      liveDisabled: false,
+      commentsDisabled: false,
+      textForwardDisabled: false
+    },
+    {
+      video: [],
+      gallery: [],
+      article: ['content', 'comment'],
+      live: [],
+      galleryMode: 'image',
+      articleMode: 'text',
+      videoDisabled: true,
+      galleryLiveBgmDisabled: true,
+      liveDisabled: true,
+      commentsDisabled: false,
+      textForwardDisabled: false
+    }
+  ] as const)('uses independent video, gallery, live, textForward and comment control states', async ({
+    video, gallery, article, live, galleryMode, articleMode,
+    videoDisabled, galleryLiveBgmDisabled, liveDisabled, commentsDisabled, textForwardDisabled
   }) => {
     const defaults = loadDefaults()
-    defaults.douyin.sendContent = [...video]
-    defaults.douyin.nonVideo.sendContent = [...nonVideo]
+    defaults.douyin.video.sendContent = [...video]
+    defaults.douyin.gallery.sendContent = [...gallery]
+    defaults.douyin.gallery.infoMode = galleryMode
+    defaults.douyin.article.sendContent = [...article]
+    defaults.douyin.article.infoMode = articleMode
+    defaults.douyin.live.sendContent = [...live]
     state.renderedConfig = defaults
     const section = (await getSettingsComponents()).find(item => item.key === 'douyin')!
     const controls = panelControls(section).flatMap(panelControls)
     const disabled = (key: string) => controls.find(control => control.key === key)!.isDisabled
-    expect(disabled('videoQuality')).toBe(videoDisabled)
-    expect(disabled('liveQuality')).toBe(liveDisabled)
-    expect(disabled('liveRecordSeconds')).toBe(liveDisabled)
-    for (const key of ['numcomment', 'subCommentLimit', 'douyin:commentImageCollection']) {
+    expect(disabled('video:quality')).toBe(videoDisabled)
+    expect(disabled('douyin:video:danmaku:burn')).toBe(videoDisabled)
+    expect(disabled('gallery:liveImageMergeMode')).toBe(galleryLiveBgmDisabled)
+    expect(disabled('live:quality')).toBe(liveDisabled)
+    expect(disabled('live:recordSeconds')).toBe(liveDisabled)
+    expect(disabled('textForward:maxImages')).toBe(textForwardDisabled)
+    expect(disabled('textForward:maxChars')).toBe(textForwardDisabled)
+    for (const key of ['comment:limit', 'comment:subLimit', 'douyin:comment:collectImages']) {
       expect(disabled(key)).toBe(commentsDisabled)
     }
   })

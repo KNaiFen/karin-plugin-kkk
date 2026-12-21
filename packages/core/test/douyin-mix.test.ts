@@ -24,7 +24,10 @@ const state = vi.hoisted(() => ({
   redirect: vi.fn(),
   config: {
     app: { parseTip: false },
-    douyin: { sendContent: ['video'], nonVideo: { sendContent: ['info'] } },
+    douyin: {
+      video: { sendContent: ['video'] },
+      mix: { mode: 'poster' as 'select' | 'poster' | 'off' }
+    },
     cookies: {},
     request: { 'User-Agent': '' }
   }
@@ -102,8 +105,8 @@ const mixResponse = (numbers: Array<number | undefined>, total_episode?: number)
 
 beforeEach(() => {
   vi.clearAllMocks()
-  state.config.douyin.sendContent = ['video']
-  state.config.douyin.nonVideo.sendContent = ['info']
+  state.config.douyin.video.sendContent = ['video']
+  state.config.douyin.mix.mode = 'poster'
   state.fetchMixAweme.mockResolvedValue({ data: mixResponse([1, 2]) })
   state.render.mockResolvedValue(images)
 })
@@ -135,7 +138,7 @@ it('assigns collection numbers by position for missing or repeated IDs and prese
   expect(playlet.episodes.map(item => [item.episode, item.aweme_id])).toEqual([[4, '103'], [3, '100'], [2, '102'], [1, '101']])
 })
 
-it('sends just the first poster in info only and diagnostic mode and skips fetching when neither output is enabled', async () => {
+it('sends just the first poster in poster and diagnostic mode and skips fetching when mix mode is off', async () => {
   const input = { type: 'mix_work', mix_id: '42' } as const
   const info = message('')
   await new DouYin(info, input).DouyinHandler(input)
@@ -144,12 +147,12 @@ it('sends just the first poster in info only and diagnostic mode and skips fetch
   expect(info.reply).toHaveBeenCalledExactlyOnceWith(images)
   expect(hasActiveEpisodeSelection(info)).toBe(false)
 
-  const diagnostic = Object.assign(message(''), { __kkkDiagnosticOptions: { sendContent: [], nonVideoSendContent: ['media'] } })
+  const diagnostic = Object.assign(message(''), { __kkkDiagnosticOptions: { mixMode: 'select' as const } })
   await new DouYin(diagnostic, input).DouyinHandler(input)
   expect(diagnostic.reply).toHaveBeenCalledExactlyOnceWith(images)
   expect(hasActiveEpisodeSelection(diagnostic)).toBe(false)
 
-  state.config.douyin.nonVideo.sendContent = ['comment']
+  state.config.douyin.mix.mode = 'off'
   await new DouYin(message(''), input).DouyinHandler(input)
   expect(state.fetchMixAweme).toHaveBeenCalledTimes(2)
 })
@@ -174,8 +177,8 @@ it('stops starting HEIC conversions after a shared 4 s page budget and still ass
 })
 
 it('uses the poster episode mapping to dispatch the selected work with the original danmaku option', async () => {
-  state.config.douyin.sendContent = []
-  state.config.douyin.nonVideo.sendContent = ['media']
+  state.config.douyin.video.sendContent = []
+  state.config.douyin.mix.mode = 'select'
   state.fetchMixAweme.mockResolvedValue({ data: mixResponse([9, 9, 4]) })
   const input = { type: 'mix_work', mix_id: '42' } as const
   const source = message('')

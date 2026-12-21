@@ -8,6 +8,8 @@ import express from 'node-karin/express'
 import YAML from 'node-karin/yaml'
 import { expect, it, vi } from 'vitest'
 
+import { buildMigratedDouyinSections, LEGACY_DOUYIN_RETIRED_KEYS } from '../src/types/config/douyin'
+
 const state = vi.hoisted(() => ({ workspace: '', defaults: '' }))
 
 vi.mock('node-karin', async importOriginal => ({
@@ -31,7 +33,7 @@ vi.mock('../src/module/db', () => ({
   getBilibiliDB: vi.fn(async () => ({}))
 }))
 
-it('migrates old YAML on disk and round trips complete GET payloads through PUT', async () => {
+it('migrates old YAML on disk (including legacy Douyin flat and nonVideo keys) and round trips GET payloads through PUT', async () => {
   state.workspace = mkdtempSync(path.join(tmpdir(), 'kkk-retired-config-'))
   state.defaults = fileURLToPath(new URL('..', import.meta.url))
   const userDir = path.join(state.workspace, 'karin-plugin-kkk', 'config')
@@ -41,11 +43,41 @@ it('migrates old YAML on disk and round trips complete GET payloads through PUT'
       keep: { priority: 612, videoTool: false }
     },
     douyin: {
-      retired: { tip: true, subCommentDepth: 3, realCommentCount: false, textMode: false },
-      keep: {
-        subCommentLimit: 8, sendContent: ['video'], videoInfoMode: 'text', displayContent: [],
-        longTitleFullText: true, longTitleFullTextThreshold: 37, sendGraphicBgm: false
-      }
+      retired: {
+        tip: true,
+        subCommentDepth: 3,
+        realCommentCount: false,
+        textMode: false,
+        sendContent: ['video'],
+        videoInfoMode: 'text',
+        displayContent: [],
+        longTitleFullText: true,
+        longTitleFullTextThreshold: 37,
+        videoQuality: '1080p',
+        maxAutoVideoSize: 88,
+        burnDanmaku: true,
+        danmakuArea: 0.75,
+        danmakuFontSize: 'large',
+        danmakuOpacity: 60,
+        verticalMode: 'standard',
+        videoCodec: 'h264',
+        sendGraphicBgm: false,
+        liveImageMergeMode: 'independent',
+        liveQuality: 'HD1',
+        liveRecordSeconds: 25,
+        numcomment: 9,
+        subCommentLimit: 8,
+        commentImageCollection: false,
+        pushvideoQuality: '4k',
+        nonVideo: {
+          sendContent: ['info', 'media'],
+          infoMode: 'text',
+          displayContent: ['title', 'author'],
+          longTitleFullText: true,
+          longTitleFullTextThreshold: 33
+        }
+      },
+      keep: { shareCommandParse: true }
     },
     bilibili: { retired: { tip: true }, keep: { realCommentCount: true } },
     kuaishou: { retired: { tip: true }, keep: { switch: false } },
@@ -60,7 +92,11 @@ it('migrates old YAML on disk and round trips complete GET payloads through PUT'
     for (const [name, { retired, keep }] of Object.entries(fixtures)) {
       const file = path.join(userDir, name + '.yaml')
       const doc = YAML.parseDocument(readFileSync(file, 'utf8'))
-      if (name === 'douyin') doc.delete('nonVideo')
+      if (name === 'douyin') {
+        for (const key of ['video', 'gallery', 'article', 'live', 'mix', 'music', 'user', 'comment']) {
+          doc.delete(key)
+        }
+      }
       for (const [key, value] of Object.entries({ ...retired, ...keep })) doc.set(key, value)
       writeFileSync(file, doc.toString())
     }
@@ -85,12 +121,54 @@ it('migrates old YAML on disk and round trips complete GET payloads through PUT'
       }
       expect(data).toMatchObject(keep)
       if (name === 'douyin') {
-        const nonVideo = {
-          sendContent: ['info', 'media'], infoMode: 'image', displayContent: ['cover', 'title', 'author', 'stats'],
-          longTitleFullText: false, longTitleFullTextThreshold: 25
+        for (const legacyKey of LEGACY_DOUYIN_RETIRED_KEYS) {
+          expect(migrated).not.toHaveProperty(legacyKey)
         }
-        expect(data.nonVideo).toEqual(nonVideo)
-        expect(migrated).toMatchObject({ ...keep, nonVideo })
+        expect(data.video).toEqual({
+          sendContent: ['video'],
+          infoMode: 'text',
+          textFields: [],
+          longTitleFullText: true,
+          longTitleThreshold: 37,
+          quality: '1080p',
+          maxAutoSize: 88,
+          danmaku: {
+            burn: true,
+            area: 0.75,
+            fontSize: 'large',
+            opacity: 60,
+            verticalMode: 'standard',
+            codec: 'h264'
+          }
+        })
+        expect(data.gallery).toEqual({
+          sendContent: ['info', 'images'],
+          infoMode: 'text',
+          textFields: ['title', 'author'],
+          longTitleFullText: true,
+          longTitleThreshold: 33,
+          liveImageMergeMode: 'independent'
+        })
+        expect(data.article).toEqual({
+          sendContent: ['content', 'images'],
+          infoMode: 'text',
+          textFields: ['title', 'author']
+        })
+        expect(data.live).toEqual({
+          sendContent: ['info'],
+          quality: 'HD1',
+          recordSeconds: 25
+        })
+        expect(data.mix).toEqual({ mode: 'select' })
+        expect(data.music).toEqual({ sendContent: ['info', 'audio'] })
+        expect(data.user).toEqual({ enable: true })
+        expect(data.textForward).toEqual({ maxImages: 3, maxChars: 300 })
+        expect(data.comment).toEqual({ limit: 9, subLimit: 8, collectImages: false })
+        expect(migrated.video).toEqual(data.video)
+        expect(migrated.gallery).toEqual(data.gallery)
+        expect(migrated.article).toEqual(data.article)
+        expect(migrated.live).toEqual(data.live)
+        expect(migrated.comment).toEqual(data.comment)
       }
 
       const put = await fetch(url, {
@@ -104,4 +182,26 @@ it('migrates old YAML on disk and round trips complete GET payloads through PUT'
     await new Promise<void>(resolve => server.close(() => resolve()))
     rmSync(state.workspace, { recursive: true, force: true })
   }
+})
+
+it('preserves explicit empty nonVideo intent and pre-4.0.66 flat YAML migration', () => {
+  const emptyNonVideo = buildMigratedDouyinSections({
+    sendContent: ['video'],
+    nonVideo: { sendContent: [], infoMode: 'image', displayContent: [] }
+  })
+  expect(emptyNonVideo.gallery?.sendContent).toEqual([])
+  expect(emptyNonVideo.article?.sendContent).toEqual([])
+  expect(emptyNonVideo.live?.sendContent).toEqual([])
+  expect(emptyNonVideo.mix).toEqual({ mode: 'off' })
+  expect(emptyNonVideo.music).toEqual({ sendContent: [] })
+  expect(emptyNonVideo.user).toEqual({ enable: false })
+
+  const pre4066 = buildMigratedDouyinSections({
+    sendContent: ['video'],
+    sendGraphicBgm: false,
+    videoInfoMode: 'text'
+  })
+  expect(pre4066.video?.sendContent).toEqual(['video'])
+  expect(pre4066.gallery?.sendContent).toEqual(['images'])
+  expect(pre4066.article?.sendContent).toEqual(['content', 'images'])
 })
