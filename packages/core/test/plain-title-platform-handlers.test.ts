@@ -422,6 +422,7 @@ const createDouyinOneWorkResult = (awemeOverrides: Partial<any> = {}) => {
     suggest_words: { suggest_words: [] },
     author: {
       nickname: '作者',
+      sec_uid: 'author-sec-uid',
       avatar_thumb: { url_list: ['https://example.com/author.jpg'] }
     },
     video: {
@@ -576,7 +577,8 @@ vi.mock('@/module/utils/amagiClient', () => ({
   amagiClient: state.amagiClient,
   bilibiliFetcher: {},
   SOFT_ERROR_CODES: {},
-  softFetch: vi.fn((fn: () => unknown) => fn())
+  softFetch: vi.fn((fn: () => unknown) => fn()),
+  runWithoutGuestCookieRecovery: <T>(fn: () => Promise<T>) => fn()
 }))
 
 vi.mock('@/platform/bilibili/genParams', () => ({

@@ -50,7 +50,10 @@ vi.mock('@/module/utils', () => ({
   replyRenderedImages: (e: Message, images: ImageElement[]) => e.reply(images)
 }))
 vi.mock('@/module/utils/Config', () => ({ Config: state.config }))
-vi.mock('@/module/utils/amagiClient', () => ({ amagiClient: {} }))
+vi.mock('@/module/utils/amagiClient', () => ({
+  amagiClient: {},
+  runWithoutGuestCookieRecovery: <T>(fn: () => Promise<T>) => fn()
+}))
 vi.mock('@/module/utils/ErrorHandler', () => ({ wrapWithErrorHandler: (fn: unknown) => fn }))
 vi.mock('@/module/utils/ErrorTrace', () => ({ recordFailureTraceStep: vi.fn() }))
 vi.mock('@/module/utils/OutboundRequest', () => ({

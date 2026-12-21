@@ -31,6 +31,7 @@ const state = vi.hoisted(() => {
     fetchMusicInfo: vi.fn(),
     fetchUserProfile: vi.fn(),
     fetchUserVideoList: vi.fn(),
+    runWithoutGuestCookieRecovery: vi.fn(<T>(fn: () => Promise<T>) => fn()),
     ctx: vi.fn(),
     sendContent: ['info'],
     nonVideoSendContent: ['info', 'media'],
@@ -287,7 +288,10 @@ vi.mock('@/platform/douyin/liveRecorder', () => ({
 
 vi.mock('@/module', () => ({ baseHeaders: {} }))
 
-vi.mock('@/module/utils/amagiClient', () => ({ amagiClient: {} }))
+vi.mock('@/module/utils/amagiClient', () => ({
+  amagiClient: {},
+  runWithoutGuestCookieRecovery: <T>(fn: () => Promise<T>) => state.runWithoutGuestCookieRecovery(fn)
+}))
 
 vi.mock('@/module/utils/Network/Network', () => ({
   Network: class {
@@ -613,6 +617,7 @@ describe('douyin graphic background audio', () => {
     await handle({ type: 'music_work', music_id: '123' })
 
     expect(state.fetchUserProfile).toHaveBeenCalledTimes(profileStatus === 'skipped' ? 0 : 1)
+    expect(state.runWithoutGuestCookieRecovery).toHaveBeenCalledTimes(profileStatus === 'skipped' ? 0 : 1)
     expect(state.warn).toHaveBeenCalledTimes(['throws', 'missing user'].includes(profileStatus) ? 1 : 0)
     expect(state.reply).toHaveBeenCalledWith(['music-card'])
     expect(state.reply).toHaveBeenCalledWith({ type: 'record', file: 'base64://YXVkaW8=' })
@@ -679,5 +684,25 @@ describe('douyin graphic background audio', () => {
     expect(state.fetchUserVideoList).toHaveBeenCalledExactlyOnceWith({ sec_uid: 'author', typeMode: 'strict' })
     expect(state.reply).toHaveBeenCalledExactlyOnceWith(['profile-card'])
     expect(state.ctx).not.toHaveBeenCalled()
+  })
+
+  it('degrades gracefully when optional author profile fetch fails while rendering graphic info card', async () => {
+    state.sendContent = ['video']
+    state.nonVideoSendContent = ['info', 'media']
+    state.sendGraphicBgm = false
+    state.fetchUserProfile.mockRejectedValueOnce(new Error('INVALID_COOKIE'))
+    state.render.mockResolvedValueOnce(['graphic-info-card'])
+
+    await parseGraphic(false)
+
+    expect(state.runWithoutGuestCookieRecovery).toHaveBeenCalledTimes(1)
+    expect(state.fetchUserProfile).toHaveBeenCalledExactlyOnceWith({ sec_uid: 'sec_uid_1', typeMode: 'strict' })
+    expect(state.warn).toHaveBeenCalledWith(expect.stringContaining('获取作者账号资料失败'))
+    expect(state.render).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'douyin/videoInfo', expect.objectContaining({
+      aweme_id: '123',
+      user_profile: undefined
+    }))
+    expect(state.reply).toHaveBeenCalledWith({ type: 'image', file: imageUrl })
+    expect(state.reply).toHaveBeenCalledWith(['graphic-info-card'])
   })
 })
