@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ParsedPost } from '../src/platform/parsedPost'
@@ -322,6 +324,27 @@ describe('summary parse parsed post cache', () => {
     expect(first).toBeTruthy()
     expect(second).toBeTruthy()
     expect(first).toBe(second)
+  })
+
+  it('ignores old Douyin work caches while reusing existing Douyin music caches', async () => {
+    const article = { platform: 'douyin', url: 'https://www.douyin.com/article/123456' } as const
+    const music = { platform: 'douyin', url: 'https://www.douyin.com/music/789' } as const
+    const legacyKey = (type: string, awemeId: string | null, musicId: string | null) => createHash('sha1')
+      .update('summary-parse-parsed-post-cache-v2')
+      .update(JSON.stringify({ idData: { aweme_id: awemeId, music_id: musicId, room_id: null, sec_uid: null, type }, platform: 'douyin' }))
+      .digest('hex')
+    writeCachedParsedPost(legacyKey('one_work', '123456', null), createParsedPost({
+      ...article, subtype: 'article', images: []
+    }))
+    writeCachedParsedPost(legacyKey('music_work', null, '789'), createParsedPost({ ...music }))
+    const fresh = createParsedPost({ ...article, subtype: 'article', images: [{ url: 'https://example.com/article.jpg' }] })
+    state.resolveParsedPostFromResolvedLink.mockResolvedValue(fresh)
+    state.getDouyinID.mockResolvedValueOnce({ type: 'music_work', music_id: '789' })
+
+    expect(await resolveParsedPostWithCache(music)).toMatchObject({ cacheHit: true })
+    expect(await resolveParsedPostWithCache(article)).toEqual({ parsedPost: fresh, cacheHit: false })
+    expect(await resolveParsedPostWithCache(article)).toMatchObject({ cacheHit: true, parsedPost: { images: fresh.images } })
+    expect(state.resolveParsedPostFromResolvedLink).toHaveBeenCalledExactlyOnceWith(article)
   })
 
   it('normalizes equivalent wechat article links into the same cache key', async () => {

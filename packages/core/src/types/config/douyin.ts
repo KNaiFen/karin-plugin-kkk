@@ -1,5 +1,13 @@
 import type { plainTitleReplyConfigCompat } from './plainTitleReply'
 
+export const defaultDouyinNonVideo: douyinConfig['nonVideo'] = {
+  sendContent: ['info', 'media'],
+  infoMode: 'image',
+  displayContent: ['cover', 'title', 'author', 'stats'],
+  longTitleFullText: false,
+  longTitleFullTextThreshold: 25
+}
+
 /** 定义抖音解析工具的配置接口 */
 export interface douyinConfig {
   /** 抖音解析开关，单独开关，受「总开关」影响 */
@@ -8,8 +16,17 @@ export interface douyinConfig {
   /** 匿名解析抖音分享口令 */
   shareCommandParse: boolean
 
-  /** 解析时发送的内容，可选值：'info'(视频信息)、'comment'(评论图片)、'video'(视频文件/直播片段) */
+  /** 视频作品解析时发送的信息、评论或视频文件 */
   sendContent: ('info' | 'comment' | 'video')[]
+
+  /** 图文、文章、主页、合集、音乐和直播的独立发送设置 */
+  nonVideo: {
+    sendContent: ('info' | 'media' | 'comment')[]
+    infoMode: 'text' | 'image'
+    displayContent: douyinConfig['displayContent']
+    longTitleFullText: boolean
+    longTitleFullTextThreshold: number
+  }
 
   /** 解析图集或图文时是否以语音消息发送背景音乐，不影响 Live Photo 合成视频的配乐 */
   sendGraphicBgm: boolean
@@ -32,7 +49,7 @@ export interface douyinConfig {
    */
   liveImageMergeMode: 'continuous' | 'independent'
 
-  /** 直播片段录制时长（秒），仅在 sendContent 包含 'video' 且直播中时生效 */
+  /** 直播片段录制时长（秒），仅在 nonVideo.sendContent 包含 'media' 且直播中时生效 */
   liveRecordSeconds: number
 
   /** 直播拉流清晰度，auto 会优先选择最高可用清晰度 */
@@ -52,7 +69,7 @@ export interface douyinConfig {
    * - 'image'(图片模式) */
   videoInfoMode: 'text' | 'image'
 
-  /** 非文章、非直播作品标题超过配置阈值时，独立发送完整标题 */
+  /** 视频作品标题超过配置阈值时，独立发送完整标题 */
   longTitleFullText: boolean
 
   /** 主动解析触发长标题全文输出的 Unicode 字素数阈值 */

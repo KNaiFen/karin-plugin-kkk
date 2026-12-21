@@ -88,6 +88,16 @@ vi.mock('@/platform/zhihu', () => ({}))
 
 const raw = '§(AA[0-9]{4})§'
 const command = '§AA1234§'
+const articlePattern = '[ωω|我|好|嗯|哈|︽︽|ǚǚ]([0-9a-zA-Z]{11,16})[ωω|我|好|嗯|哈|︽︽|ǚǚ]'
+const articleCapture = 'Kbx2C7vlmThpc9'
+const articleDelimited = 'ǚǚ ' + articleCapture + ' ︽︽'
+const articleCommand = '9n 06/06:2pm t@r.EU 【南周删文：当旧时代的赎罪券，遇上后现代】长按复制打开抖音，即可阅读文:/章 ' + articleDelimited
+const articleId = '7720176174617365786'
+const articleUrl = 'https://www.douyin.com/article/' + articleId
+const articleCarrier = {
+  status_code: 0,
+  data: { schema: 'aweme://article/detail?item_id=' + articleId, share_scene: 'long_article' }
+}
 const notFound = { status_code: 0, data: { schema: null } }
 const resolved = (schema = 'aweme://detail/42') => ({ status_code: 0, data: { schema } })
 const canonical = 'https://www.douyin.com/video/42'
@@ -122,7 +132,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
-it('compiles supported Unicode escapes, drops broad and invalid rules, and deduplicates full matches in rule order', async () => {
+it('compiles supported Unicode escapes, drops broad and invalid rules, and deduplicates matches in rule order', async () => {
   const { compileDouyinShareCommandPatterns, extractDouyinShareCommandMatches } = await load()
   const rules = compileDouyinShareCommandPatterns([
     String.raw`\x{00A7}(AA[0-9]{4})\U000000A7`,
@@ -131,11 +141,72 @@ it('compiles supported Unicode escapes, drops broad and invalid rules, and dedup
   ])
   expect(rules.map(rule => rule.flags)).toEqual(['gu', 'gu', 'gu', 'gu'])
   expect(extractDouyinShareCommandMatches('!BB4321! ' + command + ' ' + command, rules)).toEqual([
-    { full: command, capture: 'AA1234' }, { full: '!BB4321!', capture: 'BB4321' }
+    { full: command, capture: 'AA1234', preferCapture: false },
+    { full: '!BB4321!', capture: 'BB4321', preferCapture: false }
   ])
   expect(extractDouyinShareCommandMatches('x'.repeat(2001) + command, rules)).toEqual([])
   expect(compileDouyinShareCommandPatterns(Array(65).fill(raw))).toHaveLength(64)
 })
+
+it.each([articleDelimited, 'ǚǚ' + articleCapture + '︽︽', 'ǚǚ\t' + articleCapture + '\t︽︽'])(
+  'prefers the complete two-symbol match and redeems the bare article code once: %s', async (input) => {
+    state.settings.mockResolvedValue({ status_code: 0, command_patterns: [articlePattern] })
+    const share = await load()
+    const rules = await share.loadDouyinShareCommandPatterns()
+    expect(share.extractDouyinShareCommandMatches(input, rules!)).toEqual([
+      { full: input, capture: articleCapture, preferCapture: true }
+    ])
+    state.carrier.mockResolvedValue(articleCarrier)
+    const event = message(input === articleDelimited ? articleCommand : input)
+    const route = vi.fn()
+    await dispatch(event, route)
+    expect(event.msg).toContain('\n' + articleUrl)
+    expect(route).toHaveBeenCalledExactlyOnceWith(event)
+    expect(state.carrier).toHaveBeenCalledExactlyOnceWith(articleCapture, 3, 4000)
+  }
+)
+
+it('routes a quoted article command to its canonical article URL after one bare code request', async () => {
+  state.settings.mockResolvedValue({ status_code: 0, command_patterns: [articlePattern] })
+  state.quote.mockResolvedValue(articleCommand)
+  state.carrier.mockResolvedValue(articleCarrier)
+  state.getId.mockResolvedValue({ type: 'one_work', aweme_id: articleId, typeHint: 'article' })
+  await load()
+  const event = message('#解析')
+  await state.commands.get('kkk-视频功能-引用解析')!(event)
+  expect(state.carrier).toHaveBeenCalledExactlyOnceWith(articleCapture, 3, expect.any(Number))
+  expect(state.getId).toHaveBeenCalledExactlyOnceWith(event, articleUrl)
+  expect(state.handler).toHaveBeenCalledExactlyOnceWith({ type: 'one_work', aweme_id: articleId, typeHint: 'article' })
+})
+
+it('tries only carrier types 3 and 4 with the bare article code under one deadline', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  state.settings.mockResolvedValue({ status_code: 0, command_patterns: [articlePattern] })
+  state.carrier.mockImplementationOnce(async () => {
+    vi.setSystemTime(Date.now() + 5000)
+    return notFound
+  }).mockResolvedValueOnce(articleCarrier)
+  const share = await load()
+  expect(await share.resolveDouyinShareCommandExplicit(articleCommand)).toMatchObject({ status: 'resolved' })
+  expect(state.carrier.mock.calls).toEqual([[articleCapture, 3, 9000], [articleCapture, 4, 4000]])
+})
+
+it.each(['我 abcdef123456 好', '## ABC123456789 ##', '%% ABC123456789 %%', 'ǚǚ\n' + articleCapture + '\n︽︽'])(
+  'passes ordinary text through without attempting redemption: %s', async (input) => {
+    state.settings.mockResolvedValue({
+      status_code: 0, command_patterns: [articlePattern, '##([0-9a-zA-Z]{11,16})##', '%%([0-9a-zA-Z]{11,16})%%']
+    })
+    const share = await load()
+    const rules = await share.loadDouyinShareCommandPatterns()
+    expect(share.extractDouyinShareCommandMatches(input, rules!)).toEqual([])
+    const event = message(input)
+    const route = vi.fn()
+    await dispatch(event, route)
+    expect(route).toHaveBeenCalledExactlyOnceWith(event)
+    expect(await share.resolveDouyinShareCommandExplicit(input)).toEqual({ status: 'not_recognized' })
+    expect(state.carrier).not.toHaveBeenCalled()
+  }
+)
 
 it('passes cold chat through while merging background refreshes and skips guarded input with zero requests', async () => {
   const pending = Promise.withResolvers<unknown>()

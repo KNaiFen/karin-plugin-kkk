@@ -22,7 +22,12 @@ const state = vi.hoisted(() => ({
   render: vi.fn(),
   heic: vi.fn(),
   redirect: vi.fn(),
-  config: { app: { parseTip: false }, douyin: { sendContent: ['info'] }, cookies: {}, request: { 'User-Agent': '' } }
+  config: {
+    app: { parseTip: false },
+    douyin: { sendContent: ['video'], nonVideo: { sendContent: ['info'] } },
+    cookies: {},
+    request: { 'User-Agent': '' }
+  }
 }))
 
 vi.mock('node-karin', () => ({
@@ -94,7 +99,8 @@ const mixResponse = (numbers: Array<number | undefined>, total_episode?: number)
 
 beforeEach(() => {
   vi.clearAllMocks()
-  state.config.douyin.sendContent = ['info']
+  state.config.douyin.sendContent = ['video']
+  state.config.douyin.nonVideo.sendContent = ['info']
   state.fetchMixAweme.mockResolvedValue({ data: mixResponse([1, 2]) })
   state.render.mockResolvedValue(images)
 })
@@ -135,12 +141,12 @@ it('sends just the first poster in info only and diagnostic mode and skips fetch
   expect(info.reply).toHaveBeenCalledExactlyOnceWith(images)
   expect(hasActiveEpisodeSelection(info)).toBe(false)
 
-  const diagnostic = Object.assign(message(''), { __kkkDiagnosticOptions: { sendContent: ['video'] } })
+  const diagnostic = Object.assign(message(''), { __kkkDiagnosticOptions: { sendContent: [], nonVideoSendContent: ['media'] } })
   await new DouYin(diagnostic, input).DouyinHandler(input)
   expect(diagnostic.reply).toHaveBeenCalledExactlyOnceWith(images)
   expect(hasActiveEpisodeSelection(diagnostic)).toBe(false)
 
-  state.config.douyin.sendContent = ['comment']
+  state.config.douyin.nonVideo.sendContent = ['comment']
   await new DouYin(message(''), input).DouyinHandler(input)
   expect(state.fetchMixAweme).toHaveBeenCalledTimes(2)
 })
@@ -165,7 +171,8 @@ it('stops starting HEIC conversions after a shared 4 s page budget and still ass
 })
 
 it('uses the poster episode mapping to dispatch the selected work with the original danmaku option', async () => {
-  state.config.douyin.sendContent = ['video']
+  state.config.douyin.sendContent = []
+  state.config.douyin.nonVideo.sendContent = ['media']
   state.fetchMixAweme.mockResolvedValue({ data: mixResponse([9, 9, 4]) })
   const input = { type: 'mix_work', mix_id: '42' } as const
   const source = message('')

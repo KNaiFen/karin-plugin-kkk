@@ -43,6 +43,7 @@ import { getWeiboID } from '@/platform/weibo/getID'
 import { getXID } from '@/platform/x/getID'
 import { getXiaohongshuID } from '@/platform/xiaohongshu/getID'
 import { getZhihuID } from '@/platform/zhihu/getID'
+import { defaultDouyinNonVideo } from '@/types/config/douyin'
 
 export const DIAGNOSTIC_PARSE_BY_URL_PLATFORMS = [
   'douyin',
@@ -207,6 +208,8 @@ const normalizeInput = (payload: DiagnosticRequestPayload): string => {
 const inferPlainTitleType = (post: ParsedPost): PlainTitleReplyType => {
   if (post.subtype === 'live') return 'live'
   if (post.subtype === 'article') return 'article'
+  if (post.platform === 'douyin' && (post.subtype === 'image' || post.subtype === 'note')) return 'image'
+  if (post.platform === 'douyin' && post.subtype === 'video') return 'video'
   if (post.primaryVideo?.url || post.videos.length > 0) return 'video'
   if (post.images.length > 0 || post.subtype === 'image' || post.subtype === 'note') return 'image'
   return 'text'
@@ -371,9 +374,11 @@ const buildReplySummary = (
     }
   }
 
-  const sendContent = Array.isArray(platformConfig.sendContent)
-    ? platformConfig.sendContent
-    : (defaultSendContent[platform] ?? [])
+  const douyinNonVideo = platform === 'douyin' && contentType !== 'video'
+  const configuredSendContent = douyinNonVideo ? platformConfig.nonVideo?.sendContent : platformConfig.sendContent
+  const sendContent = Array.isArray(configuredSendContent)
+    ? configuredSendContent
+    : (douyinNonVideo ? defaultDouyinNonVideo.sendContent : defaultSendContent[platform] ?? [])
 
   for (const item of sendContent) {
     if (!plannedOutputs.includes(item)) {
@@ -387,7 +392,9 @@ const buildReplySummary = (
     plainTitleText,
     plannedOutputs,
     renderCardEnabled,
-    fullHandlerDownloadsMedia: plannedOutputs.includes('video') && Boolean(post.primaryVideo?.url),
+    fullHandlerDownloadsMedia: platform === 'douyin'
+      ? (douyinNonVideo ? Boolean(post.primaryVideo?.url) : plannedOutputs.includes('video'))
+      : plannedOutputs.includes('video') && Boolean(post.primaryVideo?.url),
     notes
   }
 }
@@ -461,7 +468,8 @@ const runDouyinHandlerSimulation = async (idData: unknown): Promise<DiagnosticSi
   const synthetic = createSyntheticDiagnosticEvent()
   synthetic.event.__kkkDiagnosticOptions = {
     parseTip: false,
-    sendContent: ['video']
+    sendContent: ['video'],
+    nonVideoSendContent: ['info', 'media']
   }
   await new DouYin(synthetic.event, idData as any).DouyinHandler(idData as any)
   return synthetic.summarize()

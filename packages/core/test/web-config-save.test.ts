@@ -741,9 +741,18 @@ describe('web config save normalization', () => {
     expect(livePhotoPanel.livePhotoTip.value).toBe(true)
     livePhotoPanel.livePhotoTip.value = false
     values.app[3].sharedCacheTtlHours.value = '36'
-    values.douyin[0]['douyin:sendGraphicBgm'].value = false
-    values.douyin[2]['douyin:burnDanmaku'].value = true
-    values.douyin[3]['push:jitterSeconds'].value = '90'
+    const setDouyinValue = (key: string, value: string | boolean | string[]) => {
+      values.douyin.find(panel => key in panel)![key].value = value
+    }
+    setDouyinValue('douyin:sendGraphicBgm', false)
+    setDouyinValue('douyin:burnDanmaku', true)
+    setDouyinValue('push:jitterSeconds', '90')
+    setDouyinValue('sendContent', [])
+    setDouyinValue('nonVideo:sendContent', [])
+    setDouyinValue('nonVideo:infoMode', 'text')
+    setDouyinValue('nonVideo:displayContent', [])
+    setDouyinValue('douyin:nonVideo:longTitleFullText', true)
+    setDouyinValue('nonVideo:longTitleFullTextThreshold', '17')
     values.bilibili[0]['bilibili:sendDynamicInfoCard'].value = false
     values.guestCookie[1]['guestCookie:douyin:switch'].value = false
     values.summaryParse[0]['summaryParse:keywords'].value = []
@@ -764,6 +773,10 @@ describe('web config save normalization', () => {
     expected.douyin.sendGraphicBgm = false
     expected.douyin.burnDanmaku = true
     expected.douyin.push.jitterSeconds = 90
+    expected.douyin.sendContent = []
+    expected.douyin.nonVideo = {
+      sendContent: [], infoMode: 'text', displayContent: [], longTitleFullText: true, longTitleFullTextThreshold: 17
+    }
     expected.bilibili.sendDynamicInfoCard = false
     expected.guestCookie.douyin.switch = false
     expected.app.summaryParse.keywords = []
@@ -786,6 +799,28 @@ describe('web config save normalization', () => {
       ['guestCookie', expected.guestCookie]
     ])
     expect(state.syncConfigToDatabase).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { video: ['video'], nonVideo: [], videoDisabled: false, liveDisabled: true, commentsDisabled: true },
+    { video: [], nonVideo: ['media', 'comment'], videoDisabled: true, liveDisabled: false, commentsDisabled: false },
+    { video: ['comment'], nonVideo: [], videoDisabled: true, liveDisabled: true, commentsDisabled: false }
+  ] as const)('uses independent video, live and comment control states: $video / $nonVideo', async ({
+    video, nonVideo, videoDisabled, liveDisabled, commentsDisabled
+  }) => {
+    const defaults = loadDefaults()
+    defaults.douyin.sendContent = [...video]
+    defaults.douyin.nonVideo.sendContent = [...nonVideo]
+    state.renderedConfig = defaults
+    const section = (await getSettingsComponents()).find(item => item.key === 'douyin')!
+    const controls = panelControls(section).flatMap(panelControls)
+    const disabled = (key: string) => controls.find(control => control.key === key)!.isDisabled
+    expect(disabled('videoQuality')).toBe(videoDisabled)
+    expect(disabled('liveQuality')).toBe(liveDisabled)
+    expect(disabled('liveRecordSeconds')).toBe(liveDisabled)
+    for (const key of ['numcomment', 'subCommentLimit', 'douyin:commentImageCollection']) {
+      expect(disabled(key)).toBe(commentsDisabled)
+    }
   })
 
   it('does not return or accept the internal token and only saves changed public Cookie fields', async () => {

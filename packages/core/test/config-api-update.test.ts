@@ -1621,6 +1621,13 @@ describe('config api update', () => {
     const douyin = {
       switch: true,
       sendContent: ['info', 'comment', 'video'],
+      nonVideo: {
+        sendContent: ['info', 'media'],
+        infoMode: 'text',
+        displayContent: ['title'],
+        longTitleFullText: true,
+        longTitleFullTextThreshold: 31
+      },
       plainTitleReply: { switch: true, types: ['video', 'image', 'article', 'live'] },
       numcomment: 5,
       subCommentLimit: 5,
@@ -1653,15 +1660,40 @@ describe('config api update', () => {
       }
     }
     state.allConfig.douyin = douyin as any
-    const res = createResponse()
-
-    await updateConfigModule({
-      params: { module: 'douyin' },
-      body: douyin
-    } as any, res as any)
+    const get = await configRequest(getConfigModule, 'douyin')
+    expect(get.statusCode).toBe(200)
+    expect(get.payload.data.nonVideo).toEqual(douyin.nonVideo)
+    const res = await configRequest(updateConfigModule, 'douyin', get.payload.data)
 
     expect(res.statusCode).toBe(200)
     expect(state.modifyPro).toHaveBeenCalledWith('douyin', douyin)
+
+    const empty = { sendContent: [], nonVideo: { sendContent: [], displayContent: [] } }
+    expect((await configRequest(updateConfigModule, 'douyin', empty)).statusCode).toBe(200)
+    expect(state.modifyPro).toHaveBeenLastCalledWith('douyin', empty)
+
+    for (const [key, value] of [
+      ['nonVideo.sendContent', []], ['nonVideo.displayContent', []],
+      ['nonVideo.infoMode', 'image'], ['nonVideo.longTitleFullTextThreshold', 10000]
+    ] as const) {
+      expect((await configRequest(patchConfigItem, 'douyin', { key, value })).statusCode).toBe(200)
+      expect(state.modify).toHaveBeenLastCalledWith('douyin', key, value)
+    }
+  })
+
+  it.each([
+    ['sendContent', ['video']], ['infoMode', 'markdown'], ['displayContent', ['desc']], ['longTitleFullTextThreshold', 10001]
+  ])('rejects invalid Douyin nonVideo.%s on PUT and PATCH', async (field, value) => {
+    const key = 'nonVideo.' + field
+    for (const response of [
+      await configRequest(updateConfigModule, 'douyin', { nonVideo: { [field]: value } }),
+      await configRequest(patchConfigItem, 'douyin', { key, value })
+    ]) {
+      expect(response.statusCode).toBe(400)
+      expect(response.payload.message).toContain(key)
+    }
+    expect(state.modifyPro).not.toHaveBeenCalled()
+    expect(state.modify).not.toHaveBeenCalled()
   })
 
   it('strips _method only at the HTTP body top level', async () => {

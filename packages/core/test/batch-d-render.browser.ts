@@ -12,6 +12,8 @@ import { getBrowserLaunchOptions } from '../src/module/utils/BrowserRuntime'
 import { QRCodeScanner } from '../src/module/utils/QRCodeScanner'
 import { Render } from '../src/module/utils/Render'
 import { createQrCodePlugin } from '../src/module/utils/Render/plugins'
+import { normalizeDouyinArticleContent } from '../src/platform/douyin/articleContent'
+import { buildDouyinWorkResultFromHtmlWork, parseDouyinHtmlWork } from '../src/platform/douyin/html'
 
 const state = vi.hoisted(() => ({
   outputDir: '',
@@ -198,5 +200,49 @@ it('真实 Chromium 长文截图不断开文本行、独占行 Emoji 或文章�
   } finally {
     screenshot.mockRestore()
     newPage.mockRestore()
+  }
+})
+
+it('在 Chromium 显示分享页回退文章的高清正文图和阅读时长', async () => {
+  const markdownUrl = 'https://example.test/thumbnail.png'
+  const item = {
+    aweme_id: '7720176174617365786',
+    aweme_type: 163,
+    article_info: {
+      article_title: '文章回退验证',
+      article_content: JSON.stringify({ markdown: '正文\n\n![图片描述](' + markdownUrl + ' width=64 height=64)' }),
+      fe_data: JSON.stringify({
+        image_list: [{ high_image_url: picture, origin_image_url: picture, markdown_url: markdownUrl }],
+        read_time: 3,
+        head_poster_list: { url_list: [picture] }
+      })
+    }
+  }
+  const loaderData = { 'article_(id)/page': { aweme_detail: item } }
+  const work = parseDouyinHtmlWork('<script>window._ROUTER_DATA = ' + JSON.stringify({ loaderData }) + '</script>')
+  const article = normalizeDouyinArticleContent(buildDouyinWorkResultFromHtmlWork(work).data.aweme_detail)
+  const result = await reactServerRender<'douyin'>({
+    request: {
+      templateType: 'douyin', templateName: 'article-work', scale: 0.5,
+      data: {
+        title: article.title, markdown: article.markdownOrText, images: article.images, cover_url: article.coverUrl,
+        read_time: article.readTime, dianzan: '0', pinglun: '0', shouchang: '0', share: '0', create_time: '2026-12-21',
+        avater_url: picture, username: '作者', 抖音号: '123', 获赞: '0', 关注: '0', 粉丝: '0', share_url: ''
+      }
+    },
+    outputDir: state.outputDir, resourcePaths: resources
+  })
+  expect(result.success, result.error).toBe(true)
+  const page = await handle.browser.newPage()
+  try {
+    await page.goto(pathToFileURL(result.htmlPath).href)
+    const image = await page.waitForSelector('img[alt="图片描述"]')
+    if (!image) throw new Error('文章正文图未渲染')
+    expect(await image.evaluate(img => ({ src: img.getAttribute('src'), width: img.naturalWidth })))
+      .toEqual({ src: picture, width: 64 })
+    expect(await page.$eval('#container', el => el.textContent)).toContain('阅读 3 分钟')
+    expect((await image.screenshot({ type: 'png' })).byteLength).toBeGreaterThan(0)
+  } finally {
+    await page.close()
   }
 })
