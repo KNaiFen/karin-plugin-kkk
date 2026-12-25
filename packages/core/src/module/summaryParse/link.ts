@@ -1,4 +1,5 @@
 import {
+  DOUYIN_MESSAGE_LINK_REGEX,
   extractBilibiliMessageUrl,
   extractDouyinMessageUrl,
   extractGithubMessageUrl,
@@ -77,7 +78,7 @@ export const extractSummaryResolvedLinks = (message: string): SummaryResolvedLin
   }
 
   pushMatches('bilibili', /(https?:\/\/(?:(?:www\.|m\.|t\.|live\.)?bilibili\.com|b23\.tv|bili2233\.cn)\/[a-zA-Z0-9_\-.~:/?#[\]@!$&'()*+,;=]+)/ig, extractBilibiliMessageUrl)
-  pushMatches('douyin', /https?:\/\/(?:www|v|jx|m|jingxuan|live)\.(?:douyin|iesdouyin)\.com[a-zA-Z0-9_\-.~:/?#[\]@!$&'()*+,;=%]*/ig, extractDouyinMessageUrl)
+  pushMatches('douyin', DOUYIN_MESSAGE_LINK_REGEX, extractDouyinMessageUrl)
   pushMatches('tiktok', /https?:\/\/(?:www|m|vm|vt)\.tiktok\.com[a-zA-Z0-9_\-.~:/?#[\]@!$&'()*+,;=%]*/ig, extractTikTokMessageUrl)
   pushMatches('heybox', /https?:\/\/(?:(?:api|www)\.)?xiaoheihe\.cn[a-zA-Z0-9_\-.~:/?#[\]@!$&'()*+,;=%]*/ig, extractHeyBoxMessageUrl)
   pushMatches('x', /https?:\/\/(?:(?:www\.)?(?:x|twitter)\.com)\/[A-Za-z0-9_]{1,20}\/status\/\d+(?:\/[a-zA-Z0-9_\-.~:/?#[\]@!$&'()*+,;=%]*)?/ig, extractXMessageUrl)

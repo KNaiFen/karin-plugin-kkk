@@ -233,6 +233,9 @@ export const resolveDouyinParsedPost = async (url: string): Promise<ParsedPost> 
   })
   const idData = await getDouyinID({} as any, url, false)
   recordFailureTraceStep('douyin.parsed-post.resolve.id', idData)
+  if (!idData.type && !idData.aweme_id) {
+    throw new Error('无法获取抖音作品ID，链接可能已失效或不受支持')
+  }
   if (idData.type === 'mix_work') {
     throw new Error('合集/短剧链接请先发送链接选择具体单集后再进行总结或转写')
   }

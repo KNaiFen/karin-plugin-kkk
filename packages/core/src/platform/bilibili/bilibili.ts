@@ -158,6 +158,9 @@ export class Bilibili extends Base {
   }
 
   async BilibiliHandler (iddata: BilibiliId): Promise<boolean | undefined> {
+    if (!this.Type) {
+      throw new Error('无法获取B站作品ID，链接可能已失效或不受支持')
+    }
     Config.app.parseTip && await this.e.reply('检测到B站链接，开始解析')
     switch (this.Type) {
       case 'one_video': {
@@ -1518,7 +1521,7 @@ export class Bilibili extends Base {
         break
       }
       default:
-        break
+        throw new Error(`暂不支持解析的B站作品类型: ${String(this.Type)}`)
     }
   }
 }

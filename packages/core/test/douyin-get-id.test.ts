@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { extractDouyinLiveRoomId, getDouyinID, parseDouyinLongLink } from '../src/platform/douyin/getID'
+import { extractDouyinLiveRoomId, getDouyinID, normalizeDouyinShortUrl, parseDouyinLongLink } from '../src/platform/douyin/getID'
 
 const proxy = vi.hoisted(() => ({ switch: true, host: '127.0.0.1', port: 0, protocol: 'http' }))
 
@@ -28,6 +28,15 @@ describe('Douyin link id helpers', () => {
       type: 'live_room_detail',
       room_id: '717267717594'
     })
+  })
+
+  it('normalizes Douyin short links with glued share-code suffixes', () => {
+    expect(normalizeDouyinShortUrl('https://v.douyin.com/NKQXSvMH7Eo/:1pm')).toBe('https://v.douyin.com/NKQXSvMH7Eo/')
+    expect(normalizeDouyinShortUrl('https://v.douyin.com/QwtkPy9WwVY/y@G.Vy:5pm')).toBe('https://v.douyin.com/QwtkPy9WwVY/')
+    expect(normalizeDouyinShortUrl('https://v.douyin.com/bQhUzzdqhFc:1pm')).toBe('https://v.douyin.com/bQhUzzdqhFc/')
+    expect(normalizeDouyinShortUrl('http://v.douyin.com/share/')).toBe('http://v.douyin.com/share/')
+    expect(normalizeDouyinShortUrl('https://v.douyin.com/Wdv0YPvpaYg')).toBe('https://v.douyin.com/Wdv0YPvpaYg')
+    expect(normalizeDouyinShortUrl('https://www.douyin.com/video/123')).toBe('https://www.douyin.com/video/123')
   })
 
   it('parses webcast reflow live links with room id and sec uid', () => {
@@ -96,6 +105,17 @@ describe('Douyin short links over HTTP', () => {
       transientCookieHeader: 'ttwid=from-middle; s_v_web_id=from-short; landing=from-final'
     })
     expect(requests).toEqual([shortUrl, middleUrl, redirectTo])
+  })
+
+  it('normalizes glued short-link suffixes before requesting the Douyin redirect', async () => {
+    redirectTo = 'http://www.douyin.com/note/7723107205554478079'
+    await expect(getDouyinID(event, `${shortUrl}:1pm`, false)).resolves.toMatchObject({
+      type: 'one_work',
+      aweme_id: '7723107205554478079',
+      resolvedUrl: redirectTo,
+      typeHint: 'note'
+    })
+    expect(requests).toEqual([shortUrl, redirectTo])
   })
 
   it('blocks an initial URL outside the Douyin allowlist before issuing a request', async () => {

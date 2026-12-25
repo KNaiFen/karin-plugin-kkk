@@ -388,4 +388,11 @@ describe('resolveDouyinParsedPost', () => {
       }
     })
   })
+
+  it('throws immediately when Douyin link resolution fails to produce a work type', async () => {
+    state.getDouyinID.mockResolvedValueOnce({} as any)
+
+    await expect(resolveDouyinParsedPost('https://v.douyin.com/invalid/')).rejects.toThrow('无法获取抖音作品ID')
+    expect(state.fetchDouyinOneWork).not.toHaveBeenCalled()
+  })
 })

@@ -907,6 +907,9 @@ export class DouYin extends Base {
   }
 
   async DouyinHandler (data: DouyinIdData) {
+    if (!this.type) {
+      throw new Error('无法获取抖音作品ID，链接可能已失效或不受支持')
+    }
     const cfg = this.getResolvedConfig()
     if (this.type === 'mix_work' && cfg.mix.mode === 'off') return
     if (this.type === 'user_dynamic' && !cfg.user.enable) return true
@@ -1638,7 +1641,7 @@ export class DouYin extends Base {
         return true
       }
       default:
-        break
+        throw new Error(`暂不支持解析的抖音作品类型: ${String(this.type)}`)
     }
   }
 }

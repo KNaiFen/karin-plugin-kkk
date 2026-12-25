@@ -1,6 +1,6 @@
 export const BILIBILI_MESSAGE_URL_REGEX = /(https?:\/\/(?:(?:www\.|m\.|t\.|live\.)?bilibili\.com|b23\.tv|bili2233\.cn)\/[a-zA-Z0-9_\-.~:\/?#[\]@!$&'()*+,;=]+)/
 export const DOUYIN_MESSAGE_URL_REGEX = /(https?:\/\/)?(?:www|v|jx|m|jingxuan|live)\.(?:douyin|iesdouyin)\.com/i
-export const DOUYIN_MESSAGE_LINK_REGEX = /https?:\/\/(?:www|v|jx|m|jingxuan|live)\.(?:douyin|iesdouyin)\.com[a-zA-Z0-9_\-.~:\/?#[\]@!$&'()*+,;=%]*/i
+export const DOUYIN_MESSAGE_LINK_REGEX = /https?:\/\/(?:v\.(?:douyin|iesdouyin)\.com\/[a-zA-Z0-9_-]+\/?|(?:www|jx|m|jingxuan|live)\.(?:douyin|iesdouyin)\.com[a-zA-Z0-9_\-.~:\/?#[\]@!$&'()*+,;=%]*)/i
 export const TIKTOK_MESSAGE_URL_REGEX = /(https?:\/\/)?(?:www|m|vm|vt)\.tiktok\.com/i
 export const TIKTOK_MESSAGE_LINK_REGEX = /https?:\/\/(?:www|m|vm|vt)\.tiktok\.com[a-zA-Z0-9_\-.~:\/?#[\]@!$&'()*+,;=%]*/i
 export const KUAISHOU_MESSAGE_URL_REGEX = /(https?:\/\/)?(?:v\.kuaishou\.com|www\.kuaishou\.com\/(?:f\/[a-zA-Z0-9]+|short-video\/[^?\s"'<>]+))/i

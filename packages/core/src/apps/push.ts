@@ -15,6 +15,8 @@ import { getDouyinAvatarCandidates, resolveDouyinImageForRender } from '@/platfo
 import { resolveDouyinLongTextWorkData, shouldUseDouyinLongTextCard } from '@/platform/douyin/longTextCard'
 import { getDouyinShareableVideoUrl, getWorkCoverUrl, getWorkTypeInfo } from '@/platform/douyin/workType'
 
+import { extractDouyinMessageUrl } from './linkExtractors'
+
 let douyinPushRunning = false
 let douyinPushPending = false
 
@@ -214,8 +216,14 @@ const handleChangeBotID = wrapWithErrorHandler(async (e) => {
 
 // 包装测试推送命令
 const handleTestDouyinPush = wrapWithErrorHandler(async (e) => {
-  const url = String(e.msg.match(/(http|https):\/\/.*\.(douyin|iesdouyin)\.com\/[^ ]+/g))
+  const url = extractDouyinMessageUrl(e.msg)
+  if (!url) {
+    throw new Error('未能在消息中找到有效的抖音链接')
+  }
   const iddata = await getDouyinID(e, url)
+  if (!iddata.aweme_id) {
+    throw new Error('无法获取抖音作品ID，链接可能已失效或不受支持')
+  }
   const workInfo = await douyinFetcher.parseWork({ aweme_id: iddata.aweme_id, typeMode: 'strict' })
 
   const realUrl = Config.douyin.push.shareType === 'web' && await new Networks({
@@ -378,7 +386,8 @@ const handleGlobalIgnore = wrapWithErrorHandler(async (e) => {
   }
 
   if (isDouyin) {
-    const idData = await getDouyinID(e, url, false)
+    const resolvedUrl = extractDouyinMessageUrl(url) ?? url
+    const idData = await getDouyinID(e, resolvedUrl, false)
     if (!idData.aweme_id) {
       await e.reply('无法解析该抖音链接')
       return true

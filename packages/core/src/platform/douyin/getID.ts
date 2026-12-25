@@ -160,6 +160,29 @@ const resolveDouyinShortRedirect = async (url: string): Promise<{ finalUrl: stri
   }
 }
 
+export const normalizeDouyinShortUrl = (url: string): string => {
+  try {
+    const parsed = new URL(url)
+    if (!['v.douyin.com', 'v.iesdouyin.com'].includes(parsed.hostname.toLowerCase())) {
+      return url
+    }
+    const cleanMatch = /^\/([a-zA-Z0-9_-]+)\/?$/.exec(parsed.pathname)
+    if (cleanMatch && !parsed.search && !parsed.hash) {
+      return url
+    }
+    const prefixMatch = /^\/([a-zA-Z0-9_-]+)(?:\/.*|[^a-zA-Z0-9_-].*)$/.exec(parsed.pathname)
+    if (prefixMatch) {
+      return `${parsed.origin}/${prefixMatch[1]}/`
+    }
+    if (cleanMatch) {
+      return `${parsed.origin}/${cleanMatch[1]}/`
+    }
+    return url
+  } catch {
+    return url
+  }
+}
+
 /**
  * 获取抖音作品ID
  * @param event 消息事件
@@ -168,18 +191,20 @@ const resolveDouyinShortRedirect = async (url: string): Promise<{ finalUrl: stri
  */
 export const getDouyinID = async (event: Message, url: string, log = true): Promise<DouyinIdData> => {
   const target = assertOutboundRequestUrlTarget(url, 'douyin-redirect')
-  const shouldResolveRedirect = ['v.douyin.com', 'jx.douyin.com', 'jingxuan.douyin.com'].includes(target.hostname)
+  const normalizedUrl = normalizeDouyinShortUrl(url)
+  const shouldResolveRedirect = ['v.douyin.com', 'v.iesdouyin.com', 'jx.douyin.com', 'jingxuan.douyin.com'].includes(target.hostname)
   recordFailureTraceStep('douyin.id.resolve.start', {
-    url,
+    url: normalizedUrl,
+    ...(normalizedUrl !== url ? { rawUrl: url } : {}),
     shouldResolveRedirect
   })
 
   if (!shouldResolveRedirect) {
-    const directResult = parseDouyinLongLink(url)
+    const directResult = parseDouyinLongLink(normalizedUrl)
     if (directResult.type) {
       if (directResult.type === 'one_work') {
-        directResult.resolvedUrl = url
-        directResult.typeHint = getDouyinTypeHintFromLink(url)
+        directResult.resolvedUrl = normalizedUrl
+        directResult.typeHint = getDouyinTypeHintFromLink(normalizedUrl)
       }
       recordFailureTraceStep('douyin.id.resolve.direct', directResult)
       log && logger.debug('[Douyin] 链接解析结果:', directResult)
@@ -188,9 +213,9 @@ export const getDouyinID = async (event: Message, url: string, log = true): Prom
   }
 
   recordFailureTraceStep('douyin.id.resolve.redirect.request', {
-    url
+    url: normalizedUrl
   })
-  const { finalUrl: longLink, transientCookieHeader } = await resolveDouyinShortRedirect(url)
+  const { finalUrl: longLink, transientCookieHeader } = await resolveDouyinShortRedirect(normalizedUrl)
   recordFailureTraceStep('douyin.id.resolve.redirect.response', {
     finalUrl: longLink
   })
