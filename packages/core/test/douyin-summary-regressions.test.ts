@@ -724,4 +724,10 @@ describe('douyin graphic background audio', () => {
     expect(state.reply).toHaveBeenCalledWith(['graphic-info-card'])
     expect(state.reply).toHaveBeenCalledWith({ type: 'image', file: imageUrl })
   })
+
+  it('throws instead of succeeding silently when DouyinHandler receives an empty id type', async () => {
+    const event = { reply: state.reply, messageId: '1' } as unknown as ConstructorParameters<typeof DouYin>[0]
+    await expect(new DouYin(event, {} as any).DouyinHandler({} as any)).rejects.toThrow('无法获取抖音作品ID')
+    expect(state.reply).not.toHaveBeenCalled()
+  })
 })

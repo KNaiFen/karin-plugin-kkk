@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   })),
   config: {
     app: {
+      EmojiReply: false,
       errorLogSendTo: ['trigger']
     }
   }
@@ -33,7 +34,8 @@ vi.mock('node-karin', () => ({
     warn: vi.fn(),
     error: vi.fn(),
     runContext: (fn: () => unknown) => ({
-      run: async () => await fn()
+      run: async () => await fn(),
+      logs: () => []
     })
   },
   segment: {
@@ -87,6 +89,7 @@ const createEvent = () => {
 describe('error handler fallback', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    state.config.app.EmojiReply = false
     state.config.app.errorLogSendTo = ['trigger']
   })
 
@@ -178,5 +181,91 @@ describe('error handler fallback', () => {
     expect(notification).not.toContain('private-group-id')
     expect(notification).not.toContain('trigger-secret')
     expect(notification).not.toContain('error-secret')
+  })
+
+  it('cancels the processing timer on fast success and adds SUCCESS without flashing PROCESSING', async () => {
+    vi.useFakeTimers()
+    try {
+      state.config.app.EmojiReply = true
+      const setMsgReaction = vi.fn(async () => true)
+      const { event } = createEvent()
+      event.isGroup = true
+      event.isPrivate = false
+      event.contact = { peer: 'group-1' }
+      event.messageId = 'msg-1'
+      event.bot.adapter = { platform: 'qq' }
+      event.bot.setMsgReaction = setMsgReaction
+
+      const wrapped = wrapWithErrorHandler(async () => true, { businessName: '抖音视频解析' })
+      await expect(wrapped(event)).resolves.toBe(true)
+
+      expect(setMsgReaction).toHaveBeenCalledTimes(1)
+      expect(setMsgReaction).toHaveBeenNthCalledWith(1, event.contact, 'msg-1', 128064, true)
+
+      await vi.advanceTimersByTimeAsync(4000)
+
+      expect(setMsgReaction).toHaveBeenCalledTimes(2)
+      expect(setMsgReaction).toHaveBeenNthCalledWith(2, event.contact, 'msg-1', 389, true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears EYES and does not attach SUCCESS when a wrapped handler skips by returning false', async () => {
+    vi.useFakeTimers()
+    try {
+      state.config.app.EmojiReply = true
+      const setMsgReaction = vi.fn(async () => true)
+      const { event } = createEvent()
+      event.isGroup = true
+      event.isPrivate = false
+      event.contact = { peer: 'group-1' }
+      event.messageId = 'msg-2'
+      event.bot.adapter = { platform: 'qq' }
+      event.bot.setMsgReaction = setMsgReaction
+
+      const wrapped = wrapWithErrorHandler(async () => false, { businessName: '抖音视频解析' })
+      await expect(wrapped(event)).resolves.toBe(false)
+
+      await vi.advanceTimersByTimeAsync(4000)
+
+      expect(setMsgReaction.mock.calls).toEqual([
+        [event.contact, 'msg-2', 128064, true],
+        [event.contact, 'msg-2', 128064, false]
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('attaches ERROR and never SUCCESS when a wrapped handler throws', async () => {
+    vi.useFakeTimers()
+    try {
+      state.config.app.EmojiReply = true
+      state.config.app.errorLogSendTo = []
+      const setMsgReaction = vi.fn(async () => true)
+      const { event } = createEvent()
+      event.isGroup = true
+      event.isPrivate = false
+      event.contact = { peer: 'group-1' }
+      event.messageId = 'msg-3'
+      event.bot.adapter = { platform: 'qq' }
+      event.bot.setMsgReaction = setMsgReaction
+
+      const wrapped = wrapWithErrorHandler(async () => {
+        throw new Error('无法获取抖音作品ID，链接可能已失效或不受支持')
+      }, { businessName: '抖音视频解析' })
+
+      const rejection = expect(wrapped(event)).rejects.toThrow('无法获取抖音作品ID')
+      await vi.advanceTimersByTimeAsync(4000)
+      await rejection
+
+      expect(setMsgReaction.mock.calls).toEqual([
+        [event.contact, 'msg-3', 128064, true],
+        [event.contact, 'msg-3', 379, true]
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

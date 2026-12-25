@@ -332,7 +332,7 @@ const parseDouyin = async (e: Message, options: ParseOptions = {}) => {
   const url = options.url ?? extractDouyinMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的抖音链接: ${e.msg}`)
-    return true
+    return false
   }
   recordFailureTraceStep('douyin.command.url-resolved', {
     url
@@ -346,6 +346,9 @@ const parseDouyin = async (e: Message, options: ParseOptions = {}) => {
   recordFailureTraceStep('douyin.command.guest-cookie.ensure.finish')
   const iddata = await getDouyinID(e, url)
   recordFailureTraceStep('douyin.command.iddata.ready', iddata)
+  if (!iddata?.type) {
+    throw new Error('无法获取抖音作品ID，链接可能已失效或不受支持')
+  }
   initLongTaskCompletionNotify(e, '抖音视频解析')
   await new DouYin(e, iddata, { forceBurnDanmaku, plainVideoTitle }).DouyinHandler(iddata)
   
@@ -391,11 +394,14 @@ const parseBilibili = async (e: Message, options: ParseOptions = {}) => {
   }
   if (!url) {
     logger.warn(`未能在消息中找到有效的B站分享链接、BV号或AV号: ${message}`)
-    return true
+    return false
   }
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.bilibili.plainTitleReply, [...plainTitleTypes.bilibili])
   const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, message, plainTitleToken), 'B站', plainTitleConfig.types)
   const iddata = await getBilibiliID(url)
+  if (!iddata?.type) {
+    throw new Error('无法获取B站作品ID，链接可能已失效或不受支持')
+  }
   initLongTaskCompletionNotify(e, 'B站视频解析')
   await new Bilibili(e, iddata, { forceBurnDanmaku, plainVideoTitle }).BilibiliHandler(iddata)
   
@@ -420,7 +426,7 @@ const parseTikTok = async (e: Message, options: ParseOptions = {}) => {
   const url = options.url ?? extractTikTokMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的 TikTok 链接: ${e.msg}`)
-    return true
+    return false
   }
 
   await guestCookieManager.ensureFreshCookie('tiktok', { waitForStale: true })
@@ -437,9 +443,12 @@ const parseKuaishou = async (e: Message, options: ParseOptions = {}) => {
   const kuaishouUrl = options.url ?? extractKuaishouMessageUrl(e.msg)
   if (!kuaishouUrl) {
     logger.warn(`未能在消息中找到有效的快手链接: ${e.msg}`)
-    return true
+    return false
   }
   const iddata = await getKuaishouID(kuaishouUrl)
+  if (!iddata?.type) {
+    throw new Error('无法获取快手作品ID，链接可能已失效或不受支持')
+  }
   const WorkData = await fetchKuaishouData(iddata.type, iddata)
   initLongTaskCompletionNotify(e, '快手视频解析')
   await new Kuaishou(e, iddata).KuaishouHandler(WorkData, kuaishouUrl)
@@ -462,7 +471,7 @@ const parseXiaohongshu = async (e: Message, options: ParseOptions = {}) => {
   const url = options.url ?? extractXiaohongshuMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效链接: ${e.msg}`)
-    return true
+    return false
   }
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.xiaohongshu.plainTitleReply, [...plainTitleTypes.xiaohongshu])
   const plainVideoTitle = createPlainVideoTitleContext(shouldReplyPlainVideoTitle(!options.disablePlainTitle && plainTitleConfig.switch, e.msg, url), '小红书', plainTitleConfig.types)
@@ -492,7 +501,7 @@ const parseHeybox = async (e: Message, options: ParseOptions = {}) => {
   const url = options.url ?? extractHeyBoxMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的小黑盒链接: ${e.msg}`)
-    return true
+    return false
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.heybox.plainTitleReply, [...plainTitleTypes.heybox])
@@ -510,7 +519,7 @@ const parseX = async (e: Message, options: ParseOptions = {}) => {
   const url = options.url ?? extractXMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的 X 链接: ${e.msg}`)
-    return true
+    return false
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.x.plainTitleReply, [...plainTitleTypes.x])
@@ -527,7 +536,7 @@ const parseGithub = async (e: Message, options: ParseOptions = {}) => {
   const url = options.url ?? extractGithubMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的 GitHub 仓库链接: ${e.msg}`)
-    return true
+    return false
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.github.plainTitleReply, [...plainTitleTypes.github])
@@ -544,7 +553,7 @@ const parseZhihu = async (e: Message, options: ParseOptions = {}) => {
   const url = options.url ?? extractZhihuMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的知乎链接: ${e.msg}`)
-    return true
+    return false
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.zhihu.plainTitleReply, [...plainTitleTypes.zhihu])
@@ -562,7 +571,7 @@ const parseTieba = async (e: Message, options: ParseOptions = {}) => {
   const url = options.url ?? extractTiebaMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的贴吧链接: ${e.msg}`)
-    return true
+    return false
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.tieba.plainTitleReply, [...plainTitleTypes.tieba])
@@ -579,7 +588,7 @@ const parseWechat = async (e: Message, options: ParseOptions = {}) => {
   const url = options.url ?? extractWechatMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的微信公众号链接: ${e.msg}`)
-    return true
+    return false
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.wechat.plainTitleReply, [...plainTitleTypes.wechat])
@@ -596,7 +605,7 @@ const parseWeibo = async (e: Message, options: ParseOptions = {}) => {
   const url = options.url ?? extractWeiboMessageUrl(e.msg)
   if (!url) {
     logger.warn(`未能在消息中找到有效的微博链接: ${e.msg}`)
-    return true
+    return false
   }
 
   const plainTitleConfig = normalizePlainTitleReplyConfig(Config.weibo.plainTitleReply, [...plainTitleTypes.weibo])

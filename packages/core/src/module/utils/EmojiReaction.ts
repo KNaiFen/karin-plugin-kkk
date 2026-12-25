@@ -202,8 +202,8 @@ export class EmojiReactionManager {
   /**
    * 检查是否有指定的表情
    */
-  has (emojiId: string | number): boolean {
-    return this.emojiIds.has(emojiId)
+  has (emojiId: string | number | EmojiType): boolean {
+    return this.emojiIds.has(this.normalizeEmojiId(emojiId))
   }
 
   /**

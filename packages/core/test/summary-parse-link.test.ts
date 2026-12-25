@@ -63,6 +63,12 @@ describe('summary parse link helpers', () => {
     ])
   })
 
+  it('extracts clean Douyin short links when share-code tails are glued without a space', () => {
+    expect(extractSummaryResolvedLinks('8.23 复制打开抖音 https://v.douyin.com/NKQXSvMH7Eo/:1pm k@c.nQ 02/10 fOX:/')).toEqual([
+      { platform: 'douyin', url: 'https://v.douyin.com/NKQXSvMH7Eo/' }
+    ])
+  })
+
   it('extracts new Xiaohongshu xhslink.cn short links', () => {
     const link = 'http://xhslink.cn/o/1wPOQ9a9RyI'
 

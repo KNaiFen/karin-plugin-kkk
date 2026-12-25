@@ -121,11 +121,14 @@ export const wrapWithErrorHandler = <R> (
     const showProgress = options.showProgress !== false
     let processingTimer: NodeJS.Timeout | null = null
     let successTimer: NodeJS.Timeout | null = null
+    let processingPromise: Promise<boolean> | null = null
+    let settled = false
 
     if (emojiManager && showProgress) {
       await emojiManager.add('EYES')
       processingTimer = setTimeout(() => {
-        emojiManager.add('PROCESSING').catch(() => { })
+        if (settled) return
+        processingPromise = emojiManager.add('PROCESSING').catch(() => false)
       }, 1500)
     }
 
@@ -150,18 +153,56 @@ export const wrapWithErrorHandler = <R> (
 
       try {
         const result = await ctx.run()
+        settled = true
+        if (processingTimer) {
+          clearTimeout(processingTimer)
+          processingTimer = null
+        }
+
+        if (result === false) {
+          recordFailureTraceStep('handler.skipped')
+          if (emojiManager && showProgress) {
+            if (processingPromise) {
+              await processingPromise
+            }
+            if (emojiManager.has('PROCESSING')) {
+              await emojiManager.remove('PROCESSING')
+            }
+            if (emojiManager.has('EYES')) {
+              await emojiManager.remove('EYES')
+            }
+          }
+          return result
+        }
+
         recordFailureTraceStep('handler.success')
 
         if (emojiManager && showProgress) {
           successTimer = setTimeout(() => {
-            emojiManager.replace('PROCESSING', 'SUCCESS').catch(() => { })
+            void (async () => {
+              if (processingPromise) {
+                await processingPromise
+              }
+              if (emojiManager.has('PROCESSING')) {
+                await emojiManager.replace('PROCESSING', 'SUCCESS')
+              } else {
+                await emojiManager.add('SUCCESS')
+              }
+            })().catch(() => { })
           }, 1500)
         }
 
         return result
       } catch (error) {
-        if (processingTimer) clearTimeout(processingTimer)
-        if (successTimer) clearTimeout(successTimer)
+        settled = true
+        if (processingTimer) {
+          clearTimeout(processingTimer)
+          processingTimer = null
+        }
+        if (successTimer) {
+          clearTimeout(successTimer)
+          successTimer = null
+        }
 
         recordFailureTraceStep('handler.error', {
           name: error instanceof Error ? error.name : 'Error',
@@ -169,8 +210,10 @@ export const wrapWithErrorHandler = <R> (
         })
 
         if (emojiManager) {
-          const processingEmojiId = emojiManager['getPlatformEmojiId']('PROCESSING')
-          if (emojiManager.has(processingEmojiId)) {
+          if (processingPromise) {
+            await processingPromise
+          }
+          if (emojiManager.has('PROCESSING')) {
             await emojiManager.remove('PROCESSING')
           }
           await emojiManager.add('ERROR')

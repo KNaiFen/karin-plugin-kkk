@@ -165,6 +165,7 @@ const state = vi.hoisted(() => ({
     }
   },
   traceRoot: '',
+  getStatisticsDBRecordParse: vi.fn(),
   getReplyMessage: vi.fn(),
   downloadVideo: vi.fn(),
   render: vi.fn(),
@@ -259,7 +260,7 @@ vi.mock('@/module', () => ({
 
 vi.mock('@/module/db', () => ({
   getStatisticsDB: vi.fn(async () => ({
-    recordParse: vi.fn()
+    recordParse: (...args: unknown[]) => state.getStatisticsDBRecordParse(...args)
   }))
 }))
 
@@ -1078,5 +1079,86 @@ describe('video parse command priority', () => {
     expect(state.getWechatID).toHaveBeenCalledWith('https://mp.weixin.qq.com/s/tAJ1B8ClOjQ41TWYJbIFTA')
     expect(state.getWeiboID).toHaveBeenCalledWith('https://weibo.com/5177612153/R34sAiuo6')
     expect(state.getXID).toHaveBeenCalledWith('https://x.com/cakedochi/status/2050564108114899179')
+  })
+
+  it('passes a clean Douyin short link to getDouyinID when share-code text is glued after the slash', async () => {
+    await loadTools()
+
+    await commandHandler('kkk-视频功能-抖音')({
+      msg: '8.23 复制打开抖音，看看【再倒一杯的图文作品】 ... https://v.douyin.com/NKQXSvMH7Eo/:1pm k@c.nQ 02/10 fOX:/',
+      isGroup: true,
+      contact: { peer: '932302669' },
+      userId: '1531718922',
+      reply: vi.fn()
+    })
+
+    expect(state.getDouyinID).toHaveBeenCalledWith(expect.anything(), 'https://v.douyin.com/NKQXSvMH7Eo/')
+    expect(state.douyinHandler).toHaveBeenCalledTimes(1)
+  })
+
+  it('throws and skips stats/success when getDouyinID fails to resolve a work type', async () => {
+    state.config.app.EmojiReply = true
+    state.config.app.errorLogSendTo = []
+    state.getDouyinID.mockResolvedValueOnce({})
+    const traceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kkk-douyin-id-test-'))
+    state.traceRoot = traceRoot
+    try {
+      await loadTools()
+
+      const setMsgReaction = vi.fn(async () => true)
+      const event = {
+        msg: 'https://v.douyin.com/NKQXSvMH7Eo/',
+        isGroup: true,
+        isPrivate: false,
+        contact: { peer: '932302669' },
+        userId: '1531718922',
+        messageId: '678613591',
+        bot: {
+          adapter: { platform: 'qq' },
+          setMsgReaction
+        },
+        reply: vi.fn()
+      }
+
+      await expect(commandHandler('kkk-视频功能-抖音')(event)).rejects.toThrow('无法获取抖音作品ID')
+      expect(state.douyinHandler).not.toHaveBeenCalled()
+      expect(state.getStatisticsDBRecordParse).not.toHaveBeenCalled()
+      expect(setMsgReaction.mock.calls).toEqual([
+        [event.contact, '678613591', 128064, true],
+        [event.contact, '678613591', 379, true]
+      ])
+    } finally {
+      fs.rmSync(traceRoot, { force: true, recursive: true })
+      state.traceRoot = ''
+    }
+  })
+
+  it('skips truncated Douyin short links without recording stats or leaving success reactions', async () => {
+    state.config.app.EmojiReply = true
+    await loadTools()
+
+    const setMsgReaction = vi.fn(async () => true)
+    const event = {
+      msg: '看看 https://v.douyin.com/...',
+      isGroup: true,
+      isPrivate: false,
+      contact: { peer: '932302669' },
+      userId: '1531718922',
+      messageId: '678613592',
+      bot: {
+        adapter: { platform: 'qq' },
+        setMsgReaction
+      },
+      reply: vi.fn()
+    }
+
+    await expect(commandHandler('kkk-视频功能-抖音')(event)).resolves.toBe(false)
+    expect(state.getDouyinID).not.toHaveBeenCalled()
+    expect(state.douyinHandler).not.toHaveBeenCalled()
+    expect(state.getStatisticsDBRecordParse).not.toHaveBeenCalled()
+    expect(setMsgReaction.mock.calls).toEqual([
+      [event.contact, '678613592', 128064, true],
+      [event.contact, '678613592', 128064, false]
+    ])
   })
 })

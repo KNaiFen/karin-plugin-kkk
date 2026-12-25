@@ -45,6 +45,23 @@ describe('message link extractors', () => {
     expect(extractDouyinMessageUrl('开播了 https://live.douyin.com/717267717594')).toBe('https://live.douyin.com/717267717594')
   })
 
+  it('strips trailing Douyin share-code tokens glued directly after short links', () => {
+    expect(extractDouyinMessageUrl('8.23 复制打开抖音，看看【再倒一杯的图文作品】 ... https://v.douyin.com/NKQXSvMH7Eo/:1pm k@c.nQ 02/10 fOX:/'))
+      .toBe('https://v.douyin.com/NKQXSvMH7Eo/')
+    expect(extractDouyinMessageUrl('4.33 复制打开抖音，看看【嘉然今天吃坏兽的作品】... https://v.douyin.com/QwtkPy9WwVY/y@G.Vy:5pm 12/05 hoQ:/'))
+      .toBe('https://v.douyin.com/QwtkPy9WwVY/')
+    expect(extractDouyinMessageUrl('6.48 复制打开抖音 ... https://v.douyin.com/Hu6AmArrcCI/Njp:/f@b.aN 04/06:5pm'))
+      .toBe('https://v.douyin.com/Hu6AmArrcCI/')
+    expect(extractDouyinMessageUrl('7.97 复制打开抖音 ... https://v.douyin.com/JAkGpZlfhg8/yTy:/:0pm x@f.OK 02/22'))
+      .toBe('https://v.douyin.com/JAkGpZlfhg8/')
+    expect(extractDouyinMessageUrl('看看 https://v.douyin.com/bQhUzzdqhFc:1pm')).toBe('https://v.douyin.com/bQhUzzdqhFc')
+    expect(extractDouyinMessageUrl('看看 https://v.douyin.com/s0cCaqgM-UU/')).toBe('https://v.douyin.com/s0cCaqgM-UU/')
+    expect(extractDouyinMessageUrl('看看 https://v.douyin.com/_etW5VtNHfg')).toBe('https://v.douyin.com/_etW5VtNHfg')
+    expect(extractDouyinMessageUrl('残缺短链 https://v.douyin.com/...')).toBeNull()
+    expect(extractDouyinMessageUrl('残缺短链 https://v.douyin.com/')).toBeNull()
+    expect(isOnlyExtractedLinkMessage('https://v.douyin.com/NKQXSvMH7Eo/:1pm', extractDouyinMessageUrl('https://v.douyin.com/NKQXSvMH7Eo/:1pm'))).toBe(false)
+  })
+
   it('matches TikTok links for command dispatch', () => {
     expect(TIKTOK_MESSAGE_URL_REGEX.test('https://vt.tiktok.com/ZSxVY1Gos/')).toBe(true)
     expect(TIKTOK_MESSAGE_URL_REGEX.test('https://www.tiktok.com/@good.ball21/video/7643493503778966797')).toBe(true)
